@@ -1,0 +1,56 @@
+# MatAi – development stack: builds the image from the source in this folder.
+# The only other service is a SQLite web viewer (the SQLite counterpart of pgAdmin).
+#   ./scripts/redeploy.ps1            (rebuilds the container and redeploys the stack)
+#   docker compose -f docker-compose.dev.yml up -d --build
+#
+# Web:        http://localhost:2301      (MATAI_PORT changes the host port)
+# SQLite web: http://localhost:2318      (MATAI_DB_PORT changes the host port)
+name: matai-dev
+
+services:
+  matai:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        Channel: ${MATAI_CHANNEL:-local}
+        BuildNumber: ${MATAI_BUILD_NUMBER:-0}
+        BuildDate: ${MATAI_BUILD_DATE:-}
+    image: matai:dev
+    container_name: matai-dev
+    restart: unless-stopped
+    ports:
+      - "${MATAI_PORT:-2301}:2301"
+    environment:
+      # Development seeds a ready-to-use account (admin@example.com / Start12345) so testing never touches the real admin.
+      ASPNETCORE_ENVIRONMENT: Development
+      # The key of the engine API (and of the platform API), for trying /api/v1 and /api/state with curl.
+      MATAI_API_KEY: ${MATAI_API_KEY:-dev-key}
+    volumes:
+      - matai-data:/data
+
+  sqlite-web:
+    image: coleifer/sqlite-web:latest
+    container_name: matai-dev-sqlite-web
+    restart: unless-stopped
+    # Only once MatAi has created its database: the viewer runs as root and would otherwise create an empty one first.
+    depends_on:
+      matai:
+        condition: service_healthy
+    ports:
+      - "${MATAI_DB_PORT:-2318}:8080"
+    environment:
+      SQLITE_DATABASE: /data/matai.db
+    volumes:
+      - matai-data:/data
+
+volumes:
+  matai-data:
+
+# An explicit subnet: on a machine with many stacks Docker can run out of its default address pools
+# ("all predefined address pools have been fully subnetted"). Override with MATAI_DEV_SUBNET if this range collides.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${MATAI_DEV_SUBNET:-10.253.27.0/24}

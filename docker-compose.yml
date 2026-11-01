@@ -1,0 +1,33 @@
+# MatAi – release stack: as simple as it gets, one service and one data volume.
+#   docker compose up -d
+#
+# Or without Compose, a single command:
+#   docker run -d --name matai --restart unless-stopped -p 2301:2301 -v matai-data:/data ghcr.io/real-ttx/matai:latest
+#
+# Web: http://localhost:2301  (the first start asks for the administrator)
+# The apps use the OpenAI-compatible API at http://matai:2301/v1 inside the same Docker network.
+# Put it behind your reverse proxy with HTTPS and set the public address in Settings (the widget of the assistants needs it).
+name: matai
+
+services:
+  matai:
+    image: ghcr.io/real-ttx/matai:latest
+    container_name: matai
+    restart: unless-stopped
+    ports:
+      - "${MATAI_PORT:-2301}:2301"
+    # environment:
+    #   MATAI_API_KEY: <a long random key>               # the engine API /api/v1 for Mattiverse (without it: 503)
+    #   MATAI_ADMIN_PASSWORD: <at least 8 characters>     # seeds the administrator "admin" and skips the first-run page
+    #   MAT_API_KEY: ""                                   # the key of /api/* (the platform contract; without it MATAI_API_KEY serves there too)
+    #   MATIDENTITY_AUTHORITY: ""                         # https://id.example.com: sign-in through MatIdentity
+    #   MATIDENTITY_CLIENT_ID: "matai"
+    #   MATIDENTITY_CLIENT_SECRET: ""
+    #   MATIDENTITY_INTERNAL_URL: ""                      # http://matidentity:2300 inside Docker
+    #   MatAi__TrustedProxies: ""                         # the proxies whose X-Forwarded-* count (default: loopback and the private networks)
+    volumes:
+      # Database, settings and the keys that encrypt the provider keys: back it up like a password safe.
+      - matai-data:/data
+
+volumes:
+  matai-data:
