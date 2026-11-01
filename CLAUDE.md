@@ -1,0 +1,97 @@
+# CLAUDE.md
+
+Guidance for working in this repository. Keep it in sync with the code: update it whenever architecture, persistence, interfaces or major data flow change.
+
+## What MatAi is
+
+The **AI engine** of the Mat family: an OpenAI-compatible gateway in front of the AI providers (OpenAI, Anthropic, Gemini, Mistral, Azure OpenAI and every
+OpenAI-compatible server such as Ollama, LM Studio, vLLM), a chat for signed-in people and public assistants for websites. Apps call `/v1` with their own key and
+ask for **virtual models** (`default`, `fast`, `smart`, `vision`, `embed`, custom ones); MatAi routes each to a profile and a real model with fallbacks, puts the base
+instructions in front, applies the limits (client, model, pair: the tightest wins) and records the usage. Mattiverse creates the clients through the engine API
+(`/api/v1`) and hands the apps `MATAI_URL`, `MATAI_KEY`, `MATAI_MODEL`.
+
+Stack (the same as MatIdentity): ASP.NET Core on **.NET 10**, C#, **Razor Pages** + TagHelper controls, EF Core + **SQLite**, plain JavaScript (no build step),
+Docker-first, runs as the unprivileged user `app`. Web port **2301**.
+
+The look and the controls are **MatUi**, the toolkit of [MatDesign](https://github.com/Real-TTX/MatDesign) (a copy in `wwwroot/matui`, rule CODE-03). The accent is
+`#a21caf` (a deep orchid no other app has; white text 6.3:1, the dark theme's dark text 5.3:1). MatAi is **not in MatDesign's `AppRegistry` yet**, so the accent is set in
+`css/matai.css` (`[data-app="matai"]`), the only literal colour of that file; add MatAi to the registry and `matui.apps.css` in MatDesign and the line can go.
+
+## Build / run / test
+
+- **Build:** `dotnet build MatAi.slnx` (note: `.slnx`). SDK 10 (see `global.json`). Expected: 0 warnings.
+- **Tests:** `dotnet test`: xunit, no parallelization (the site reads its settings from the environment). Unit tests (`GatewayRulesTests`: the order of the instructions,
+  parameters, caps, limits, errors, `RateCounterTests`, `AdapterTests`: the translation to Anthropic and Gemini and back, SSE, `RulesTests`: assistants, conversations,
+  settings, passwords, `WebUiTests`: the rules of the pages) and the whole site in memory (`AiFactory`, a `WebApplicationFactory` on its own temp data folder,
+  Development, engine key `engine-key-…`, platform key `platform-key-…`): `GatewayApiTests`, `LimitTests`, `EngineApiTests` (+ without a key, + `MATAI_ADMIN_PASSWORD`),
+  `PlatformApiTests`, `PagesTests`, `ChatTests`, `AssistantTests`, `IdentityTests` (`IdentityFactory`: a fixed OpenID configuration, logout tokens signed by the test).
+  **The providers are `FakeProvider`**, a local Kestrel server that plays OpenAI, Anthropic and Gemini (`/{tag}/{mode}/…`, modes `openai`, `anthropic`, `gemini`,
+  `down`, `limited`, `bad`, `broken`): never a real provider, never a real key.
+- **Run / test the app: always rebuild the container and redeploy the stack** (project rule): `./scripts/redeploy.ps1` (`-Fresh` wipes the volume, `-Port` / `-DbPort`
+  change the host ports). Dev stack: `docker-compose.dev.yml` (app + `sqlite-web` on 2318, subnet `10.253.27.0/24` because the PC has its Docker address pools used up;
+  `MATAI_DEV_SUBNET` overrides). In `Development` the account `admin@example.com` / `Start12345` exists and `MATAI_API_KEY` is `dev-key`.
+- **Release stack:** `docker-compose.yml`, image `ghcr.io/real-ttx/matai`, one service and one volume: keep it that simple.
+- **The volume and a non-root image:** the image has a placeholder file in `/data` so that Docker copies the folder's owner (`app`) into a new named volume. `sqlite-web`
+  (root) starts only when MatAi is healthy. The database runs in WAL mode.
+- **Screenshots** (the `screenshots` skill): Playwright with the installed Edge against the dev stack; the answers come from a fake OpenAI-compatible stub container on the
+  dev network (aliases `ollama`, `vllm`), never a real provider. Invented data only in `docs/images`.
+- **Updating the toolkit:** `./scripts/update-matui.ps1` copies the files from a running MatDesign (default http://localhost:8060) into `wwwroot/matui` (never edit them here).
+- **MatPlatform** (`src/MatAi.Web/MatPlatform`, 1.4.0) is a copy of MatDesign's package (`node tools/matplatform-copy.js src/MatAi.Web` in MatDesign); never edit it here.
+- **New schema:** `dotnet ef migrations add <Name> --project src/MatAi.Core --startup-project src/MatAi.Web --output-dir Data/Migrations`.
+
+## Map
+
+```
+src/MatAi.Core             domain, no web types
+  Entities/ Data/            User, UserSession, ActivityEntry, Profile, VirtualModel, ModelRoute, Client, ClientModelLimit, UsageRecord, PromptLog, Price,
+                             Conversation, ChatMessage, Assistant, AssistantTranscript; DbContext (soft delete, except content and counts), migrations
+  Providers/                 IProviderAdapter: OpenAiAdapter (OpenAI, Mistral, Azure, compatible), AnthropicAdapter, GeminiAdapter (both translate to and from
+                             OpenAI's shape, also the streams); ProviderHttp (SSE reader, errors, data URLs), ProviderRegistry
+  Gateway/                   GatewayService (resolve, limits, instructions, parameters, routes with fallback, streaming, embeddings, usage), LimitService,
+                             RateCounter (fixed windows in memory), ProfileService (keys encrypted), VirtualModelService, ClientService (keys hashed, engine upsert),
+                             UsageService (reports, prices, prompt logs), UsageWriter (the one writer of usage rows), GatewayModels (errors in OpenAI's shape)
+  Chat/ Assistants/          ConversationService; AssistantService (visitor messages, limits per visitor, the question, transcripts)
+  Users/ Activity/ Security/ UserService (passwords, lockout, TOTP, MatIdentity link), SessionService, ActivityService, ClientKeys, Totp, PBKDF2
+  Configuration/ Maintenance/ AppPaths, JsonConfigStore, SystemConfig(+Service); MaintenanceWorker (prunes prompts, transcripts, usage, sessions, activity hourly)
+src/MatAi.Web              Razor Pages, controls, endpoints, Program.cs (cookie, rate limits, forwarded headers, security headers)
+  Api/                       OpenAiEndpoints (/v1), EngineApi (/api/v1), ChatEndpoints (/chat/api), AssistantEndpoints (/a/{slug}/api), Sse
+  Platform/                  AiPlatform (the MatApiDefinition and its values), AiIdentityUsers (sign-in and back-channel logout through MatIdentity)
+  MatPlatform/               the copy of MatDesign's MatPlatform 1.4.0
+  Infrastructure/            Auth (claims, SignInFlow, SessionValidation), Guards (setup, password change), RateLimits, DbBootstrapper, SecurityHeaders, HealthCheck
+  Pages/                     Index (overview), Chat/, Profiles/, Models/, Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts), Users/, Activity/,
+                             Settings/, Account/ (Login, TwoFactor, Logout, Profile, Security), Public/Assistant (/a/{slug}), Setup, StatusCode, Error
+  wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (chat, assistant, Markdown into elements), widget.js, img/, manifest
+tests/MatAi.Tests          unit tests + the site in memory + FakeProvider
+```
+
+## Conventions
+
+**Code**
+- Microsoft C# guidelines, file-scoped namespaces, `.editorconfig`.
+- A secret is never written in plain text: provider keys encrypted (Data Protection), client keys hashed (SHA-256, shown once on the page of the POST), never in a
+  cookie, TempData, the activity list or a log (Gemini's key goes in `x-goog-api-key`, never in the address).
+- No DbContext, no EF Core and no SQL in MatAi.Web (`WebUiTests` checks; only Program.cs registers the context).
+- The page and the API share their rules (`SystemConfigService`, `ClientService`, `VirtualModelService.Validate`, `AssistantService.Validate`).
+- The gateway's errors are OpenAI's (`GatewayError`); the order of the instructions is base instructions, assistant prompt, the caller's messages (tests hold it).
+- Every limit that applies is checked; the tightest decides (`LimitService`); a refused request uses no rate and no budget and reaches no provider.
+- Nothing of a visitor's conversation is kept unless the assistant keeps transcripts; usage rows never hold content; prompt logging is off per client by default.
+- The scripts never turn text into HTML (`textContent` and elements only; `WebUiTests` checks).
+- The engine API is a contract with Mattiverse: `EngineApiTests` pin its shapes; change them only together with Mattiverse.
+
+**Database**
+- JSON for configuration, SQLite for logic. Tables PascalCase and singular, key `Id` (64 bit), `CreateDate`, `CreateUserId`, `UpdateDate`, `UpdateUserId`, `UpdateState`
+  (0 deleted, 1 created, 2 updated). Content and counts (usage, prompt logs, conversations, transcripts, sessions, routes, pair limits) are really deleted.
+
+**UI** (the rules are MatDesign's; where this list and the rulebook differ, the rulebook wins)
+- Only toolkit classes (`mat-*`) plus `ai-*` in `wwwroot/css/matai.css` (tokens only, except the accent line). **No inline style, no inline script, no event-handler
+  attribute** (`WebUiTests`).
+- CRUD = a list (toolbar on top, table, `_Pager` directly under it, actions below) plus a page for create/edit; forms are `mat-form novalidate`, `_ValidationSummary`,
+  `mat-field`, then Save, Back, (space) the dangerous action. Confirmations are `data-confirm`, dependent fields `data-show-if`.
+- The logo (`img/logo.svg`): the flat accent tile with a speech bubble that holds a spark and a small second spark. The PNGs are rendered from it with Edge; change
+  the SVG and render them again.
+- Mobile matters: check 390 px for every new page; secondary table columns get `mat-hide-sm`.
+
+**Git**
+- Commit and push **under the user's name**, never add a Claude/Anthropic co-author trailer or "generated with" line.
+- Branches: `main` = release, `dev` = development. Versions: release `<major>.<minor>.<build>-<date>`, development `nightly-<build>-<date>`, local `local-<date>`
+  (`Directory.Build.props`, `.github/workflows/build.yml`).

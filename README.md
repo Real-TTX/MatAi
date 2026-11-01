@@ -1,0 +1,327 @@
+<div align="center">
+
+<img src="src/MatAi.Web/wwwroot/img/logo.svg" width="96" alt="MatAi" />
+
+# MatAi
+
+**The AI engine of the Mat family.**
+
+One place for your AI providers: every app talks to MatAi like to OpenAI, with its own key and its own limits, and MatAi decides which
+provider answers – OpenAI, Anthropic, Gemini, Mistral, Azure OpenAI or the Ollama on your NAS – with fallbacks when one fails.
+A chat for your people and public assistants for your websites come with it. Self-hosted, one container, one volume.
+
+</div>
+
+![The overview: requests, tokens and the cost of the month, a failing profile, the latest requests](docs/images/home.png)
+
+---
+
+## What this is about
+
+Every app of the family that wants AI (MatPaper reading documents, MatMail drafting answers, MatSplit sorting receipts, …) would otherwise need its own
+provider key, its own model names and its own idea of what is allowed. MatAi is the one gateway in between:
+
+- **Apps speak OpenAI.** `POST /v1/chat/completions` (streaming, tools, images), `GET /v1/models`, `POST /v1/embeddings` with
+  `Authorization: Bearer <key of the app>`. Any OpenAI SDK works: point its base URL at MatAi.
+- **Apps ask for virtual models**, not for providers: `default`, `fast`, `smart`, `vision`, `embed` or one of your own (`support-de`). You decide
+  where each one goes and what it may cost; change the provider and no app notices.
+- **People chat** in MatAi itself, with the models their role may use.
+- **Visitors of your websites** ask a public assistant, on its own page or in a small widget, without an account and within the budget you set.
+
+With [Mattiverse](https://github.com/Real-TTX/Mattiverse) you do not even hand out the keys: every app of its catalog that wants AI (`ai: {}`) gets its
+client in MatAi and the variables `MATAI_URL`, `MATAI_KEY` and `MATAI_MODEL` when it is installed.
+
+## At a glance
+
+**The gateway**
+- **Profiles**: connections to **OpenAI**, **Anthropic** (Messages API), **Google Gemini**, **Mistral**, **Azure OpenAI** (deployments, api-version) and every
+  **OpenAI-compatible** server (**Ollama**, **LM Studio**, **vLLM**, LiteLLM …). Keys are **encrypted at rest** (Data Protection), never shown again, never
+  logged; a **connection test** per profile (and one for all of them)
+- **Virtual models** with a **route**: a profile and a real model, then **fallbacks in order** – a provider that fails, times out or rate-limits passes the request
+  to the next one. Kinds: chat or embeddings; one may read images
+- **Base instructions** per virtual model: a system message MatAi puts **in front** of the request; the app's own system message stays and comes after it
+- **Parameters** per virtual model (temperature, top p, presence and frequency penalty) as **defaults** an app may change, or **locked**
+- **Limits on three levels** – the client, the virtual model, and the client with that model: requests per minute, tokens per month, the most output tokens.
+  Every one that applies is checked, **the tightest wins**, and the answer is OpenAI's own `429` (`rate_limit_exceeded` with `Retry-After`, or `insufficient_quota`)
+- Translated **server-side**: an app always speaks OpenAI; Anthropic gets its Messages API (system, image blocks, `tool_use` / `tool_result`), Gemini its
+  `generateContent` (system instruction, `inlineData`, function calls), and the answers and their streams come back as OpenAI's
+- **Usage** of every request (tokens in and out, the virtual and the real model, the time, a **cost estimate** from a price table you edit), as tables with bars
+  **per client, per virtual model and per day**; never the content
+- **Prompt logging** is **off** by default; switched on per client it keeps prompt and answer for the days of the settings
+
+**The chat**
+- Conversations per person, with history: rename, delete, **stop**, **answer again**, **copy**
+- The answer **streams** in and is shown as **Markdown that cannot inject HTML** (the text becomes elements, never markup)
+- The person picks one of the virtual models **their role may use** (everyone, administrators, nobody); **images** for a model that reads them
+
+**Public assistants**
+- An assistant is a name, a prompt (after the base instructions of its model), a virtual model, a welcome text, a **monthly budget**, **limits per visitor**
+  (per minute and per day, counted for the address and for the browser), the longest question, how many messages go along, and the sites that may embed it
+- Its own page **`/a/{slug}`** and a **widget** for any site: `<script src="https://ai.example.com/widget.js" data-assistant="club"></script>`
+- **Abuse protection**: the limits above, the budget stop, only MatAi's own pages may call it, an **optional question** (a small sum) before the first message,
+  `frame-ancestors` so only the allowed sites may show it
+- **Nothing is kept** of a conversation unless the assistant says so: the conversation lives in the visitor's tab; with *Keep the conversations (days)* the questions
+  and answers are kept for that many days
+
+**Around it**
+- First-run setup, people with roles (administrator, user), sessions in SQLite that **survive a restart**, an optional **authenticator app** (TOTP),
+  five wrong passwords lock an account for five minutes, rate limits per address, forwarded headers only from known proxies
+- Optional **sign-in through MatIdentity** (single sign-on, the proof of both identities before an account is linked, back-channel logout)
+- The **Mat platform contract** (`/api`) and an **engine API** for Mattiverse (`/api/v1`)
+- MatUi (the toolkit of MatDesign): light and dark, made for phones too
+
+## Screenshots
+
+### The chat
+
+![A conversation with a table in the answer, the conversations at the side](docs/images/chat.png)
+
+| A new conversation: the answer streams in, Stop ends it, copy and answer again below it | Dark |
+|---|---|
+| ![An answer streaming in](docs/images/chat-streaming.png) | ![The chat, dark](docs/images/chat-dark.png) |
+
+### Profiles and virtual models
+
+![The profiles: two answer, one fails, one is off](docs/images/profiles.png)
+
+| Virtual models | A virtual model: route, fallbacks, base instructions, limits, parameters |
+|---|---|
+| ![The virtual models with their routes and their tokens this month](docs/images/models.png) | ![The editor of a virtual model](docs/images/model-edit.png) |
+
+### Clients: the apps and their keys
+
+![The clients: made by Mattiverse or here, the models they may use, their budget](docs/images/clients.png)
+
+| A new client: the key, shown once, with the variables for the app | Limits per virtual model |
+|---|---|
+| ![The key of a new client](docs/images/client-key.png) | ![The limits of a client](docs/images/client-edit.png) |
+
+### Usage
+
+| Per client | Per virtual model | Per day |
+|---|---|---|
+| ![Usage per client](docs/images/usage.png) | ![Usage per virtual model](docs/images/usage-models.png) | ![Usage per day](docs/images/usage-days.png) |
+
+The price table turns tokens into a cost estimate (an exact model, or a prefix ending in `*`):
+
+![The price table](docs/images/prices.png)
+
+### Public assistants
+
+| Its page | The widget on the club's website |
+|---|---|
+| ![The page of an assistant](docs/images/assistant-page.png) | ![The widget on another site](docs/images/widget.png) |
+
+![An assistant: its address, the widget, prompt and protection](docs/images/assistant-edit.png)
+
+### Sign-in, settings, a phone
+
+| Sign-in | Settings |
+|---|---|
+| ![The sign-in page](docs/images/login.png) | ![The settings](docs/images/settings.png) |
+
+| Overview, dark | Overview on a phone | Chat on a phone | Menu |
+|---|---|---|---|
+| ![The overview, dark](docs/images/home-dark.png) | ![The overview on a phone](docs/images/mobile-home.png) | ![The chat on a phone](docs/images/mobile-chat.png) | ![The menu on a phone](docs/images/mobile-menu.png) |
+
+All screenshots show invented data; the answers come from a small fake OpenAI-compatible server, no real provider and no real key.
+
+## Quick start
+
+Ready-made images are published to the GitHub Container Registry:
+
+| Tag | Built from | Use it for |
+|---|---|---|
+| `ghcr.io/real-ttx/matai:latest` | `main` | releases |
+| `ghcr.io/real-ttx/matai:nightly` | `dev` | the newest features |
+
+### 1. Just run it
+
+```yaml
+services:
+  matai:
+    image: ghcr.io/real-ttx/matai:latest
+    container_name: matai
+    restart: unless-stopped
+    ports:
+      - "2301:2301"
+    volumes:
+      - matai-data:/data
+
+volumes:
+  matai-data:
+```
+
+```bash
+docker compose up -d
+```
+
+Open **http://localhost:2301**: the first start asks for the administrator (health check: `/api/health`). Then:
+
+1. **Profiles → Add a profile**: the provider, its key (or the address of your Ollama: `http://ollama:11434/v1`), **Test**.
+2. **Virtual models**: give `default` (and the others you need) a route – the profile and the model there, then fallbacks.
+3. **Clients → Add a client**: MatAi shows the key once, with the variables for the app.
+
+Without Compose:
+
+```bash
+docker run -d --name matai --restart unless-stopped -p 2301:2301 -v matai-data:/data ghcr.io/real-ttx/matai:latest
+```
+
+> **The volume holds the keys that encrypt your provider keys.** Back it up together with the database: without the keys the stored provider keys cannot be read
+> (and have to be entered again).
+
+### 2. Behind your reverse proxy, with HTTPS
+
+Put MatAi behind Matcad, Caddy, Traefik or nginx and set the **public address** in *Settings* (the widget of the assistants and the snippets of the clients use it).
+`X-Forwarded-*` count only from known proxies: by default loopback and the private networks, or `MatAi__TrustedProxies`.
+
+### 3. With Mattiverse
+
+Install **MatAi** from the store of Mattiverse. Mattiverse hands it `MATAI_API_KEY` and `MATAI_ADMIN_PASSWORD` (no first-run page), and for every app of its catalog
+with `ai: {}` it creates a client through the engine API and sets the app's `MATAI_*` variables (below).
+
+### 4. From source
+
+```bash
+git clone https://github.com/Real-TTX/MatAi.git && cd MatAi
+docker compose -f docker-compose.dev.yml up -d --build    # the app on 2301 and a SQLite web viewer on 2318
+```
+
+### Settings that matter
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MatAi__DataPath` | `/data` | Database, settings and the keys of Data Protection (cookies, the encrypted provider keys, TOTP) |
+| `MATAI_API_KEY` | – | The key of the engine API `/api/v1` (`X-Api-Key`); without it the engine API answers `503` |
+| `MATAI_ADMIN_PASSWORD` | – | At least 8 characters: seeds the administrator `admin` (no forced change) and skips the first-run page |
+| `MAT_API_KEY` | `MATAI_API_KEY` | The key of the platform API `/api/*` |
+| `MATIDENTITY_AUTHORITY` | – | `https://id.example.com`: sign-in through MatIdentity |
+| `MATIDENTITY_CLIENT_ID` | `matai` | The client id at MatIdentity |
+| `MATIDENTITY_CLIENT_SECRET` | – | Its secret |
+| `MATIDENTITY_INTERNAL_URL` | – | `http://matidentity:2300` inside Docker |
+| `MatAi__TrustedProxies` | private networks | Who may send `X-Forwarded-*` (addresses or networks, comma-separated) |
+| `MatAi__RateLimits__SignIn` / `__Api` / `__Public` | `20` / `240` / `120` | Requests a minute per address: sign-in attempts, the engine API, the public assistants |
+| `MATAI_PORT` / `MATAI_DB_PORT` | `2301` / `2318` | Host ports in the compose files |
+
+The rest is in *Settings* (also through the platform API): the name, the public address, the chat and the assistants on or off, the model of new conversations,
+how long logged prompts (14 days) and the usage (13 months) are kept, how long MatAi waits for a provider before it tries the next (120 s), how long a sign-in lasts.
+
+MatAi sends no mail, so it has no `MATSMTP_*` variables.
+
+## How apps use MatAi
+
+An app gets three variables (Mattiverse fills them in for every catalog entry with `ai: {}`):
+
+| Variable | Example | Meaning |
+|---|---|---|
+| `MATAI_URL` | `http://matai:2301/v1` | The OpenAI-compatible base URL, on the Docker network (the container of MatAi and its port) |
+| `MATAI_KEY` | `mai-…` | The key of the app's client |
+| `MATAI_MODEL` | `default` | The virtual model to use when the app does not choose |
+
+```bash
+curl $MATAI_URL/chat/completions \
+  -H "Authorization: Bearer $MATAI_KEY" -H "Content-Type: application/json" \
+  -d '{"model": "'$MATAI_MODEL'", "messages": [{"role": "user", "content": "Hello"}], "stream": true}'
+```
+
+```csharp
+// .NET (the official OpenAI package): only the endpoint changes.
+var client = new OpenAI.Chat.ChatClient(Environment.GetEnvironmentVariable("MATAI_MODEL") ?? "default",
+    new System.ClientModel.ApiKeyCredential(Environment.GetEnvironmentVariable("MATAI_KEY")),
+    new OpenAI.OpenAIClientOptions { Endpoint = new Uri(Environment.GetEnvironmentVariable("MATAI_URL")!) });
+```
+
+- `GET /v1/models` lists exactly the virtual models the client may use; any other model is `404 model_not_found`.
+- `stream: true` answers with server-sent events like OpenAI (`stream_options.include_usage` adds the usage chunk); tools and tool calls, `response_format`
+  and images (`image_url`, data URLs for Gemini) go through to the provider.
+- `POST /v1/embeddings` for a virtual model of the kind *embeddings*.
+- Errors are OpenAI's: `{"error": {"message", "type", "param", "code"}}` with `401 invalid_api_key`, `404 model_not_found`, `429 rate_limit_exceeded` /
+  `insufficient_quota`, `502 upstream_error` when every provider of the route failed, `503 model_not_configured` for a model without a route.
+- The answer names the virtual model as `model`; the header `X-MatAi-Route` says which profile and real model answered.
+
+## Mat platform: API and the engine API
+
+MatAi speaks the platform contract of the Mat apps (MatDesign [docs/PLATFORM.md](https://github.com/Real-TTX/MatDesign/blob/main/docs/PLATFORM.md), MatPlatform 1.4.0):
+
+| Address | What |
+|---|---|
+| `GET /api` | The MatApiDefinition (id `matai`): tiles (requests in 24 h, tokens and cost of the month, failing profiles, clients, conversations, public assistants), nine settings, buttons (test all profiles, links). Anonymous |
+| `GET /api/health` | `ok` / `degraded` (a failing profile) / `down` with the checks. Anonymous; the Docker health check asks it |
+| `GET /api/state[/key]` | The values of the tiles |
+| `GET/PUT /api/configure` | The settings |
+| `POST /api/actions/testProfiles` | Tests every enabled profile |
+
+Access with `X-Api-Key: <MAT_API_KEY>` (or the engine key when `MAT_API_KEY` is not set) or a token of MatIdentity for the audience `matai`.
+
+The **engine API** for Mattiverse (`/api/v1`, header `X-Api-Key` = `MATAI_API_KEY`; `503 {"error"}` without a configured key, `401` for a wrong one; the cookie
+of a session counts for nothing):
+
+| Call | Body / answer |
+|---|---|
+| `GET /api/v1/status` | `{"ok":true,"app":"matai","version":"…","apiVersion":1,"openAiPath":"/v1"}` |
+| `PUT /api/v1/clients/{id}` | id `[a-z0-9-]{2,64}`; `{"displayName":"…","managedBy":"mattiverse","allowedAliases":["default","fast"] or null for all,"monthlyTokenBudget":null or a number,"renewSecret":false}` → `201`/`200` `{"id":"…","key":"…","created":bool}`; `key` only when the client was created or `renewSecret` was set; `409` when another `managedBy` (or nobody: made in MatAi) owns it |
+| `GET /api/v1/clients` | `[{"id","displayName","managedBy","allowedAliases","monthlyTokenBudget","tokensThisMonth","lastUsedUtc"}]`, never a key |
+| `DELETE /api/v1/clients/{id}?managedBy=mattiverse` | `204`; `404` when there is none; `409` when another caller manages it (it stays) |
+| `GET`/`PUT /api/v1/settings` | `{"setupCompleted":bool}` |
+
+`allowedAliases` are names of virtual models. Errors are `{"error": "…"}` with `400`, `401`, `404`, `409` or `503`.
+
+**Sign-in through MatIdentity** (optional): with `MATIDENTITY_AUTHORITY` the sign-in page goes straight to MatIdentity (`?local=1` shows the password form), the
+redirect address is `/signin-oidc`, the signed-out address `/signout-callback-oidc`, the back-channel logout `/signout-backchannel`. A person of MatIdentity
+gets an account with the role of the claim `role` (`admin` or `user`); an account here with the same address is linked only after it signed in once with its own
+password.
+
+## How it works
+
+```
+/data
+├─ matai.db               SQLite: people, sessions, profiles (keys encrypted), virtual models and routes, clients (keys hashed), usage, prompt logs,
+│                         prices, conversations, assistants, transcripts, activity
+├─ config/system.json     JSON: the settings
+└─ dataprotection-keys/   the keys of Data Protection: cookies, the provider keys of the profiles, TOTP secrets
+```
+
+- A request: the key of the client → the virtual model (on its list?) → the limits of client, model and pair → the base instructions, the parameters, the cap
+  of the output → the routes in order until one answers → usage and cost recorded (by one writer, so a burst of requests does not wait on SQLite in parallel).
+- More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Development
+
+Stack: ASP.NET Core 10 (Razor Pages), C#, SQLite via EF Core, plain JavaScript. No Node build step.
+
+```bash
+dotnet build MatAi.slnx               # 0 warnings expected
+dotnet test                           # unit tests and the whole site in memory against a local fake provider (never a real one)
+./scripts/redeploy.ps1                # rebuild the container and redeploy the dev stack
+./scripts/redeploy.ps1 -Fresh         # ... with a clean data volume
+./scripts/update-matui.ps1            # bring a newer MatUi from a running MatDesign into wwwroot/matui
+```
+
+The dev stack is the app plus a SQLite web viewer on `http://localhost:2318`. In `Development` the account **`admin@example.com` / `Start12345`** exists and the
+engine key is `dev-key`.
+
+### Branches and versions
+
+| Branch | Purpose | Image tag | Version |
+|---|---|---|---|
+| `main` | Release | `latest`, `release`, `<version>` | `<major>.<minor>.<build>-<yyyyMMdd>` |
+| `dev` | Development | `nightly`, `<version>` | `nightly-<build>-<yyyyMMdd>` |
+| local | – | – | `local-<yyyyMMdd>` |
+
+## Status
+
+| Area | Status |
+|---|---|
+| OpenAI-compatible API: chat (streaming, tools, images), models, embeddings | ✅ |
+| Providers: OpenAI, Anthropic, Gemini, Mistral, Azure OpenAI, OpenAI-compatible (Ollama, LM Studio, vLLM) | ✅ (tested against a fake server) |
+| Virtual models: routes with fallbacks, base instructions, parameters, limits on three levels | ✅ |
+| Clients, usage per client / model / day, price table, prompt logging (off by default) | ✅ |
+| Chat for signed-in people | ✅ |
+| Public assistants: page, widget, limits per visitor, budget, question, transcripts by choice | ✅ |
+| Platform contract, engine API for Mattiverse, sign-in through MatIdentity with back-channel logout | ✅ |
+| Signing in with a ChatGPT subscription | ✗ not built: there is no documented, permitted way for a server to use a ChatGPT subscription; use an API key |
+
+## License
+
+No license file is included yet. If you intend others to reuse this, add a `LICENSE` (for example MIT) at the repo root.
