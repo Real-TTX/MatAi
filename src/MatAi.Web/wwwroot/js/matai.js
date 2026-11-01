@@ -359,6 +359,20 @@
               root.setAttribute('data-conversation', conversationId);
               history.replaceState(null, '', '/Chat?c=' + conversationId);
               if (title) { title.textContent = ev.title; }
+              // The new conversation goes to the top of the list at the side.
+              var list = root.querySelector('.ai-chat__list');
+              if (list) {
+                $$('.ai-chat__conv.is-active', list).forEach(function (a) { a.classList.remove('is-active'); a.removeAttribute('aria-current'); });
+                $$('li.mat-hint', list).forEach(function (li) { li.remove(); });
+                var item = el('li');
+                var link = el('a', 'ai-chat__conv is-active');
+                link.href = '/Chat?c=' + conversationId;
+                link.setAttribute('aria-current', 'page');
+                link.appendChild(el('span', 'ai-chat__conv-title', ev.title));
+                link.appendChild(el('span', 'ai-chat__conv-when', 'just now'));
+                item.appendChild(link);
+                list.insertBefore(item, list.firstChild);
+              }
             }
           } else if (ev.type === 'delta') {
             text += ev.text;
