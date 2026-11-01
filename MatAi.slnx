@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MatAi.Core/MatAi.Core.csproj" />
+    <Project Path="src/MatAi.Web/MatAi.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MatAi.Tests/MatAi.Tests.csproj" />
+  </Folder>
+</Solution>
