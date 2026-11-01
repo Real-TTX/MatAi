@@ -15,7 +15,7 @@
             <select class="mat-select" name="Input.Routes[@index].ProfileId" id="Input_Routes_@(index)__ProfileId" aria-label="Profile">
                 @foreach (var p in Model.Profiles)
                 {
-                    <option value="@p.Id" selected="@(p.Id == profileId)">@p.Name (@ProviderDefaults.Label(p.Kind))</option>
+                    <option value="@p.Id" selected="@(p.Id == profileId)">@p.Name</option>
                 }
             </select>
             <input class="mat-input mat-mono" name="Input.Routes[@index].Model" id="Input_Routes_@(index)__Model" value="@modelName" aria-label="Model at the provider" placeholder="gpt-4o-mini" autocomplete="off" maxlength="200" />

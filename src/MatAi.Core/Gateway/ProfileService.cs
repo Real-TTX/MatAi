@@ -19,6 +19,9 @@ public sealed record ProfileTest(bool Ok, string Message, IReadOnlyList<string> 
 /// </summary>
 public sealed class ProfileService
 {
+    /// <summary>When a success of each profile was last written (in memory).</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, DateTime> LastSuccess = new();
+
     private readonly MatAiDbContext _db;
     private readonly ISecretProtector _protector;
     private readonly ProviderRegistry _providers;
@@ -204,6 +207,22 @@ public sealed class ProfileService
     /// <summary>Remembers the result of a request or test: null for success, else the message.</summary>
     public async Task MarkAsync(long id, string? error, CancellationToken ct = default)
     {
+        // A success is written at most once a minute per profile (a busy gateway would otherwise ask for the write lock with every request).
+        var now = DateTime.UtcNow;
+        if (error is null && LastSuccess.TryGetValue(id, out var last) && now - last < TimeSpan.FromMinutes(1))
+        {
+            return;
+        }
+
+        if (error is null)
+        {
+            LastSuccess[id] = now;
+        }
+        else
+        {
+            LastSuccess.TryRemove(id, out _);
+        }
+
         var profile = await _db.Profiles.FirstOrDefaultAsync(p => p.Id == id, ct);
         if (profile is null)
         {

@@ -14,6 +14,18 @@ public sealed class DatabaseService
 
     public Task MigrateAsync(CancellationToken ct = default) => _db.Database.MigrateAsync(ct);
 
+    /// <summary>
+    /// Write-ahead logging: readers no longer block the writer (and the other way round). The gateway writes a row of usage with every request while pages and
+    /// the viewer of the dev stack read; with the default journal a long read could make a write wait for the busy timeout. The mode stays with the file.
+    /// </summary>
+    public async Task UseWriteAheadLogAsync(CancellationToken ct = default)
+    {
+        if (_db.Database.IsSqlite())
+        {
+            await _db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
+        }
+    }
+
     /// <summary>Removes the migration lock of a process that was stopped while it migrated (see <see cref="MigrationLock"/>); returns whether there was one.</summary>
     public Task<bool> ReleaseStaleMigrationLockAsync(CancellationToken ct = default) => MigrationLock.ReleaseStaleAsync(_db.Database, ct);
 

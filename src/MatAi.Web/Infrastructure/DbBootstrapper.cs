@@ -27,6 +27,7 @@ public static class DbBootstrapper
         }
 
         await database.MigrateAsync();
+        await database.UseWriteAheadLogAsync();
         await provider.GetRequiredService<VirtualModelService>().EnsureStandardAsync();
         await provider.GetRequiredService<UsageService>().SeedPricesAsync();
 

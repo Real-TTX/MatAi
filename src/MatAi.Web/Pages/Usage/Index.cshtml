@@ -81,7 +81,7 @@ else
                 @foreach (var r in rows)
                 {
                     <tr>
-                        <th scope="row" class="@(Model.By == "model" ? "mat-mono" : "")">
+                        <td class="@(Model.By == "model" ? "mat-mono" : "")">
                             @if (Model.By == "model")
                             {
                                 <a href="/Usage?by=client&month=@Model.Month&model=@Uri.EscapeDataString(r.Key)">@r.Label</a>
@@ -94,7 +94,7 @@ else
                             {
                                 @r.Label
                             }
-                        </th>
+                        </td>
                         <td class="mat-num">@Ui.Number(r.Requests)</td>
                         <td class="mat-hide-sm mat-num">@Ui.Number(r.InputTokens)</td>
                         <td class="mat-hide-sm mat-num">@Ui.Number(r.OutputTokens)</td>

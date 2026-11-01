@@ -26,7 +26,7 @@
 .ai-bar .mat-meter { margin-top: 2px; }
 
 /* ---- The routes of a virtual model: one row per profile and model ---- */
-.ai-route { display: grid; grid-template-columns: 2rem minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--mat-space-2); align-items: center; }
+.ai-route { display: grid; grid-template-columns: 2rem minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: var(--mat-space-2); align-items: center; }
 .ai-route__pos { color: var(--mat-text-muted); font-variant-numeric: tabular-nums; text-align: center; }
 .ai-routes { display: grid; gap: var(--mat-space-2); }
 @media (max-width: 600px) {
@@ -114,6 +114,7 @@
    ===================================================================== */
 .ai-public { display: flex; flex-direction: column; height: 100dvh; background: var(--mat-bg); }
 .ai-public__head { display: flex; gap: var(--mat-space-3); align-items: center; padding: var(--mat-space-3) var(--mat-space-4); border-bottom: 1px solid var(--mat-border); background: var(--mat-surface); }
+.ai-public__head > div { flex: 1; min-width: 0; }
 .ai-public__head h1 { margin: 0; font-size: var(--mat-fs-lg); }
 .ai-public__head p { margin: 0; color: var(--mat-text-muted); font-size: var(--mat-fs-xs); }
 .ai-public__foot { padding: var(--mat-space-1) var(--mat-space-4) var(--mat-space-2); color: var(--mat-text-faint); font-size: var(--mat-fs-xs); text-align: center; }
@@ -124,3 +125,11 @@
 /* The button that opens the list of conversations: only where the list does not fit beside the chat. */
 .ai-chat__list-toggle { display: none; }
 @media (max-width: 900px) { .ai-chat__list-toggle { display: inline-flex; } }
+
+/* A phone: the bar of the conversation stays one line (the title gives way, the model picker is narrower). */
+@media (max-width: 600px) {
+  .ai-chat__bar { flex-wrap: nowrap; gap: var(--mat-space-1); padding: var(--mat-space-2) var(--mat-space-3); }
+  .ai-chat__title { min-width: 0; }
+  .ai-chat__bar .mat-select { min-width: 0; width: 7.5rem; flex: none; }
+  .ai-chat__log { padding: var(--mat-space-4) var(--mat-space-3); }
+}

@@ -21,11 +21,13 @@ public sealed class UsageService
 {
     private readonly MatAiDbContext _db;
     private readonly TimeProvider _clock;
+    private readonly UsageWriter _writer;
 
-    public UsageService(MatAiDbContext db, TimeProvider clock)
+    public UsageService(MatAiDbContext db, TimeProvider clock, UsageWriter writer)
     {
         _db = db;
         _clock = clock;
+        _writer = writer;
     }
 
     /// <summary>The first moment of the current calendar month (UTC).</summary>
@@ -35,12 +37,11 @@ public sealed class UsageService
         return new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
     }
 
-    public async Task RecordAsync(UsageRecord record)
+    /// <summary>Writes a row of usage through the one writer (<see cref="UsageWriter"/>), also when the caller went away: the tokens were used.</summary>
+    public Task RecordAsync(UsageRecord record)
     {
         record.Error = record.Error is { Length: > 500 } error ? error[..500] : record.Error;
-        _db.Usage.Add(record);
-        // Even when the caller went away: the tokens were used.
-        await _db.SaveChangesAsync(CancellationToken.None);
+        return _writer.WriteAsync(record);
     }
 
     /// <summary>The tokens (in + out) used this month by what the filters name (all null: everything).</summary>
@@ -277,17 +278,14 @@ public sealed class UsageService
 
     // ------------------------------------------------------------------ prompt logs
 
-    public async Task WritePromptAsync(long? clientId, string model, string request, string? response)
-    {
-        _db.PromptLogs.Add(new PromptLog
+    public Task WritePromptAsync(long? clientId, string model, string request, string? response)
+        => _writer.WriteAsync(new PromptLog
         {
             ClientId = clientId,
             VirtualModel = model,
             Request = request.Length > 65536 ? request[..65536] : request,
             Response = response is { Length: > 65536 } ? response[..65536] : response,
         });
-        await _db.SaveChangesAsync(CancellationToken.None);
-    }
 
     public async Task<(List<PromptLog> Items, int Total)> PromptsAsync(long? clientId, int skip, int take, CancellationToken ct = default)
     {

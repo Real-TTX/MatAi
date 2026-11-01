@@ -48,6 +48,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ConversationService>();
         services.AddScoped<AssistantService>();
         services.AddHostedService<MaintenanceWorker>();
+        services.AddSingleton<UsageWriter>();
+        services.AddHostedService(sp => sp.GetRequiredService<UsageWriter>());
         return services;
     }
 }

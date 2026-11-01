@@ -21,6 +21,9 @@ public sealed record ClientUpsert(int Status, Client? Client, string? Key, bool 
 /// </summary>
 public sealed partial class ClientService
 {
+    /// <summary>When each client was last written as used (in memory: one write a minute per client).</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, DateTime> LastTouched = new();
+
     private readonly MatAiDbContext _db;
 
     public ClientService(MatAiDbContext db)
@@ -210,10 +213,17 @@ public sealed partial class ClientService
         return errors;
     }
 
-    /// <summary>Remembers when the client last called (at most once a minute).</summary>
+    /// <summary>Remembers when the client last called (at most once a minute; the other requests of the minute do not even ask the database for its write lock).</summary>
     public async Task TouchAsync(long id, CancellationToken ct = default)
     {
-        var limit = DateTime.UtcNow.AddMinutes(-1);
+        var now = DateTime.UtcNow;
+        if (LastTouched.TryGetValue(id, out var last) && now - last < TimeSpan.FromMinutes(1))
+        {
+            return;
+        }
+
+        LastTouched[id] = now;
+        var limit = now.AddMinutes(-1);
         await _db.Clients.Where(c => c.Id == id && (c.LastUsedUtc == null || c.LastUsedUtc < limit))
             .ExecuteUpdateAsync(s => s.SetProperty(c => c.LastUsedUtc, DateTime.UtcNow), ct);
     }
