@@ -1,0 +1,53 @@
+@page
+@model MatAi.Web.Pages.Assistants.TranscriptsModel
+@{
+    var name = Model.Assistant?.Name ?? "Assistant";
+    ViewData["Title"] = "Transcripts";
+    ViewData["PageSub"] = Model.Assistant?.KeepTranscriptDays > 0
+        ? $"{name} keeps what visitors write for {Model.Assistant.KeepTranscriptDays} days."
+        : $"{name} keeps nothing visitors write.";
+    ViewData["Crumbs"] = Crumbs.Of(("Public", null), ("Assistants", "/Assistants"), (name, $"/Assistants/Edit?id={Model.Id}"), ("Transcripts", null));
+}
+
+<div class="mat-list">
+    @if (Model.Items.Count == 0)
+    {
+        <div class="mat-empty mat-empty--first">
+            <span class="mat-empty__icon"><icon name="file-text" /></span>
+            <div class="mat-empty__title">No transcripts</div>
+            <p>@(Model.Assistant?.KeepTranscriptDays > 0 ? "No visitor has asked anything yet." : "Set the days to keep in the assistant's privacy settings to see what visitors ask.")</p>
+        </div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <caption class="mat-sr-only">Transcripts</caption>
+                <thead><tr><th scope="col">When</th><th scope="col" class="mat-hide-sm">Visitor</th><th scope="col">Question</th><th scope="col">Answer</th></tr></thead>
+                <tbody>
+                    @foreach (var t in Model.Items)
+                    {
+                        <tr>
+                            <td>@Format.Ago(t.CreateDate)</td>
+                            <td class="mat-hide-sm mat-mono">@t.Visitor[..6]</td>
+                            <td>@t.Question</td>
+                            <td>@(t.Answer.Length > 240 ? t.Answer[..240] + "…" : t.Answer)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <partial name="_Pager" model="Model.Pager" />
+
+    <div class="mat-actions">
+        <a class="mat-btn mat-btn--secondary" href="/Assistants/Edit?id=@Model.Id"><icon name="back" /><span>Back</span></a>
+        @if (Model.Items.Count > 0)
+        {
+            <form method="post" asp-page-handler="Delete" asp-route-id="@Model.Id" data-confirm="Delete every transcript of @Model.Assistant?.Name now?" data-confirm-ok="Delete" data-confirm-danger>
+                <button type="submit" class="mat-btn mat-btn--danger"><icon name="trash" /><span>Delete all</span></button>
+            </form>
+        }
+    </div>
+</div>

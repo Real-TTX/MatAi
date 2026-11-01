@@ -1,0 +1,565 @@
+/* MatAi: the behaviour only this app has. Plain JavaScript, no build step.
+   The shell, the theme, dialogs (data-confirm), forms, validation, copy (data-copy) and the dependent fields (data-show-if) are the toolkit's:
+   wwwroot/matui/matui.js. Every behaviour here is switched on by a data-* attribute.
+
+   - data-meter="42"            the width of a .mat-meter__fill in percent (a bar in a table: a chart as a table)
+   - data-routes                the routes of a virtual model: add, remove and move rows (a <template data-route-template> is the new row)
+   - data-chat                  the chat of a signed-in person (/Chat): send, stream, stop, regenerate, copy, images
+   - data-assistant-chat        the chat of a public assistant (/a/{slug}): the conversation stays in the visitor's tab only
+   - data-markdown              text that is shown as Markdown; the Markdown becomes elements (never HTML from the text: no injection) */
+(function () {
+  'use strict';
+
+  var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+  var el = function (tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text != null) { e.textContent = text; }
+    return e;
+  };
+
+  // ------------------------------------------------------------------ bars of a table
+
+  $$('[data-meter]').forEach(function (fill) {
+    var v = Math.max(0, Math.min(100, parseFloat(fill.getAttribute('data-meter')) || 0));
+    fill.style.setProperty('--mat-meter', v + '%');
+  });
+
+  // ------------------------------------------------------------------ a select that applies at once: <select data-autosubmit> (the month of the usage)
+
+  $$('select[data-autosubmit]').forEach(function (select) {
+    select.addEventListener('change', function () { if (select.form) { select.form.requestSubmit ? select.form.requestSubmit() : select.form.submit(); } });
+  });
+
+  // ------------------------------------------------------------------ Markdown, safely: every text goes in as text, only these elements are made
+
+  function safeUrl(url) {
+    return /^(https?:\/\/|mailto:)/i.test(url) ? url : null;
+  }
+
+  // Inline: `code`, **bold**, *italic* / _italic_, [text](https://...).
+  function inline(text, parent) {
+    var re = /(`+)([\s\S]*?)\1|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|\*([^*\s][^*]*?)\*|_([^_\s][^_]*?)_|\[([^\]]+)\]\(([^)\s]+)\)/;
+    while (text.length) {
+      var m = re.exec(text);
+      if (!m) { parent.appendChild(document.createTextNode(text)); return; }
+      if (m.index > 0) { parent.appendChild(document.createTextNode(text.slice(0, m.index))); }
+      if (m[1]) { parent.appendChild(el('code', null, m[2])); }
+      else if (m[3] || m[4]) { var b = el('strong'); inline(m[3] || m[4], b); parent.appendChild(b); }
+      else if (m[5] || m[6]) { var i = el('em'); inline(m[5] || m[6], i); parent.appendChild(i); }
+      else if (m[7]) {
+        var url = safeUrl(m[8]);
+        if (url) { var a = el('a'); a.href = url; a.rel = 'noopener noreferrer nofollow'; a.target = '_blank'; inline(m[7], a); parent.appendChild(a); }
+        else { parent.appendChild(document.createTextNode(m[0])); }
+      }
+      text = text.slice(m.index + m[0].length);
+    }
+  }
+
+  function lines(parent, rows) {
+    rows.forEach(function (row, n) {
+      if (n > 0) { parent.appendChild(el('br')); }
+      inline(row, parent);
+    });
+  }
+
+  function cells(row) {
+    return row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function (c) { return c.trim(); });
+  }
+
+  // Blocks: fenced code, headings, lists, quotes, tables, paragraphs.
+  function markdown(source, target) {
+    while (target.firstChild) { target.removeChild(target.firstChild); }
+    var all = String(source || '').replace(/\r\n?/g, '\n').split('\n');
+    var i = 0;
+    while (i < all.length) {
+      var line = all[i];
+      var fence = /^\s*(```|~~~)\s*([\w+-]*)\s*$/.exec(line);
+      if (fence) {
+        var code = [];
+        i++;
+        while (i < all.length && all[i].trim().indexOf(fence[1]) !== 0) { code.push(all[i]); i++; }
+        i++;
+        var pre = el('pre');
+        var c = el('code', null, code.join('\n'));
+        if (fence[2]) { c.setAttribute('data-lang', fence[2]); }
+        pre.appendChild(c);
+        target.appendChild(pre);
+        continue;
+      }
+      if (!line.trim()) { i++; continue; }
+      var heading = /^(#{1,6})\s+(.*)$/.exec(line);
+      if (heading) {
+        var h = el(heading[1].length <= 2 ? 'h3' : 'h4');
+        inline(heading[2], h);
+        target.appendChild(h);
+        i++;
+        continue;
+      }
+      if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
+        var ordered = /^\s*\d+[.)]\s+/.test(line);
+        var list = el(ordered ? 'ol' : 'ul');
+        while (i < all.length && /^\s*([-*+]|\d+[.)])\s+/.test(all[i])) {
+          var li = el('li');
+          inline(all[i].replace(/^\s*([-*+]|\d+[.)])\s+/, ''), li);
+          list.appendChild(li);
+          i++;
+        }
+        target.appendChild(list);
+        continue;
+      }
+      if (/^\s*>/.test(line)) {
+        var quote = [];
+        while (i < all.length && /^\s*>/.test(all[i])) { quote.push(all[i].replace(/^\s*>\s?/, '')); i++; }
+        var bq = el('blockquote');
+        lines(bq, quote);
+        target.appendChild(bq);
+        continue;
+      }
+      if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < all.length && /^\s*\|?\s*:?-{2,}/.test(all[i + 1])) {
+        var table = el('table');
+        var head = el('tr');
+        cells(line).forEach(function (t) { var th = el('th'); inline(t, th); head.appendChild(th); });
+        var thead = el('thead');
+        thead.appendChild(head);
+        table.appendChild(thead);
+        var tbody = el('tbody');
+        i += 2;
+        while (i < all.length && /^\s*\|.*\|\s*$/.test(all[i])) {
+          var tr = el('tr');
+          cells(all[i]).forEach(function (t) { var td = el('td'); inline(t, td); tr.appendChild(td); });
+          tbody.appendChild(tr);
+          i++;
+        }
+        table.appendChild(tbody);
+        var wrap = el('div', 'mat-table-wrap');
+        wrap.appendChild(table);
+        target.appendChild(wrap);
+        continue;
+      }
+      var para = [];
+      while (i < all.length && all[i].trim() && !/^\s*(```|~~~|#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(all[i])) { para.push(all[i]); i++; }
+      if (!para.length) { para.push(all[i]); i++; }
+      var p = el('p');
+      lines(p, para);
+      target.appendChild(p);
+    }
+  }
+
+  window.MatAiMarkdown = markdown;
+  $$('[data-markdown]').forEach(function (node) { node._raw = node.textContent; markdown(node._raw, node); });
+
+  // ------------------------------------------------------------------ the routes of a virtual model
+
+  $$('[data-routes]').forEach(function (root) {
+    var list = root.querySelector('.ai-routes');
+    var template = root.querySelector('template[data-route-template]');
+    function renumber() {
+      $$('.ai-route', list).forEach(function (row, n) {
+        row.querySelector('.ai-route__pos').textContent = String(n + 1);
+        $$('select, input', row).forEach(function (input) {
+          input.name = input.name.replace(/Routes\[\d+\]/, 'Routes[' + n + ']');
+          input.id = input.id.replace(/Routes_\d+_/, 'Routes_' + n + '_');
+        });
+      });
+      var add = root.querySelector('[data-route-add]');
+      if (add) { add.disabled = $$('.ai-route', list).length >= parseInt(root.getAttribute('data-max') || '6', 10); }
+    }
+    root.addEventListener('click', function (e) {
+      var button = e.target.closest('button');
+      if (!button || !root.contains(button)) { return; }
+      var row = button.closest('.ai-route');
+      if (button.hasAttribute('data-route-add')) {
+        list.appendChild(template.content.firstElementChild.cloneNode(true));
+        renumber();
+        var last = list.lastElementChild.querySelector('select');
+        if (last) { last.focus(); }
+      } else if (button.hasAttribute('data-route-remove') && row) {
+        row.remove();
+        renumber();
+      } else if (button.hasAttribute('data-route-up') && row && row.previousElementSibling) {
+        list.insertBefore(row, row.previousElementSibling);
+        renumber();
+      }
+    });
+    renumber();
+  });
+
+  // ------------------------------------------------------------------ reading server-sent events from a fetch
+
+  function readEvents(response, onEvent) {
+    var reader = response.body.getReader();
+    var decoder = new TextDecoder();
+    var buffer = '';
+    function pump() {
+      return reader.read().then(function (part) {
+        if (part.done) { return; }
+        buffer += decoder.decode(part.value, { stream: true });
+        var cut;
+        while ((cut = buffer.indexOf('\n\n')) >= 0) {
+          var block = buffer.slice(0, cut);
+          buffer = buffer.slice(cut + 2);
+          var data = block.split('\n').filter(function (l) { return l.indexOf('data:') === 0; }).map(function (l) { return l.slice(5).replace(/^ /, ''); }).join('\n');
+          if (data) {
+            try { onEvent(JSON.parse(data)); } catch (err) { /* not JSON: ignored */ }
+          }
+        }
+        return pump();
+      });
+    }
+    return pump();
+  }
+
+  function antiforgery() {
+    var input = document.querySelector('input[name="__RequestVerificationToken"]');
+    return input ? input.value : '';
+  }
+
+  function copyText(text, button) {
+    if (!navigator.clipboard) { return; }
+    navigator.clipboard.writeText(text).then(function () {
+      var label = button.getAttribute('aria-label');
+      button.setAttribute('aria-label', 'Copied');
+      button.classList.add('is-active');
+      setTimeout(function () { button.setAttribute('aria-label', label); button.classList.remove('is-active'); }, 1200);
+    });
+  }
+
+  function icon(name) {
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'mat-icon');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    var use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', '#mat-i-' + name);
+    svg.appendChild(use);
+    return svg;
+  }
+
+  function iconButton(name, label) {
+    var b = el('button', 'mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm');
+    b.type = 'button';
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    b.appendChild(icon(name));
+    return b;
+  }
+
+  // A message of the log: who, the body (Markdown for an answer), the tools.
+  function message(log, role, text, who) {
+    var box = el('div', 'ai-msg ai-msg--' + role);
+    box.appendChild(el('div', 'ai-msg__who', who));
+    var body = el('div', 'ai-msg__body');
+    if (role === 'user') { body.textContent = text; } else { markdown(text, body); }
+    box.appendChild(body);
+    box._raw = text;
+    log.appendChild(box);
+    return box;
+  }
+
+  function autoGrow(textarea) {
+    textarea.addEventListener('input', function () {
+      textarea.style.height = 'auto';
+      textarea.style.height = Math.min(textarea.scrollHeight, 224) + 'px';
+    });
+  }
+
+  function scrollDown(scroller) { scroller.scrollTop = scroller.scrollHeight; }
+
+  // ------------------------------------------------------------------ the chat of a signed-in person
+
+  $$('[data-chat]').forEach(function (root) {
+    var log = root.querySelector('.ai-chat__inner');
+    var scroller = root.querySelector('.ai-chat__log');
+    var form = root.querySelector('form[data-composer]');
+    var textarea = form.querySelector('textarea');
+    var send = form.querySelector('[data-send]');
+    var stop = form.querySelector('[data-stop]');
+    var model = root.querySelector('[data-model]');
+    var attach = form.querySelector('[data-attach]');
+    var fileInput = form.querySelector('input[type=file]');
+    var files = form.querySelector('.ai-composer__files');
+    var title = root.querySelector('.ai-chat__title');
+    var empty = root.querySelector('.ai-chat__empty');
+    var conversationId = root.getAttribute('data-conversation') || null;
+    var images = [];
+    var controller = null;
+
+    function busy(on) {
+      send.hidden = on;
+      stop.hidden = !on;
+      textarea.disabled = on;
+    }
+
+    function updateAttach() {
+      var option = model && model.options[model.selectedIndex];
+      var vision = option && option.getAttribute('data-vision') === 'true';
+      attach.hidden = !vision;
+      if (!vision) { images = []; drawFiles(); }
+    }
+
+    function drawFiles() {
+      while (files.firstChild) { files.removeChild(files.firstChild); }
+      images.forEach(function (src, n) {
+        var img = el('img');
+        img.src = src;
+        img.alt = 'Image ' + (n + 1);
+        files.appendChild(img);
+      });
+      if (images.length) {
+        var clear = iconButton('x', 'Remove the images');
+        clear.addEventListener('click', function () { images = []; drawFiles(); });
+        files.appendChild(clear);
+      }
+      files.hidden = images.length === 0;
+    }
+
+    function tools(box, last) {
+      var bar = el('div', 'ai-msg__tools');
+      var copy = iconButton('copy', 'Copy the answer');
+      copy.addEventListener('click', function () { copyText(box._raw || '', copy); });
+      bar.appendChild(copy);
+      if (last) {
+        var again = iconButton('refresh', 'Answer again');
+        again.setAttribute('data-regenerate', '');
+        again.addEventListener('click', function () { regenerate(box); });
+        bar.appendChild(again);
+      }
+      box.appendChild(bar);
+    }
+
+    function clearRegenerate() {
+      $$('[data-regenerate]', log).forEach(function (b) { b.remove(); });
+    }
+
+    function stream(url, payload, answer) {
+      busy(true);
+      controller = new AbortController();
+      var body = answer.querySelector('.ai-msg__body');
+      body.classList.add('ai-typing');
+      var text = '';
+      var frame = 0;
+      function draw() { frame = 0; markdown(text, body); answer._raw = text; scrollDown(scroller); }
+      function fail(messageText) {
+        answer.classList.add('is-error');
+        if (!text) { body.textContent = messageText; } else { answer.appendChild(el('div', 'ai-msg__note', messageText)); }
+      }
+      return fetch(url, {
+        method: 'POST', credentials: 'same-origin', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'RequestVerificationToken': antiforgery() },
+        body: JSON.stringify(payload)
+      }).then(function (response) {
+        if (!response.ok) {
+          return response.json().catch(function () { return {}; }).then(function (d) { fail(d.error || ('The request failed (' + response.status + ').')); });
+        }
+        return readEvents(response, function (ev) {
+          if (ev.type === 'start') {
+            if (!conversationId) {
+              conversationId = String(ev.conversationId);
+              root.setAttribute('data-conversation', conversationId);
+              history.replaceState(null, '', '/Chat?c=' + conversationId);
+              if (title) { title.textContent = ev.title; }
+            }
+          } else if (ev.type === 'delta') {
+            text += ev.text;
+            if (!frame) { frame = requestAnimationFrame(draw); }
+          } else if (ev.type === 'error') {
+            draw();
+            fail(ev.message);
+          } else if (ev.type === 'done') {
+            draw();
+            tools(answer, true);
+          }
+        });
+      }).catch(function (err) {
+        if (err && err.name === 'AbortError') {
+          answer.appendChild(el('div', 'ai-msg__note', 'Stopped.'));
+          if (text) { tools(answer, true); }
+        } else {
+          fail('The connection broke off. Try again.');
+        }
+      }).then(function () {
+        if (frame) { cancelAnimationFrame(frame); draw(); }
+        body.classList.remove('ai-typing');
+        controller = null;
+        busy(false);
+        textarea.focus();
+      });
+    }
+
+    function regenerate(box) {
+      if (!conversationId || controller) { return; }
+      clearRegenerate();
+      box.remove();
+      var answer = message(log, 'assistant', '', model.value);
+      stream('/chat/api/regenerate', { conversationId: Number(conversationId), model: model.value }, answer);
+    }
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var content = textarea.value.trim();
+      if ((!content && !images.length) || controller || !model) { return; }
+      if (empty) { empty.remove(); empty = null; }
+      clearRegenerate();
+      var question = message(log, 'user', content, 'You');
+      if (images.length) {
+        var strip = el('div', 'ai-msg__images');
+        images.forEach(function (src) { var img = el('img'); img.src = src; img.alt = 'Attached image'; strip.appendChild(img); });
+        question.appendChild(strip);
+      }
+      var payload = { conversationId: conversationId ? Number(conversationId) : null, model: model.value, content: content, images: images };
+      textarea.value = '';
+      textarea.style.height = '';
+      images = [];
+      drawFiles();
+      var answer = message(log, 'assistant', '', model.value);
+      scrollDown(scroller);
+      stream('/chat/api/send', payload, answer);
+    });
+
+    textarea.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+    });
+    stop.addEventListener('click', function () { if (controller) { controller.abort(); } });
+    if (model) { model.addEventListener('change', updateAttach); }
+    attach.addEventListener('click', function () { fileInput.click(); });
+    fileInput.addEventListener('change', function () {
+      Array.prototype.slice.call(fileInput.files || []).slice(0, 4 - images.length).forEach(function (file) {
+        if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type) || file.size > 4 * 1024 * 1024) { return; }
+        var reader = new FileReader();
+        reader.onload = function () { images.push(String(reader.result)); drawFiles(); };
+        reader.readAsDataURL(file);
+      });
+      fileInput.value = '';
+    });
+
+    // The answers the server drew: tools for each, Regenerate for the last.
+    var answers = $$('.ai-msg--assistant', log);
+    answers.forEach(function (box, n) {
+      var md = box.querySelector('[data-markdown]');
+      box._raw = md ? md._raw : '';
+      tools(box, n === answers.length - 1 && box === log.lastElementChild);
+    });
+    autoGrow(textarea);
+    updateAttach();
+    drawFiles();
+    scrollDown(scroller);
+
+    var listToggle = root.querySelector('[data-chat-list]');
+    if (listToggle) { listToggle.addEventListener('click', function () { root.classList.toggle('is-listing'); }); }
+  });
+
+  // ------------------------------------------------------------------ the chat of a public assistant
+
+  $$('[data-assistant-chat]').forEach(function (root) {
+    var slug = root.getAttribute('data-assistant-chat');
+    var key = 'matai.assistant.' + slug;
+    var passKey = key + '.pass';
+    var log = root.querySelector('.ai-chat__inner');
+    var scroller = root.querySelector('.ai-chat__log');
+    var form = root.querySelector('form[data-composer]');
+    var textarea = form.querySelector('textarea');
+    var send = form.querySelector('[data-send]');
+    var stop = form.querySelector('[data-stop]');
+    var challenge = root.querySelector('[data-challenge]');
+    var reset = root.querySelector('[data-reset]');
+    var welcome = root.getAttribute('data-welcome');
+    var name = root.getAttribute('data-name') || 'Assistant';
+    var history = [];
+    var controller = null;
+    try { history = JSON.parse(sessionStorage.getItem(key) || '[]'); } catch (err) { history = []; }
+
+    function save() { try { sessionStorage.setItem(key, JSON.stringify(history.slice(-40))); } catch (err) { /* private mode */ } }
+
+    function draw() {
+      while (log.firstChild) { log.removeChild(log.firstChild); }
+      if (welcome) { message(log, 'assistant', welcome, name); }
+      history.forEach(function (m) { message(log, m.role, m.content, m.role === 'user' ? 'You' : name); });
+      scrollDown(scroller);
+    }
+
+    function busy(on) { send.hidden = on; stop.hidden = !on; textarea.disabled = on; }
+
+    function askChallenge(then) {
+      fetch('/a/' + slug + '/api/challenge', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) {
+        challenge.hidden = false;
+        challenge.querySelector('[data-question]').textContent = d.question;
+        var input = challenge.querySelector('input');
+        input.value = '';
+        input.focus();
+        challenge.onsubmit = function (e) {
+          e.preventDefault();
+          fetch('/a/' + slug + '/api/solve', {
+            method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: d.token, answer: input.value })
+          }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); }).then(function (res) {
+            if (res.ok && res.body.pass) {
+              try { sessionStorage.setItem(passKey, res.body.pass); } catch (err) { /* private mode */ }
+              challenge.hidden = true;
+              then();
+            } else {
+              askChallenge(then);
+            }
+          });
+        };
+      });
+    }
+
+    function ask() {
+      var answer = message(log, 'assistant', '', name);
+      var body = answer.querySelector('.ai-msg__body');
+      body.classList.add('ai-typing');
+      busy(true);
+      controller = new AbortController();
+      var text = '';
+      var headers = { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' };
+      var pass = null;
+      try { pass = sessionStorage.getItem(passKey); } catch (err) { pass = null; }
+      if (pass) { headers['X-MatAi-Pass'] = pass; }
+      function fail(t) { answer.classList.add('is-error'); body.textContent = t; }
+      fetch('/a/' + slug + '/api/chat', {
+        method: 'POST', credentials: 'same-origin', signal: controller.signal, headers: headers,
+        body: JSON.stringify({ messages: history })
+      }).then(function (response) {
+        if (!response.ok) {
+          return response.json().catch(function () { return {}; }).then(function (d) {
+            if (d.challenge) { answer.remove(); askChallenge(ask); return; }
+            fail(d.error || 'The assistant is not available right now.');
+          });
+        }
+        return readEvents(response, function (ev) {
+          if (ev.type === 'delta') { text += ev.text; markdown(text, body); scrollDown(scroller); }
+          else if (ev.type === 'error') { fail(ev.message); }
+        });
+      }).catch(function (err) {
+        if (!(err && err.name === 'AbortError')) { fail('The connection broke off. Try again.'); }
+      }).then(function () {
+        body.classList.remove('ai-typing');
+        if (text) { history.push({ role: 'assistant', content: text }); save(); }
+        controller = null;
+        busy(false);
+        textarea.focus();
+      });
+    }
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var content = textarea.value.trim();
+      if (!content || controller) { return; }
+      history.push({ role: 'user', content: content });
+      save();
+      message(log, 'user', content, 'You');
+      textarea.value = '';
+      textarea.style.height = '';
+      scrollDown(scroller);
+      ask();
+    });
+    textarea.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+    });
+    stop.addEventListener('click', function () { if (controller) { controller.abort(); } });
+    if (reset) { reset.addEventListener('click', function () { history = []; save(); draw(); textarea.focus(); }); }
+    autoGrow(textarea);
+    draw();
+  });
+})();

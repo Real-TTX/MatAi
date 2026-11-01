@@ -1,0 +1,118 @@
+@page
+@model MatAi.Web.Pages.Usage.IndexModel
+@{
+    ViewData["Title"] = "Usage";
+    ViewData["PageSub"] = "Requests, tokens and the cost estimate of " + Model.MonthLabel + ". The cost comes from the price table.";
+    ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Usage", null));
+    var rows = Model.Rows;
+    var max = Model.MaxTokens;
+    var heading = Model.By switch { "model" => "Virtual model", "day" => "Day", _ => "Caller" };
+}
+
+<tab-bar model="@Model.Tabs" label="Usage" />
+
+<form method="get" class="mat-form mat-form--inline" novalidate>
+    <input type="hidden" name="by" value="@Model.By" />
+    <mat-field label="Month" for-id="month">
+        <select id="month" name="month" class="mat-select" data-autosubmit>
+            @foreach (var (value, label) in Model.Months)
+            {
+                <option value="@value" selected="@(value == Model.Month)">@label</option>
+            }
+        </select>
+    </mat-field>
+    <mat-field label="Client" for-id="client">
+        <select id="client" name="client" class="mat-select" data-autosubmit>
+            <option value="">All callers</option>
+            @foreach (var (id, name) in Model.ClientOptions)
+            {
+                <option value="@id" selected="@(id == Model.ClientId)">@name</option>
+            }
+        </select>
+    </mat-field>
+    <mat-field label="Virtual model" for-id="model">
+        <select id="model" name="model" class="mat-select" data-autosubmit>
+            <option value="">All models</option>
+            @foreach (var name in Model.ModelOptions)
+            {
+                <option value="@name" selected="@(name == Model.ModelName)">@name</option>
+            }
+        </select>
+    </mat-field>
+    <div class="mat-btn-row mat-btn-row--plain">
+        <button type="submit" class="mat-btn mat-btn--secondary"><icon name="filter" /><span>Show</span></button>
+    </div>
+</form>
+
+@if (rows.Count == 0)
+{
+    <div class="mat-empty mat-empty--framed ai-section">
+        <span class="mat-empty__icon"><icon name="bar-chart" /></span>
+        <div class="mat-empty__title">No requests in @Model.MonthLabel</div>
+        <p>When the apps, the chat or the assistants use MatAi, their tokens show here.</p>
+    </div>
+}
+else
+{
+    <div class="mat-stats ai-section">
+        <div class="mat-stat"><span class="mat-stat__label">Requests</span><span class="mat-stat__value">@Ui.Number(rows.Sum(r => r.Requests))</span></div>
+        <div class="mat-stat"><span class="mat-stat__label">Tokens</span><span class="mat-stat__value">@Ui.Short(rows.Sum(r => r.TotalTokens))</span></div>
+        <div class="mat-stat"><span class="mat-stat__label">Cost (estimate)</span><span class="mat-stat__value">@Ui.Dollars(rows.Sum(r => r.CostMicros))</span></div>
+        <div class="mat-stat @(rows.Sum(r => r.Failed) > 0 ? "mat-stat--danger" : "")"><span class="mat-stat__label">Failed</span><span class="mat-stat__value">@Ui.Number(rows.Sum(r => r.Failed))</span></div>
+        <div class="mat-stat @(rows.Sum(r => r.Limited) > 0 ? "mat-stat--warning" : "")"><span class="mat-stat__label">Limited</span><span class="mat-stat__value">@Ui.Number(rows.Sum(r => r.Limited))</span></div>
+    </div>
+
+    <div class="mat-table-wrap ai-section">
+        <table class="mat-table">
+            <caption class="mat-sr-only">Usage @Model.By</caption>
+            <thead>
+                <tr>
+                    <th scope="col">@heading</th>
+                    <th scope="col" class="mat-num">Requests</th>
+                    <th scope="col" class="mat-hide-sm mat-num">In</th>
+                    <th scope="col" class="mat-hide-sm mat-num">Out</th>
+                    <th scope="col">Tokens</th>
+                    <th scope="col" class="mat-num">Cost</th>
+                    <th scope="col" class="mat-hide-sm mat-num">Failed / limited</th>
+                    <th scope="col" class="mat-hide-sm mat-num">Time</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var r in rows)
+                {
+                    <tr>
+                        <th scope="row" class="@(Model.By == "model" ? "mat-mono" : "")">
+                            @if (Model.By == "model")
+                            {
+                                <a href="/Usage?by=client&month=@Model.Month&model=@Uri.EscapeDataString(r.Key)">@r.Label</a>
+                            }
+                            else if (Model.By == "client" && r.Key.StartsWith("client:", StringComparison.Ordinal))
+                            {
+                                <a href="/Usage?by=model&month=@Model.Month&client=@r.Key[7..]">@r.Label</a>
+                            }
+                            else
+                            {
+                                @r.Label
+                            }
+                        </th>
+                        <td class="mat-num">@Ui.Number(r.Requests)</td>
+                        <td class="mat-hide-sm mat-num">@Ui.Number(r.InputTokens)</td>
+                        <td class="mat-hide-sm mat-num">@Ui.Number(r.OutputTokens)</td>
+                        <td class="ai-bar">
+                            <span class="mat-num">@Ui.Short(r.TotalTokens)</span>
+                            <div class="mat-meter mat-meter--sm"><div class="mat-meter__fill" data-meter="@Ui.Percent(r.TotalTokens, max)"></div></div>
+                        </td>
+                        <td class="mat-num">@Ui.Dollars(r.CostMicros)</td>
+                        <td class="mat-hide-sm mat-num">@r.Failed / @r.Limited</td>
+                        <td class="mat-hide-sm mat-num">@Math.Round(r.AverageLatencyMs) ms</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<div class="mat-actions ai-section">
+    <a class="mat-btn mat-btn--secondary" href="/Usage/Prompts"><icon name="file-text" /><span>Logged prompts</span></a>
+    <a class="mat-btn mat-btn--secondary" href="/Prices"><icon name="dollar" /><span>Price table</span></a>
+</div>

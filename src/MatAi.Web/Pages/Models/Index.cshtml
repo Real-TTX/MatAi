@@ -1,0 +1,101 @@
+@page
+@model MatAi.Web.Pages.Models.IndexModel
+@{
+    ViewData["Title"] = "Virtual models";
+    ViewData["PageSub"] = "The names the apps send as model. Each routes to a profile and a real model, with fallbacks in order.";
+    ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Virtual models", null));
+    var list = Model.List;
+}
+
+<div class="mat-list">
+    <partial name="_Toolbar" model="list.Toolbar" />
+
+    @if (list.Items.Count == 0)
+    {
+        <div class="mat-empty @(list.Filtered ? string.Empty : "mat-empty--first")">
+            <span class="mat-empty__icon"><icon name="layers" /></span>
+            @if (list.Filtered)
+            {
+                <div class="mat-empty__title">Nothing matches</div>
+                <p>No virtual model matches. Change the search or the filter.</p>
+                <a class="mat-btn mat-btn--secondary" href="/Models">Reset the tools</a>
+            }
+            else
+            {
+                <div class="mat-empty__title">No virtual model yet</div>
+                <p>A virtual model is the name an app uses: default, fast, smart, support-de …</p>
+                <a class="mat-btn mat-btn--primary" href="/Models/Edit"><icon name="plus" /><span>Add a virtual model</span></a>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <caption class="mat-sr-only">Virtual models</caption>
+                <thead>
+                    <tr><th scope="col">Name</th><th scope="col">Route</th><th scope="col" class="mat-hide-sm">Limits</th><th scope="col" class="mat-hide-sm mat-num">Tokens this month</th><th scope="col"><span class="mat-sr-only">Actions</span></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var m in list.Items)
+                    {
+                        var tokens = Model.TokensThisMonth.GetValueOrDefault(m.Name);
+                        <tr>
+                            <td data-label="Name">
+                                <div class="mat-table__name"><a class="mat-mono" href="/Models/Edit?id=@m.Id">@m.Name</a></div>
+                                @if (!m.Enabled) { <span class="mat-pill mat-pill--plain">Off</span> }
+                                @if (m.Kind == ModelKind.Embedding) { <span class="mat-tag">Embeddings</span> }
+                                @if (m.Vision) { <span class="mat-tag">Images</span> }
+                                @if (m.BaseInstructions is not null) { <span class="mat-tag">Instructions</span> }
+                            </td>
+                            <td data-label="Route">
+                                @if (m.Routes.Count == 0)
+                                {
+                                    <span class="mat-pill mat-pill--warn">No route</span>
+                                }
+                                else
+                                {
+                                    <span class="mat-mono">@m.Routes[0].Profile?.Name / @m.Routes[0].Model</span>
+                                    @if (m.Routes.Count > 1)
+                                    {
+                                        <div class="mat-hint">+ @(m.Routes.Count - 1) fallback@(m.Routes.Count > 2 ? "s" : "")</div>
+                                    }
+                                }
+                            </td>
+                            <td data-label="Limits" class="mat-hide-sm">
+                                @if (m.RequestsPerMinute is null && m.MonthlyTokenBudget is null && m.MaxOutputTokens is null)
+                                {
+                                    <span class="mat-muted">–</span>
+                                }
+                                else
+                                {
+                                    @if (m.RequestsPerMinute is { } rpm) { <div>@rpm / min</div> }
+                                    @if (m.MonthlyTokenBudget is { } budget) { <div>@Ui.Short(budget) tokens / month</div> }
+                                    @if (m.MaxOutputTokens is { } max) { <div>≤ @Ui.Number(max) out</div> }
+                                }
+                            </td>
+                            <td data-label="Tokens this month" class="mat-hide-sm mat-num">
+                                @Ui.Short(tokens)
+                                @if (m.MonthlyTokenBudget is { } b)
+                                {
+                                    <div class="mat-meter mat-meter--sm"><div class="mat-meter__fill" data-meter="@Ui.Percent(tokens, b)" data-tone="@(tokens >= b ? "error" : tokens * 10 >= b * 8 ? "warn" : "ok")"></div></div>
+                                }
+                            </td>
+                            <td class="mat-table__cell-actions">
+                                <div class="mat-table__actions">
+                                    <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Models/Edit?id=@m.Id" aria-label="Edit @m.Name" data-tip="Edit"><icon name="edit" /></a>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <partial name="_Pager" model="list.Pager" />
+
+    <div class="mat-actions">
+        <a href="/Models/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Add a virtual model</span></a>
+    </div>
+</div>

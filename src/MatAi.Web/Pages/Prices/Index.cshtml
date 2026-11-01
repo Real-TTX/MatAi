@@ -1,0 +1,55 @@
+@page
+@using System.Globalization
+@model MatAi.Web.Pages.Prices.IndexModel
+@{
+    ViewData["Title"] = "Prices";
+    ViewData["PageSub"] = "Dollars per million tokens, for the cost estimate of the usage. The first entries are examples: keep them up to date with your providers.";
+    ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Prices", null));
+    string Money(decimal value) => value.ToString("0.####", CultureInfo.InvariantCulture);
+}
+
+@if (Model.ErrorMessage is not null)
+{
+    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.ErrorMessage</div></div>
+}
+
+<div class="mat-table-wrap" data-table-scroll>
+    <table class="mat-table">
+        <caption class="mat-sr-only">Prices</caption>
+        <thead><tr><th scope="col">Model at the provider</th><th scope="col">Input ($ / 1M)</th><th scope="col">Output ($ / 1M)</th><th scope="col"><span class="mat-sr-only">Actions</span></th></tr></thead>
+        <tbody>
+            @foreach (var p in Model.Prices)
+            {
+                <tr>
+                    <td><input form="price-@p.Id" name="model" value="@p.Model" class="mat-input mat-input--sm mat-mono" aria-label="Model" maxlength="200" /></td>
+                    <td><input form="price-@p.Id" name="input" value="@Money(p.InputPerMillion)" class="mat-input mat-input--sm" inputmode="decimal" aria-label="Input price of @p.Model" /></td>
+                    <td><input form="price-@p.Id" name="output" value="@Money(p.OutputPerMillion)" class="mat-input mat-input--sm" inputmode="decimal" aria-label="Output price of @p.Model" /></td>
+                    <td class="mat-table__cell-actions">
+                        <div class="mat-table__actions">
+                            <form id="price-@p.Id" method="post" asp-page-handler="Save">
+                                <input type="hidden" name="priceId" value="@p.Id" />
+                                <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" aria-label="Save @p.Model" data-tip="Save"><icon name="save" /></button>
+                            </form>
+                            <form method="post" asp-page-handler="Delete" data-confirm="Delete the price of @p.Model?" data-confirm-ok="Delete" data-confirm-danger>
+                                <input type="hidden" name="priceId" value="@p.Id" />
+                                <button type="submit" class="mat-btn mat-btn--danger mat-btn--icon mat-btn--sm" aria-label="Delete @p.Model" data-tip="Delete"><icon name="trash" /></button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+            }
+            <tr>
+                <td><input form="price-new" name="model" class="mat-input mat-input--sm mat-mono" placeholder="gpt-4o-mini* or llama3.1:8b" aria-label="Model of the new price" maxlength="200" /></td>
+                <td><input form="price-new" name="input" class="mat-input mat-input--sm" inputmode="decimal" placeholder="0.15" aria-label="Input price" /></td>
+                <td><input form="price-new" name="output" class="mat-input mat-input--sm" inputmode="decimal" placeholder="0.60" aria-label="Output price" /></td>
+                <td class="mat-table__cell-actions">
+                    <form id="price-new" method="post" asp-page-handler="Save">
+                        <button type="submit" class="mat-btn mat-btn--primary mat-btn--sm"><icon name="plus" /><span>Add</span></button>
+                    </form>
+                </td>
+            </tr>
+        </tbody>
+    </table>
+</div>
+
+<p class="mat-hint ai-section">A name that ends in * is a prefix: claude-sonnet-4* is every model whose name starts like that; the exact name wins over a prefix, a longer prefix over a shorter one. A model without a price costs nothing in the estimate (a local model).</p>

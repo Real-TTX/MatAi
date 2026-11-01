@@ -1,0 +1,79 @@
+@page
+@model MatAi.Web.Pages.Clients.IndexModel
+@{
+    ViewData["Title"] = "Clients";
+    ViewData["PageSub"] = "The apps that call the OpenAI-compatible API, each with its own key, the virtual models it may use and its limits.";
+    ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Clients", null));
+    var list = Model.List;
+}
+
+<div class="mat-list">
+    <partial name="_Toolbar" model="list.Toolbar" />
+
+    @if (list.Items.Count == 0)
+    {
+        <div class="mat-empty @(list.Filtered ? string.Empty : "mat-empty--first")">
+            <span class="mat-empty__icon"><icon name="key" /></span>
+            @if (list.Filtered)
+            {
+                <div class="mat-empty__title">Nothing matches</div>
+                <p>No client matches. Change the search or the filter.</p>
+                <a class="mat-btn mat-btn--secondary" href="/Clients">Reset the tools</a>
+            }
+            else
+            {
+                <div class="mat-empty__title">No client yet</div>
+                <p>Give an app its key here, or let Mattiverse do it for every app that wants AI.</p>
+                <a class="mat-btn mat-btn--primary" href="/Clients/Edit"><icon name="plus" /><span>Add a client</span></a>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <caption class="mat-sr-only">Clients</caption>
+                <thead>
+                    <tr><th scope="col">Client</th><th scope="col" class="mat-hide-sm">Key</th><th scope="col">Models</th><th scope="col" class="mat-num">Tokens this month</th><th scope="col" class="mat-hide-sm">Last call</th><th scope="col"><span class="mat-sr-only">Actions</span></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var c in list.Items)
+                    {
+                        var tokens = Model.Tokens.GetValueOrDefault(c.Id);
+                        <tr>
+                            <td data-label="Client">
+                                <div class="mat-table__name"><a href="/Clients/Edit?id=@c.Id">@c.DisplayName</a></div>
+                                <span class="mat-mono mat-muted">@c.ApiId</span>
+                                @if (c.ManagedBy is not null) { <span class="mat-tag">Managed by @c.ManagedBy</span> }
+                                @if (!c.Enabled) { <span class="mat-pill mat-pill--plain">Off</span> }
+                                @if (c.LogPrompts) { <span class="mat-pill mat-pill--warn">Logs prompts</span> }
+                            </td>
+                            <td data-label="Key" class="mat-hide-sm mat-mono">@c.KeyHint</td>
+                            <td data-label="Models" class="mat-mono">@(c.AllowedList is { } allowed ? string.Join(", ", allowed) : "all")</td>
+                            <td data-label="Tokens this month" class="mat-num ai-bar">
+                                @Ui.Short(tokens)@(c.MonthlyTokenBudget is { } b ? " / " + Ui.Short(b) : "")
+                                @if (c.MonthlyTokenBudget is { } budget)
+                                {
+                                    <div class="mat-meter mat-meter--sm"><div class="mat-meter__fill" data-meter="@Ui.Percent(tokens, budget)" data-tone="@(tokens >= budget ? "error" : tokens * 10 >= budget * 8 ? "warn" : "ok")"></div></div>
+                                }
+                            </td>
+                            <td data-label="Last call" class="mat-hide-sm">@(c.LastUsedUtc is { } used ? Format.Ago(used) : "never")</td>
+                            <td class="mat-table__cell-actions">
+                                <div class="mat-table__actions">
+                                    <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Usage?client=@c.Id" aria-label="Usage of @c.DisplayName" data-tip="Usage"><icon name="bar-chart" /></a>
+                                    <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Clients/Edit?id=@c.Id" aria-label="Edit @c.DisplayName" data-tip="Edit"><icon name="edit" /></a>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <partial name="_Pager" model="list.Pager" />
+
+    <div class="mat-actions">
+        <a href="/Clients/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Add a client</span></a>
+    </div>
+</div>

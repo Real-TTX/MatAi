@@ -1,0 +1,126 @@
+/* =====================================================================
+   MatAi: the few things only this app has.
+   Everything else (the shell, lists, forms, dialogs, colours, dark mode) comes from MatUi in wwwroot/matui.
+   The classes here start with ai-, the colours are tokens of the toolkit (rules CODE-02, CODE-04, COLOR-01).
+   ===================================================================== */
+
+/* The accent of MatAi (IDENT-01): MatAi is not in MatDesign's registry yet, so the one colour it chooses is set here. A deep orchid no other app has;
+   white text on it is 6.3:1, and the toolkit derives the lighter accent of the dark theme (dark text on it, 5.3:1). The only literal colour of this file. */
+[data-app="matai"] { --mat-app-accent: #a21caf; }
+
+/* The logo is a picture of its own with rounded corners: the tile of the toolkit shows no colour behind it. */
+.mat-logo.ai-logo { background: none; }
+
+/* Space between the cards of a page. */
+.ai-section { margin-top: var(--mat-space-6); }
+
+/* ---- The overview: the steps of a fresh install ---- */
+.ai-steps { display: grid; gap: var(--mat-space-3); margin: 0; padding: 0; list-style: none; }
+.ai-steps li { display: flex; gap: var(--mat-space-3); align-items: flex-start; }
+.ai-steps li > .mat-icon { flex: none; margin-top: 2px; color: var(--mat-text-faint); }
+.ai-steps li.is-done > .mat-icon { color: var(--mat-success); }
+.ai-steps li.is-done > span { color: var(--mat-text-muted); }
+
+/* ---- Usage: a bar in a table cell (a chart as a table); its width comes from data-meter (matai.js) ---- */
+.ai-bar { min-width: 80px; }
+.ai-bar .mat-meter { margin-top: 2px; }
+
+/* ---- The routes of a virtual model: one row per profile and model ---- */
+.ai-route { display: grid; grid-template-columns: 2rem minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--mat-space-2); align-items: center; }
+.ai-route__pos { color: var(--mat-text-muted); font-variant-numeric: tabular-nums; text-align: center; }
+.ai-routes { display: grid; gap: var(--mat-space-2); }
+@media (max-width: 600px) {
+  .ai-route { grid-template-columns: 1.5rem minmax(0, 1fr) auto; }
+  .ai-route > :nth-child(3) { grid-column: 2 / 3; }
+}
+
+/* ---- A key or a snippet that is shown once and copied ---- */
+.ai-secret { margin: 0; padding: var(--mat-space-3); background: var(--mat-surface-2); border: 1px solid var(--mat-border); border-radius: var(--mat-radius); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--mat-fs-sm); }
+
+/* ---- The QR code of the authenticator app (always dark on white, also in the dark theme: a camera needs the contrast) ---- */
+.ai-qr { align-self: flex-start; padding: var(--mat-space-3); background: var(--mat-picker-light); border: 1px solid var(--mat-border); border-radius: var(--mat-radius); line-height: 0; }
+.ai-qr img { display: block; width: 240px; max-width: 100%; height: auto; }
+
+/* =====================================================================
+   The chat: the conversations at the side, the messages, the composer at the bottom.
+   ===================================================================== */
+.mat-page.ai-page--full { max-width: none; padding: 0; }
+.ai-chat {
+  display: grid; grid-template-columns: 17rem minmax(0, 1fr);
+  height: calc(100dvh - var(--mat-topbar-h));
+  min-height: 420px;
+}
+.ai-chat__side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--mat-border); background: var(--mat-surface); }
+.ai-chat__side-head { padding: var(--mat-space-3); border-bottom: 1px solid var(--mat-border); }
+.ai-chat__list { flex: 1; overflow-y: auto; margin: 0; padding: var(--mat-space-2); list-style: none; }
+.ai-chat__conv { display: flex; align-items: center; gap: var(--mat-space-2); padding: var(--mat-space-2) var(--mat-space-3); border-radius: var(--mat-radius); color: var(--mat-text); text-decoration: none; }
+.ai-chat__conv:hover { background: var(--mat-accent-soft); text-decoration: none; }
+.ai-chat__conv.is-active { background: var(--mat-accent-soft-strong); font-weight: 600; }
+.ai-chat__conv-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-chat__conv-when { flex: none; color: var(--mat-text-faint); font-size: var(--mat-fs-xs); }
+
+.ai-chat__main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.ai-chat__bar { display: flex; flex-wrap: wrap; gap: var(--mat-space-2); align-items: center; padding: var(--mat-space-2) var(--mat-space-4); border-bottom: 1px solid var(--mat-border); }
+.ai-chat__title { flex: 1; min-width: 8rem; margin: 0; overflow: hidden; font-size: var(--mat-fs-md); text-overflow: ellipsis; white-space: nowrap; }
+.ai-chat__bar .mat-select { width: auto; min-width: 9rem; }
+.ai-chat__log { flex: 1; overflow-y: auto; padding: var(--mat-space-6) var(--mat-space-4); scroll-behavior: smooth; }
+.ai-chat__inner { display: flex; flex-direction: column; gap: var(--mat-space-5); max-width: 48rem; margin: 0 auto; }
+.ai-chat__empty { margin: auto; max-width: 30rem; padding: var(--mat-space-8) var(--mat-space-4); text-align: center; color: var(--mat-text-muted); }
+.ai-chat__empty .mat-logo { margin: 0 auto var(--mat-space-3); }
+
+.ai-msg { display: flex; flex-direction: column; gap: var(--mat-space-1); }
+.ai-msg__who { color: var(--mat-text-muted); font-size: var(--mat-fs-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.ai-msg__body { overflow-wrap: anywhere; line-height: 1.6; }
+.ai-msg--user { align-items: flex-end; }
+.ai-msg--user .ai-msg__body { max-width: 85%; padding: var(--mat-space-3) var(--mat-space-4); background: var(--mat-accent-soft); border-radius: var(--mat-radius-lg); white-space: pre-wrap; }
+.ai-msg__images { display: flex; flex-wrap: wrap; gap: var(--mat-space-2); justify-content: flex-end; }
+.ai-msg__images img { max-width: 10rem; max-height: 10rem; border-radius: var(--mat-radius); border: 1px solid var(--mat-border); }
+.ai-msg__tools { display: flex; gap: var(--mat-space-1); }
+.ai-msg__note { color: var(--mat-text-faint); font-size: var(--mat-fs-xs); }
+.ai-msg.is-error .ai-msg__body { color: var(--mat-danger-text); }
+.ai-msg__body > :first-child { margin-top: 0; }
+.ai-msg__body > :last-child { margin-bottom: 0; }
+.ai-msg__body p, .ai-msg__body ul, .ai-msg__body ol, .ai-msg__body pre, .ai-msg__body blockquote, .ai-msg__body h3, .ai-msg__body h4 { margin: 0 0 var(--mat-space-3); }
+.ai-msg__body ul, .ai-msg__body ol { padding-left: var(--mat-space-6); }
+.ai-msg__body h3 { font-size: var(--mat-fs-lg); }
+.ai-msg__body h4 { font-size: var(--mat-fs-md); }
+.ai-msg__body code { padding: 1px 4px; background: var(--mat-surface-2); border-radius: var(--mat-radius-sm); font-family: var(--mat-mono); font-size: .9em; }
+.ai-msg__body pre { padding: var(--mat-space-3); background: var(--mat-surface-2); border: 1px solid var(--mat-border); border-radius: var(--mat-radius); overflow-x: auto; }
+.ai-msg__body pre code { padding: 0; background: none; }
+.ai-msg__body blockquote { padding-left: var(--mat-space-3); border-left: 3px solid var(--mat-border); color: var(--mat-text-muted); }
+.ai-msg__body table { border-collapse: collapse; }
+.ai-msg__body th, .ai-msg__body td { padding: var(--mat-space-1) var(--mat-space-2); border: 1px solid var(--mat-border); }
+.ai-typing::after { content: "▍"; animation: ai-blink 1s steps(2, start) infinite; color: var(--mat-accent-text); }
+@keyframes ai-blink { to { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .ai-typing::after { animation: none; } }
+
+.ai-composer { padding: var(--mat-space-3) var(--mat-space-4) var(--mat-space-4); border-top: 1px solid var(--mat-border); background: var(--mat-bg); }
+.ai-composer__inner { display: flex; flex-direction: column; gap: var(--mat-space-2); max-width: 48rem; margin: 0 auto; }
+.ai-composer__row { display: flex; gap: var(--mat-space-2); align-items: flex-end; }
+.ai-composer textarea { flex: 1; min-height: 2.75rem; max-height: 14rem; resize: none; }
+.ai-composer__files { display: flex; flex-wrap: wrap; gap: var(--mat-space-2); }
+.ai-composer__files img { width: 3.5rem; height: 3.5rem; object-fit: cover; border-radius: var(--mat-radius); border: 1px solid var(--mat-border); }
+.ai-composer__hint { color: var(--mat-text-faint); font-size: var(--mat-fs-xs); }
+
+@media (max-width: 900px) {
+  .ai-chat { grid-template-columns: minmax(0, 1fr); }
+  .ai-chat__side { display: none; }
+  .ai-chat.is-listing .ai-chat__side { display: flex; border-right: 0; }
+  .ai-chat.is-listing .ai-chat__main { display: none; }
+}
+
+/* =====================================================================
+   A public assistant: its own page (also inside the widget's frame).
+   ===================================================================== */
+.ai-public { display: flex; flex-direction: column; height: 100dvh; background: var(--mat-bg); }
+.ai-public__head { display: flex; gap: var(--mat-space-3); align-items: center; padding: var(--mat-space-3) var(--mat-space-4); border-bottom: 1px solid var(--mat-border); background: var(--mat-surface); }
+.ai-public__head h1 { margin: 0; font-size: var(--mat-fs-lg); }
+.ai-public__head p { margin: 0; color: var(--mat-text-muted); font-size: var(--mat-fs-xs); }
+.ai-public__foot { padding: var(--mat-space-1) var(--mat-space-4) var(--mat-space-2); color: var(--mat-text-faint); font-size: var(--mat-fs-xs); text-align: center; }
+.ai-public .ai-chat__log { padding: var(--mat-space-4); }
+.ai-public--embed .ai-public__head { padding: var(--mat-space-2) var(--mat-space-3); }
+.ai-challenge { display: flex; flex-wrap: wrap; gap: var(--mat-space-2); align-items: flex-end; }
+
+/* The button that opens the list of conversations: only where the list does not fit beside the chat. */
+.ai-chat__list-toggle { display: none; }
+@media (max-width: 900px) { .ai-chat__list-toggle { display: inline-flex; } }

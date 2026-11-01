@@ -1,0 +1,32 @@
+@page
+@model MatAi.Web.Pages.Account.TwoFactorModel
+@{
+    Layout = "_Bare";
+    ViewData["Title"] = "Second step";
+}
+
+<div class="mat-auth__card">
+    <div class="mat-auth__brand">
+        @Ui.Logo("lg")
+        <h1>One more step</h1>
+        <p class="mat-muted">Enter the code of your authenticator app.</p>
+    </div>
+
+    @if (!string.IsNullOrEmpty(Model.ErrorMessage))
+    {
+        <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.ErrorMessage</div></div>
+    }
+
+    <form method="post" class="mat-form" novalidate>
+        <input type="hidden" asp-for="ReturnUrl" />
+        <partial name="_ValidationSummary" />
+        <mat-field label="Code" asp-for="Code" hint="Six digits. Lost your phone? An administrator can switch the second step off for you.">
+            <input asp-for="Code" class="mat-input mat-mono" autocomplete="one-time-code" inputmode="numeric" autofocus required data-msg-required="Please enter the code." />
+        </mat-field>
+        <div class="mat-btn-row mat-btn-row--plain">
+            <button type="submit" class="mat-btn mat-btn--primary mat-btn--block"><icon name="check" /><span>Continue</span></button>
+        </div>
+    </form>
+
+    <a class="mat-btn mat-btn--ghost mat-btn--block" href="/Account/Login?local=1">Cancel</a>
+</div>

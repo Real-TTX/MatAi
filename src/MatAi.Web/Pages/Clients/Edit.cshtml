@@ -1,0 +1,138 @@
+@page
+@model MatAi.Web.Pages.Clients.EditModel
+@{
+    var title = Model.IsEdit ? Model.Current?.DisplayName ?? "Client" : "Add a client";
+    ViewData["Title"] = title;
+    ViewData["PageSub"] = Model.IsEdit ? "Its key, what it may use and its limits." : "An app that calls MatAi's OpenAI-compatible API with its own key.";
+    ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Clients", "/Clients"), (title, null));
+    ViewData["Width"] = "narrow";
+    var firstModel = Model.Current?.AllowedList?.FirstOrDefault() ?? "default";
+    var env = $"MATAI_URL={Model.PublicBase}\nMATAI_KEY={Model.NewKey}\nMATAI_MODEL={firstModel}";
+    var curl = $"curl {Model.PublicBase}/chat/completions \\\n  -H \"Authorization: Bearer {Model.NewKey}\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{{\"model\": \"{firstModel}\", \"messages\": [{{\"role\": \"user\", \"content\": \"Hello\"}}]}}'";
+}
+
+@if (Model.NewKey is not null)
+{
+    <div class="mat-alert mat-alert--warning" role="alert">
+        <icon name="key" />
+        <div class="mat-alert__body">
+            <strong>The key of @Model.Current?.DisplayName, shown only now.</strong>
+            Copy it into the settings of the app. MatAi keeps only a hash of it; if it is lost, make a new one.
+        </div>
+    </div>
+
+    <section class="mat-card">
+        <div class="mat-card__head"><h2 class="mat-card__title">Variables for the app</h2></div>
+        <div class="mat-card__body mat-stack">
+            <pre class="ai-secret mat-mono" id="client-env">@env</pre>
+            <p class="mat-hint">Inside the same Docker network the address is the container's: <span class="mat-mono">http://matai:2301/v1</span>. Mattiverse fills these in by itself for every app with <span class="mat-mono">ai: {}</span>.</p>
+            <pre class="ai-secret mat-mono" id="client-curl">@curl</pre>
+            <div class="mat-btn-row mat-btn-row--plain">
+                <button type="button" class="mat-btn mat-btn--primary" data-copy="#client-env"><icon name="copy" /><span>Copy the variables</span></button>
+                <button type="button" class="mat-btn mat-btn--secondary" data-copy="#client-curl"><icon name="terminal" /><span>Copy the test</span></button>
+                <a class="mat-btn mat-btn--secondary" href="/Clients/Edit?id=@Model.Id"><icon name="check" /><span>Done</span></a>
+            </div>
+        </div>
+    </section>
+}
+else
+{
+    @if (Model.Current?.ManagedBy is { } manager)
+    {
+        <div class="mat-alert mat-alert--info" role="status"><icon name="info" /><div class="mat-alert__body">Managed by @manager: it set this client up and changes it when it updates the app. Your changes here may be replaced.</div></div>
+    }
+
+    <form method="post" class="mat-form" novalidate>
+        <partial name="_ValidationSummary" />
+
+        <section class="mat-card">
+            <div class="mat-card__head"><h2 class="mat-card__title">Client</h2></div>
+            <div class="mat-card__body mat-stack">
+                <div class="mat-form__grid">
+                    <mat-field label="Id" asp-for="Input.ApiId" required="true" hint="Small letters, like the app: matsplit.">
+                        <input asp-for="Input.ApiId" class="mat-input mat-mono" required pattern="[a-z0-9\-]{2,64}" autocomplete="off" data-msg-required="Please enter an id." data-msg-pattern="Use 2 to 64 small letters, digits and -." />
+                    </mat-field>
+                    <mat-field label="Name" asp-for="Input.DisplayName" required="true">
+                        <input asp-for="Input.DisplayName" class="mat-input" required maxlength="200" data-msg-required="Please enter a name." />
+                    </mat-field>
+                </div>
+                @if (Model.Current is { } current)
+                {
+                    <div class="mat-kv">
+                        <span>Key</span><strong class="mat-mono">@current.KeyHint</strong>
+                        <span>Last call</span><strong>@(current.LastUsedUtc is { } used ? Format.Ago(used) : "never")</strong>
+                    </div>
+                }
+                <label class="mat-check"><input asp-for="Input.Enabled" type="checkbox" /><span class="mat-check__text">On (off: its key gets 401)</span></label>
+            </div>
+        </section>
+
+        <section class="mat-card ai-section">
+            <div class="mat-card__head"><h2 class="mat-card__title">Virtual models</h2></div>
+            <div class="mat-card__body mat-stack">
+                <label class="mat-check"><input asp-for="Input.AllModels" type="checkbox" /><span class="mat-check__text">Every virtual model</span></label>
+                <div class="mat-checks" data-show-if="#Input_AllModels" data-show-value="false">
+                    @foreach (var name in Model.ModelNames)
+                    {
+                        <label class="mat-check"><input type="checkbox" name="Input.AllowedModels" value="@name" checked="@Model.Input.AllowedModels.Contains(name, StringComparer.OrdinalIgnoreCase)" /><span class="mat-check__text mat-mono">@name</span></label>
+                    }
+                </div>
+                <p class="mat-hint">GET /v1/models lists exactly these; any other model answers 404 model_not_found.</p>
+            </div>
+        </section>
+
+        <section class="mat-card ai-section">
+            <div class="mat-card__head"><h2 class="mat-card__title">Limits</h2></div>
+            <div class="mat-card__body mat-stack">
+                <p class="mat-hint">The limits of the client, of the virtual model and of the client with that model all apply: the tightest wins. Empty: no limit.</p>
+                <div class="mat-form__grid">
+                    <mat-field label="Tokens per month" asp-for="Input.MonthlyTokenBudget">
+                        <input asp-for="Input.MonthlyTokenBudget" type="number" min="0" class="mat-input" />
+                    </mat-field>
+                    <mat-field label="Requests per minute" asp-for="Input.RequestsPerMinute">
+                        <input asp-for="Input.RequestsPerMinute" type="number" min="1" class="mat-input" />
+                    </mat-field>
+                </div>
+                @if (Model.Input.Limits.Count > 0)
+                {
+                    <div class="mat-table-wrap" data-table-scroll>
+                        <table class="mat-table">
+                            <caption class="mat-sr-only">Limits per virtual model</caption>
+                            <thead><tr><th scope="col">With the model</th><th scope="col">Tokens per month</th><th scope="col">Requests per minute</th><th scope="col">Most output tokens</th></tr></thead>
+                            <tbody>
+                                @for (var i = 0; i < Model.Input.Limits.Count; i++)
+                                {
+                                    <tr>
+                                        <td class="mat-mono"><input type="hidden" asp-for="Input.Limits[i].Model" />@Model.Input.Limits[i].Model</td>
+                                        <td><input asp-for="Input.Limits[i].MonthlyTokenBudget" type="number" min="1" class="mat-input mat-input--sm" aria-label="Tokens per month with @Model.Input.Limits[i].Model" /></td>
+                                        <td><input asp-for="Input.Limits[i].RequestsPerMinute" type="number" min="1" class="mat-input mat-input--sm" aria-label="Requests per minute with @Model.Input.Limits[i].Model" /></td>
+                                        <td><input asp-for="Input.Limits[i].MaxOutputTokens" type="number" min="1" class="mat-input mat-input--sm" aria-label="Most output tokens with @Model.Input.Limits[i].Model" /></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </section>
+
+        <section class="mat-card ai-section">
+            <div class="mat-card__head"><h2 class="mat-card__title">Privacy</h2></div>
+            <div class="mat-card__body mat-stack">
+                <label class="mat-check"><input asp-for="Input.LogPrompts" type="checkbox" /><span class="mat-check__text">Keep the prompts and answers of this client</span></label>
+                <p class="mat-hint">Off by default. When on, they are kept for the days of the settings and shown under Usage, Prompts; the token counts are always kept.</p>
+            </div>
+        </section>
+
+        <div class="mat-btn-row">
+            <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>@(Model.IsEdit ? "Save" : "Save and show the key")</span></button>
+            <a href="/Clients" class="mat-btn mat-btn--secondary"><icon name="back" /><span>Back</span></a>
+            @if (Model.IsEdit)
+            {
+                <span class="mat-btn-row__spacer"></span>
+                <button type="submit" class="mat-btn mat-btn--secondary" asp-page-handler="Renew" asp-route-id="@Model.Id" formnovalidate data-confirm="Make a new key? The old one stops working at once; the app needs the new one." data-confirm-ok="New key" data-confirm-danger><icon name="refresh" /><span>New key</span></button>
+                <button type="submit" class="mat-btn mat-btn--danger mat-btn--end" asp-page-handler="Delete" asp-route-id="@Model.Id" formnovalidate data-confirm="Delete the client @Model.Current?.DisplayName? Its key stops working at once." data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
+            }
+        </div>
+    </form>
+}

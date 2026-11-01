@@ -1,0 +1,52 @@
+@page
+@model MatAi.Web.Pages.Activity.IndexModel
+@{
+    ViewData["Title"] = "Activity";
+    ViewData["PageSub"] = "Sign-ins and what administrators changed, for 90 days. Never a key, never a prompt.";
+    ViewData["Crumbs"] = Crumbs.Of(("Administration", null), ("Activity", null));
+}
+
+<div class="mat-list">
+    <partial name="_Toolbar" model="Model.Toolbar" />
+
+    @if (Model.Items.Count == 0)
+    {
+        <div class="mat-empty">
+            <span class="mat-empty__icon"><icon name="activity" /></span>
+            <div class="mat-empty__title">@(Model.Filtered ? "Nothing matches" : "No activity yet")</div>
+            @if (Model.Filtered) { <a class="mat-btn mat-btn--secondary" href="/Activity">Reset the tools</a> }
+        </div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <caption class="mat-sr-only">Activity</caption>
+                <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">Who</th><th scope="col">Detail</th><th scope="col" class="mat-hide-sm">Address</th></tr></thead>
+                <tbody>
+                    @foreach (var a in Model.Items)
+                    {
+                        <tr>
+                            <td title="@Format.DateTimeLocal(a.CreateDate)">@Format.Ago(a.CreateDate)</td>
+                            <td>
+                                @if (a.Kind == ActivityKind.SignInFailed)
+                                {
+                                    <span class="mat-pill mat-pill--warn">@MatAi.Web.Pages.Activity.IndexModel.Label(a.Kind)</span>
+                                }
+                                else
+                                {
+                                    @MatAi.Web.Pages.Activity.IndexModel.Label(a.Kind)
+                                }
+                            </td>
+                            <td>@(a.Username ?? "–")</td>
+                            <td>@a.Detail</td>
+                            <td class="mat-hide-sm mat-mono">@a.IpAddress</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <partial name="_Pager" model="Model.Pager" />
+</div>

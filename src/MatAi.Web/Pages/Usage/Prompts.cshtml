@@ -1,0 +1,64 @@
+@page
+@model MatAi.Web.Pages.Usage.PromptsModel
+@{
+    ViewData["Title"] = "Logged prompts";
+    ViewData["PageSub"] = $"Only of clients with prompt logging on ({Model.LoggingClients} now), kept for {Model.Days} days.";
+    ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Usage", "/Usage"), ("Logged prompts", null));
+}
+
+@if (Model.Selected is { } selected)
+{
+    <section class="mat-card">
+        <div class="mat-card__head"><h2 class="mat-card__title">@Model.NameOf(selected.ClientId) · @selected.VirtualModel · @Format.DateTimeLocal(selected.CreateDate)</h2></div>
+        <div class="mat-card__body mat-stack">
+            <h3 class="mat-label">Request (the messages as the provider got them)</h3>
+            <pre class="ai-secret mat-mono">@selected.Request</pre>
+            <h3 class="mat-label">Answer</h3>
+            <pre class="ai-secret">@selected.Response</pre>
+            <div><a class="mat-btn mat-btn--secondary" href="/Usage/Prompts"><icon name="back" /><span>Back to the list</span></a></div>
+        </div>
+    </section>
+}
+
+<div class="mat-list ai-section">
+    @if (Model.Items.Count == 0)
+    {
+        <div class="mat-empty mat-empty--first">
+            <span class="mat-empty__icon"><icon name="file-text" /></span>
+            <div class="mat-empty__title">No logged prompts</div>
+            <p>Prompt logging is off for every client unless you switch it on in a client's settings.</p>
+        </div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <caption class="mat-sr-only">Logged prompts</caption>
+                <thead><tr><th scope="col">When</th><th scope="col">Client</th><th scope="col">Model</th><th scope="col" class="mat-hide-sm">Answer</th><th scope="col"><span class="mat-sr-only">Actions</span></th></tr></thead>
+                <tbody>
+                    @foreach (var p in Model.Items)
+                    {
+                        <tr>
+                            <td>@Format.Ago(p.CreateDate)</td>
+                            <td>@Model.NameOf(p.ClientId)</td>
+                            <td class="mat-mono">@p.VirtualModel</td>
+                            <td class="mat-hide-sm">@(p.Response is { Length: > 80 } answer ? answer[..80] + "…" : p.Response)</td>
+                            <td class="mat-table__cell-actions"><a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Usage/Prompts?show=@p.Id" aria-label="Open" data-tip="Open"><icon name="eye" /></a></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <partial name="_Pager" model="Model.Pager" />
+
+    @if (Model.Items.Count > 0)
+    {
+        <div class="mat-actions">
+            <form method="post" asp-page-handler="DeleteAll" data-confirm="Delete every logged prompt now?" data-confirm-ok="Delete" data-confirm-danger>
+                <button type="submit" class="mat-btn mat-btn--danger"><icon name="trash" /><span>Delete all</span></button>
+            </form>
+        </div>
+    }
+</div>

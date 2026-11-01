@@ -1,0 +1,65 @@
+@page
+@model MatAi.Web.Pages.Account.ProfileModel
+@{
+    ViewData["Title"] = "Account";
+    ViewData["Width"] = "narrow";
+    ViewData["ActiveHref"] = "";
+    ViewData["Crumbs"] = Crumbs.Of(("Account", null));
+}
+
+<tab-bar model="@Model.Tabs" label="Account" />
+
+@if (Model.Tab == "password")
+{
+    @if (Model.MustChange)
+    {
+        <div class="mat-alert mat-alert--warning" role="alert"><icon name="key" /><div class="mat-alert__body">Choose a new password before you go on.</div></div>
+    }
+
+    <form method="post" asp-page-handler="Password" class="mat-form mat-card" novalidate>
+        <div class="mat-card__body mat-stack">
+            <partial name="_ValidationSummary" />
+            @if (Model.Account?.PasswordHash is not null)
+            {
+                <mat-field label="Current password" asp-for="Password.Current" required="true">
+                    <input asp-for="Password.Current" class="mat-input" autocomplete="current-password" required data-msg-required="Please enter your current password." />
+                </mat-field>
+            }
+            <mat-field label="New password" asp-for="Password.New" required="true" hint="At least 8 characters, not the user name. Your other devices are signed out.">
+                <input asp-for="Password.New" class="mat-input" autocomplete="new-password" required minlength="8" data-msg-required="Please choose a password." data-msg-range="Use at least 8 characters." />
+            </mat-field>
+            <mat-field label="Confirm the new password" asp-for="Password.Confirm" required="true">
+                <input asp-for="Password.Confirm" class="mat-input" autocomplete="new-password" required data-msg-required="Please repeat the password." />
+            </mat-field>
+            <div class="mat-btn-row">
+                <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Change password</span></button>
+            </div>
+        </div>
+    </form>
+}
+else
+{
+    <form method="post" asp-page-handler="General" class="mat-form mat-card" novalidate>
+        <div class="mat-card__body mat-stack">
+            <partial name="_ValidationSummary" />
+            <div class="mat-kv">
+                <span>User name</span><strong>@Model.Account?.Username</strong>
+                <span>Role</span><strong>@(Model.Account?.Role == UserRole.Admin ? "Administrator" : "User")</strong>
+                @if (Model.Account?.ExternalSubject is not null)
+                {
+                    <span>MatIdentity</span><strong>Linked</strong>
+                }
+            </div>
+            <mat-field label="Display name" asp-for="General.DisplayName" required="true">
+                <input asp-for="General.DisplayName" class="mat-input" autocomplete="name" required data-msg-required="Please enter a name." />
+            </mat-field>
+            <mat-field label="E-mail" asp-for="General.Email">
+                <input asp-for="General.Email" type="email" class="mat-input" autocomplete="email" data-msg-type="Please enter a valid e-mail address." />
+            </mat-field>
+            <div class="mat-btn-row">
+                <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+                <a class="mat-btn mat-btn--secondary" href="/Account/Security"><icon name="shield" /><span>Second step</span></a>
+            </div>
+        </div>
+    </form>
+}

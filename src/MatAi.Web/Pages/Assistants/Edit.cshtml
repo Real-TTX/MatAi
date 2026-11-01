@@ -1,0 +1,112 @@
+@page
+@model MatAi.Web.Pages.Assistants.EditModel
+@{
+    var title = Model.IsEdit ? Model.Current?.Name ?? "Assistant" : "Add an assistant";
+    ViewData["Title"] = title;
+    ViewData["PageSub"] = "A chat for visitors without an account. Its prompt comes after the base instructions of its virtual model.";
+    ViewData["Crumbs"] = Crumbs.Of(("Public", null), ("Assistants", "/Assistants"), (title, null));
+    ViewData["Width"] = "narrow";
+    var snippet = Model.Current is { } a ? $"<script src=\"{Model.BaseUrl}/widget.js\" data-assistant=\"{a.Slug}\" data-label=\"{a.Name}\" defer></script>" : null;
+}
+
+@if (Model.Current is { } current)
+{
+    <section class="mat-card">
+        <div class="mat-card__head"><h2 class="mat-card__title">On your website</h2></div>
+        <div class="mat-card__body mat-stack">
+            @if (!current.Public)
+            {
+                <div class="mat-alert mat-alert--warning" role="alert"><icon name="lock" /><div class="mat-alert__body">Not public yet: the page and the widget say that it is not available.</div></div>
+            }
+            <div class="mat-kv">
+                <span>Page</span><strong><a href="/a/@current.Slug" target="_blank" rel="noopener" class="mat-mono">@Model.BaseUrl/a/@current.Slug</a></strong>
+                <span>Embedding</span><strong>@(current.Origins.Count == 0 ? "only its own page" : string.Join(", ", current.Origins))</strong>
+            </div>
+            <pre class="ai-secret mat-mono" id="widget-snippet">@snippet</pre>
+            <div class="mat-btn-row mat-btn-row--plain">
+                <button type="button" class="mat-btn mat-btn--secondary" data-copy="#widget-snippet"><icon name="copy" /><span>Copy the widget</span></button>
+                <a class="mat-btn mat-btn--secondary" href="/Assistants/Transcripts?id=@current.Id"><icon name="file-text" /><span>Transcripts</span></a>
+            </div>
+            <p class="mat-hint">The widget works on the sites under "Sites that may embed it" only; set the public address in the settings so the snippet names the address visitors reach.</p>
+        </div>
+    </section>
+}
+
+<form method="post" class="mat-form ai-section" novalidate>
+    <partial name="_ValidationSummary" />
+
+    <section class="mat-card">
+        <div class="mat-card__head"><h2 class="mat-card__title">Assistant</h2></div>
+        <div class="mat-card__body mat-stack">
+            <div class="mat-form__grid">
+                <mat-field label="Name" asp-for="Input.Name" required="true" hint="Visitors see it.">
+                    <input asp-for="Input.Name" class="mat-input" required maxlength="100" data-msg-required="Please enter a name." />
+                </mat-field>
+                <mat-field label="Address" asp-for="Input.Slug" required="true" hint="The page is /a/ and this: support, verein-faq …">
+                    <input asp-for="Input.Slug" class="mat-input mat-mono" required pattern="[a-z0-9][a-z0-9\-]{0,63}" data-msg-required="Please enter an address." data-msg-pattern="Use small letters, digits and -." />
+                </mat-field>
+            </div>
+            <mat-field label="Virtual model" asp-for="Input.VirtualModel">
+                <select asp-for="Input.VirtualModel" class="mat-select">
+                    @foreach (var m in Model.ChatModels)
+                    {
+                        <option value="@m.Name" selected="@(m.Name == Model.Input.VirtualModel)">@m.Name@(m.Routes.Count == 0 ? " (no route yet)" : "")</option>
+                    }
+                </select>
+            </mat-field>
+            <mat-field label="Prompt" asp-for="Input.SystemPrompt" hint="What it knows and how it answers. After the base instructions of the model, before the visitor's questions.">
+                <textarea asp-for="Input.SystemPrompt" class="mat-input" rows="7" maxlength="20000"></textarea>
+            </mat-field>
+            <mat-field label="Welcome text" asp-for="Input.WelcomeText" hint="The first message visitors see (not sent to the model).">
+                <textarea asp-for="Input.WelcomeText" class="mat-input" rows="2" maxlength="1000"></textarea>
+            </mat-field>
+            <label class="mat-check"><input asp-for="Input.Public" type="checkbox" /><span class="mat-check__text">Public: visitors may use it</span></label>
+            <mat-field label="Sites that may embed it" asp-for="Input.AllowedOrigins" hint="One origin per line, like https://www.example.com. Empty: only its own page.">
+                <textarea asp-for="Input.AllowedOrigins" class="mat-input mat-mono" rows="3" maxlength="2000"></textarea>
+            </mat-field>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Protection</h2></div>
+        <div class="mat-card__body mat-stack">
+            <div class="mat-form__grid">
+                <mat-field label="Tokens per month" asp-for="Input.MonthlyTokenBudget" required="true" hint="When they are used, it stops answering until the next month.">
+                    <input asp-for="Input.MonthlyTokenBudget" type="number" min="1" class="mat-input" required />
+                </mat-field>
+                <mat-field label="Longest question (characters)" asp-for="Input.MaxInputChars" required="true">
+                    <input asp-for="Input.MaxInputChars" type="number" min="50" max="10000" class="mat-input" required />
+                </mat-field>
+                <mat-field label="Questions per visitor and minute" asp-for="Input.VisitorRequestsPerMinute" required="true" hint="Counted per address and per browser.">
+                    <input asp-for="Input.VisitorRequestsPerMinute" type="number" min="1" max="120" class="mat-input" required />
+                </mat-field>
+                <mat-field label="Questions per visitor and day" asp-for="Input.VisitorRequestsPerDay" required="true">
+                    <input asp-for="Input.VisitorRequestsPerDay" type="number" min="1" max="10000" class="mat-input" required />
+                </mat-field>
+                <mat-field label="Messages sent along" asp-for="Input.MaxTurns" required="true" hint="Older ones of a long conversation are left out.">
+                    <input asp-for="Input.MaxTurns" type="number" min="1" max="50" class="mat-input" required />
+                </mat-field>
+            </div>
+            <label class="mat-check"><input asp-for="Input.RequireChallenge" type="checkbox" /><span class="mat-check__text">Ask a simple question (a small sum) before the first message</span></label>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Privacy</h2></div>
+        <div class="mat-card__body mat-stack">
+            <mat-field label="Keep the conversations (days)" asp-for="Input.KeepTranscriptDays" hint="0: nothing a visitor writes is kept, only the token counts. The conversation lives in the visitor's browser tab.">
+                <input asp-for="Input.KeepTranscriptDays" type="number" min="0" max="365" class="mat-input" />
+            </mat-field>
+        </div>
+    </section>
+
+    <div class="mat-btn-row">
+        <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+        <a href="/Assistants" class="mat-btn mat-btn--secondary"><icon name="back" /><span>Back</span></a>
+        @if (Model.IsEdit)
+        {
+            <span class="mat-btn-row__spacer"></span>
+            <button type="submit" class="mat-btn mat-btn--danger mat-btn--end" asp-page-handler="Delete" asp-route-id="@Model.Id" formnovalidate data-confirm="Delete the assistant @Model.Current?.Name and its transcripts?" data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
+        }
+    </div>
+</form>

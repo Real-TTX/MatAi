@@ -1,0 +1,57 @@
+@page
+@model MatAi.Web.Pages.Users.IndexModel
+@{
+    ViewData["Title"] = "People";
+    ViewData["PageSub"] = "Who signs in to MatAi. Administrators manage the gateway; users chat. With MatIdentity people come from there.";
+    ViewData["Crumbs"] = Crumbs.Of(("Administration", null), ("People", null));
+    var list = Model.List;
+}
+
+<div class="mat-list">
+    <partial name="_Toolbar" model="list.Toolbar" />
+
+    @if (list.Items.Count == 0)
+    {
+        <div class="mat-empty">
+            <span class="mat-empty__icon"><icon name="users" /></span>
+            <div class="mat-empty__title">Nothing matches</div>
+            <a class="mat-btn mat-btn--secondary" href="/Users">Reset the tools</a>
+        </div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <caption class="mat-sr-only">People</caption>
+                <thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col" class="mat-hide-sm">Second step</th><th scope="col" class="mat-hide-sm">Last sign-in</th><th scope="col"><span class="mat-sr-only">Actions</span></th></tr></thead>
+                <tbody>
+                    @foreach (var u in list.Items)
+                    {
+                        <tr>
+                            <td data-label="Person">
+                                <div class="mat-table__name"><a href="/Users/Edit?id=@u.Id">@u.DisplayName</a></div>
+                                <span class="mat-muted">@u.Username</span>
+                                @if (u.ExternalSubject is not null) { <span class="mat-tag">MatIdentity</span> }
+                                @if (!u.IsActive) { <span class="mat-pill mat-pill--plain">Disabled</span> }
+                            </td>
+                            <td data-label="Role">@(u.Role == UserRole.Admin ? "Administrator" : "User")</td>
+                            <td data-label="Second step" class="mat-hide-sm">@(u.HasTwoFactor ? "Authenticator app" : "–")</td>
+                            <td data-label="Last sign-in" class="mat-hide-sm">@(u.LastSignInUtc is { } last ? Format.Ago(last) : "never")</td>
+                            <td class="mat-table__cell-actions">
+                                <div class="mat-table__actions">
+                                    <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Users/Edit?id=@u.Id" aria-label="Edit @u.DisplayName" data-tip="Edit"><icon name="edit" /></a>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <partial name="_Pager" model="list.Pager" />
+
+    <div class="mat-actions">
+        <a href="/Users/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Add a person</span></a>
+    </div>
+</div>

@@ -1,0 +1,80 @@
+@page
+@model MatAi.Web.Pages.Assistants.IndexModel
+@{
+    ViewData["Title"] = "Public assistants";
+    ViewData["PageSub"] = "A chat for visitors without an account: on its own page and as a widget on your sites. Only what you switch on is public.";
+    ViewData["Crumbs"] = Crumbs.Of(("Public", null), ("Assistants", null));
+    var list = Model.List;
+}
+
+@if (!Model.Enabled)
+{
+    <div class="mat-alert mat-alert--warning" role="alert"><icon name="alert" /><div class="mat-alert__body">The public assistants are switched off in the <a href="/Settings">settings</a>: none of them answers visitors.</div></div>
+}
+
+<div class="mat-list">
+    <partial name="_Toolbar" model="list.Toolbar" />
+
+    @if (list.Items.Count == 0)
+    {
+        <div class="mat-empty @(list.Filtered ? string.Empty : "mat-empty--first")">
+            <span class="mat-empty__icon"><icon name="sparkles" /></span>
+            @if (list.Filtered)
+            {
+                <div class="mat-empty__title">Nothing matches</div>
+                <a class="mat-btn mat-btn--secondary" href="/Assistants">Reset the tools</a>
+            }
+            else
+            {
+                <div class="mat-empty__title">No assistant yet</div>
+                <p>An assistant answers the visitors of your website: the support of a shop, the questions about a club.</p>
+                <a class="mat-btn mat-btn--primary" href="/Assistants/Edit"><icon name="plus" /><span>Add an assistant</span></a>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <caption class="mat-sr-only">Assistants</caption>
+                <thead><tr><th scope="col">Assistant</th><th scope="col">State</th><th scope="col" class="mat-hide-sm">Model</th><th scope="col">Budget this month</th><th scope="col"><span class="mat-sr-only">Actions</span></th></tr></thead>
+                <tbody>
+                    @foreach (var a in list.Items)
+                    {
+                        var tokens = Model.Tokens.GetValueOrDefault(a.Id);
+                        <tr>
+                            <td data-label="Assistant">
+                                <div class="mat-table__name"><a href="/Assistants/Edit?id=@a.Id">@a.Name</a></div>
+                                <span class="mat-mono mat-muted">/a/@a.Slug</span>
+                            </td>
+                            <td data-label="State">
+                                @if (a.Public) { <span class="mat-pill mat-pill--ok">Public</span> } else { <span class="mat-pill mat-pill--plain">Not public</span> }
+                                @if (a.KeepTranscriptDays > 0) { <span class="mat-pill mat-pill--warn">Keeps @a.KeepTranscriptDays days</span> }
+                            </td>
+                            <td data-label="Model" class="mat-hide-sm mat-mono">@a.VirtualModel</td>
+                            <td data-label="Budget this month" class="ai-bar">
+                                @Ui.Short(tokens) / @Ui.Short(a.MonthlyTokenBudget)
+                                <div class="mat-meter mat-meter--sm"><div class="mat-meter__fill" data-meter="@Ui.Percent(tokens, a.MonthlyTokenBudget)" data-tone="@(tokens >= a.MonthlyTokenBudget ? "error" : tokens * 10 >= a.MonthlyTokenBudget * 8 ? "warn" : "ok")"></div></div>
+                            </td>
+                            <td class="mat-table__cell-actions">
+                                <div class="mat-table__actions">
+                                    @if (a.Public)
+                                    {
+                                        <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/a/@a.Slug" target="_blank" rel="noopener" aria-label="Open the page of @a.Name" data-tip="Open the page"><icon name="external" /></a>
+                                    }
+                                    <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Assistants/Edit?id=@a.Id" aria-label="Edit @a.Name" data-tip="Edit"><icon name="edit" /></a>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <partial name="_Pager" model="list.Pager" />
+
+    <div class="mat-actions">
+        <a href="/Assistants/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Add an assistant</span></a>
+    </div>
+</div>

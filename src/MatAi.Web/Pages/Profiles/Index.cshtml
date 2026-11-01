@@ -1,0 +1,86 @@
+@page
+@using MatAi.Core.Providers
+@model MatAi.Web.Pages.Profiles.IndexModel
+@{
+    ViewData["Title"] = "Profiles";
+    ViewData["PageSub"] = "The connections to the AI providers. A key is stored encrypted and never shown again.";
+    ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Profiles", null));
+    var list = Model.List;
+}
+
+<div class="mat-list">
+    <partial name="_Toolbar" model="list.Toolbar" />
+
+    @if (list.Items.Count == 0)
+    {
+        <div class="mat-empty @(list.Filtered ? string.Empty : "mat-empty--first")">
+            <span class="mat-empty__icon"><icon name="plug" /></span>
+            @if (list.Filtered)
+            {
+                <div class="mat-empty__title">Nothing matches</div>
+                <p>No profile matches. Change the search or the filter.</p>
+                <a class="mat-btn mat-btn--secondary" href="/Profiles">Reset the tools</a>
+            }
+            else
+            {
+                <div class="mat-empty__title">No provider yet</div>
+                <p>Connect OpenAI, Anthropic, Gemini, Mistral, Azure OpenAI or a local server such as Ollama or LM Studio.</p>
+                <a class="mat-btn mat-btn--primary" href="/Profiles/Edit"><icon name="plus" /><span>Add a profile</span></a>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <caption class="mat-sr-only">Profiles</caption>
+                <thead>
+                    <tr><th scope="col">Profile</th><th scope="col">Provider</th><th scope="col" class="mat-hide-sm">Address</th><th scope="col">State</th><th scope="col"><span class="mat-sr-only">Actions</span></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var p in list.Items)
+                    {
+                        <tr>
+                            <td data-label="Profile"><div class="mat-table__name"><a href="/Profiles/Edit?id=@p.Id">@p.Name</a></div></td>
+                            <td data-label="Provider">@ProviderDefaults.Label(p.Kind)</td>
+                            <td data-label="Address" class="mat-hide-sm mat-mono">@(p.BaseUrl ?? ProviderDefaults.BaseUrl(p.Kind))</td>
+                            <td data-label="State">
+                                @if (!p.Enabled)
+                                {
+                                    <span class="mat-pill mat-pill--plain">Off</span>
+                                }
+                                else if (p.IsFailing)
+                                {
+                                    <span class="mat-pill mat-pill--error" title="@p.LastError">Failing</span>
+                                }
+                                else if (p.LastOkUtc is { } ok)
+                                {
+                                    <span class="mat-pill mat-pill--ok" title="Last answer @Format.Ago(ok)">Answers</span>
+                                }
+                                else
+                                {
+                                    <span class="mat-pill mat-pill--plain">Not tested</span>
+                                }
+                            </td>
+                            <td class="mat-table__cell-actions">
+                                <div class="mat-table__actions">
+                                    <form method="post" asp-page-handler="Test">
+                                        <input type="hidden" name="id" value="@p.Id" />
+                                        <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" aria-label="Test @p.Name" data-tip="Test the connection"><icon name="refresh" /></button>
+                                    </form>
+                                    <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Profiles/Edit?id=@p.Id" aria-label="Edit @p.Name" data-tip="Edit"><icon name="edit" /></a>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <partial name="_Pager" model="list.Pager" />
+
+    <div class="mat-actions">
+        <a href="/Profiles/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Add a profile</span></a>
+    </div>
+</div>

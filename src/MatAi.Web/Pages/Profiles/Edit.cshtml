@@ -1,0 +1,89 @@
+@page
+@using MatAi.Core.Providers
+@model MatAi.Web.Pages.Profiles.EditModel
+@{
+    var title = Model.IsEdit ? Model.Current?.Name ?? "Profile" : "Add a profile";
+    ViewData["Title"] = title;
+    ViewData["PageSub"] = Model.IsEdit ? "The connection to " + ProviderDefaults.Label(Model.Input.Kind) + "." : "A connection to an AI provider: its kind, its address and its key.";
+    ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Profiles", "/Profiles"), (title, null));
+    ViewData["Width"] = "narrow";
+}
+
+@if (Model.Test is { } test)
+{
+    <div class="mat-alert @(test.Ok ? "mat-alert--success" : "mat-alert--danger")" role="status">
+        <icon name="@(test.Ok ? "check-circle" : "x-circle")" />
+        <div class="mat-alert__body"><strong>@(test.Ok ? "The provider answers." : "The test failed.")</strong> @test.Message</div>
+    </div>
+}
+else if (Model.Current is { Enabled: true, IsFailing: true } failing)
+{
+    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body"><strong>The last request failed</strong> (@Format.Ago(failing.LastErrorUtc!.Value)): @failing.LastError</div></div>
+}
+
+<form method="post" class="mat-form" novalidate>
+    <partial name="_ValidationSummary" />
+
+    <div class="mat-card">
+        <div class="mat-card__body mat-stack">
+            <mat-field label="Name" asp-for="Input.Name" required="true" hint="For you: OpenAI, Claude, Ollama on the NAS …">
+                <input asp-for="Input.Name" class="mat-input" required maxlength="100" data-msg-required="Please enter a name." />
+            </mat-field>
+
+            <mat-field label="Provider" asp-for="Input.Kind">
+                <select asp-for="Input.Kind" class="mat-select">
+                    @foreach (var kind in Enum.GetValues<ProviderKind>())
+                    {
+                        <option value="@kind" selected="@(Model.Input.Kind == kind)">@ProviderDefaults.Label(kind)</option>
+                    }
+                </select>
+            </mat-field>
+
+            <mat-field label="Address" asp-for="Input.BaseUrl" hint="Empty: the provider's public address. Required for Azure (the resource) and an OpenAI-compatible server (Ollama: http://ollama:11434/v1, LM Studio: http://host:1234/v1).">
+                <input asp-for="Input.BaseUrl" type="url" class="mat-input mat-mono" placeholder="https://…" data-msg-type="Enter an address that starts with http:// or https://." />
+            </mat-field>
+
+            <mat-field label="API key" asp-for="Input.ApiKey" hint="@(Model.HasKey ? "A key is stored (encrypted). Leave the field empty to keep it." : "Stored encrypted, never shown again. A local server often needs none.")">
+                <input asp-for="Input.ApiKey" class="mat-input mat-mono" autocomplete="off" placeholder="@(Model.HasKey ? "••••••••  (stored)" : "")" />
+            </mat-field>
+
+            @if (Model.HasKey)
+            {
+                <label class="mat-check"><input asp-for="Input.ClearKey" type="checkbox" /><span class="mat-check__text">Remove the stored key</span></label>
+            }
+
+            <div data-show-if="#Input_Kind" data-show-value="AzureOpenAi">
+                <mat-field label="API version" asp-for="Input.ApiVersion" hint="Azure OpenAI: the api-version of the requests. Empty: 2024-10-21. The model of a route is the name of the deployment.">
+                    <input asp-for="Input.ApiVersion" class="mat-input mat-mono" placeholder="2024-10-21" />
+                </mat-field>
+            </div>
+
+            <div data-show-if="#Input_Kind" data-show-value="OpenAi">
+                <mat-field label="Organization" asp-for="Input.Organization" hint="Optional: the OpenAI organization the requests count for.">
+                    <input asp-for="Input.Organization" class="mat-input mat-mono" placeholder="org-…" />
+                </mat-field>
+            </div>
+
+            <label class="mat-check"><input asp-for="Input.Enabled" type="checkbox" /><span class="mat-check__text">Use this profile (off: every route through it is skipped)</span></label>
+
+            @if (Model.UsedBy.Count > 0)
+            {
+                <p class="mat-hint">Used by @string.Join(", ", Model.UsedBy).</p>
+            }
+        </div>
+    </div>
+
+    <div class="mat-btn-row">
+        <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+        @if (Model.IsEdit)
+        {
+            <button type="submit" class="mat-btn mat-btn--secondary" asp-page-handler="Test" asp-route-id="@Model.Id" formnovalidate><icon name="refresh" /><span>Test</span></button>
+        }
+        <a href="/Profiles" class="mat-btn mat-btn--secondary"><icon name="back" /><span>Back</span></a>
+        @if (Model.IsEdit)
+        {
+            <span class="mat-btn-row__spacer"></span>
+            <button type="submit" class="mat-btn mat-btn--danger mat-btn--end" asp-page-handler="Delete" asp-route-id="@Model.Id" formnovalidate data-confirm="Delete the profile @Model.Current?.Name and its key?" data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
+        }
+    </div>
+</form>

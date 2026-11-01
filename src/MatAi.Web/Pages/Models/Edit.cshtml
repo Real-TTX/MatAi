@@ -1,0 +1,141 @@
+@page
+@using MatAi.Core.Providers
+@model MatAi.Web.Pages.Models.EditModel
+@{
+    var title = Model.IsEdit ? Model.CurrentName ?? "Virtual model" : "Add a virtual model";
+    ViewData["Title"] = title;
+    ViewData["PageSub"] = "An app sends this name as model; MatAi sends the request to the first route that answers.";
+    ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Virtual models", "/Models"), (title, null));
+    ViewData["Width"] = "narrow";
+
+    async Task RouteRow(int index, long profileId, string? modelName)
+    {
+        <div class="ai-route">
+            <span class="ai-route__pos">@(index + 1)</span>
+            <select class="mat-select" name="Input.Routes[@index].ProfileId" id="Input_Routes_@(index)__ProfileId" aria-label="Profile">
+                @foreach (var p in Model.Profiles)
+                {
+                    <option value="@p.Id" selected="@(p.Id == profileId)">@p.Name (@ProviderDefaults.Label(p.Kind))</option>
+                }
+            </select>
+            <input class="mat-input mat-mono" name="Input.Routes[@index].Model" id="Input_Routes_@(index)__Model" value="@modelName" aria-label="Model at the provider" placeholder="gpt-4o-mini" autocomplete="off" maxlength="200" />
+            <div class="mat-btn-group">
+                <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-route-up aria-label="Move up" title="Move up"><icon name="arrow-up" /></button>
+                <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-route-remove aria-label="Remove the route" title="Remove"><icon name="x" /></button>
+            </div>
+        </div>
+    }
+}
+
+<form method="post" class="mat-form" novalidate>
+    <partial name="_ValidationSummary" />
+
+    <section class="mat-card">
+        <div class="mat-card__head"><h2 class="mat-card__title">General</h2></div>
+        <div class="mat-card__body mat-stack">
+            <div class="mat-form__grid">
+                <mat-field label="Name" asp-for="Input.Name" required="true" hint="What the app sends as model: default, fast, support-de …">
+                    <input asp-for="Input.Name" class="mat-input mat-mono" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._:\-]{0,63}" data-msg-required="Please enter a name." data-msg-pattern="Use letters, digits and . _ : -." />
+                </mat-field>
+                <mat-field label="Kind" asp-for="Input.Kind">
+                    <select asp-for="Input.Kind" class="mat-select">
+                        <option value="Chat">Chat (/v1/chat/completions)</option>
+                        <option value="Embedding">Embeddings (/v1/embeddings)</option>
+                    </select>
+                </mat-field>
+                <mat-field label="Description" asp-for="Input.Description" full="true">
+                    <input asp-for="Input.Description" class="mat-input" maxlength="500" />
+                </mat-field>
+            </div>
+            <div data-show-if="#Input_Kind" data-show-value="Chat" class="mat-stack">
+                <mat-field label="In the chat of MatAi" asp-for="Input.ChatAccess">
+                    <select asp-for="Input.ChatAccess" class="mat-select">
+                        <option value="Everyone">Everyone may pick it</option>
+                        <option value="Admins">Only administrators may pick it</option>
+                        <option value="Nobody">Not offered in the chat</option>
+                    </select>
+                </mat-field>
+                <label class="mat-check"><input asp-for="Input.Vision" type="checkbox" /><span class="mat-check__text">It reads images (the chat offers attachments)</span></label>
+            </div>
+            <label class="mat-check"><input asp-for="Input.Enabled" type="checkbox" /><span class="mat-check__text">On (off: apps get model_not_found)</span></label>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section" data-routes data-max="6">
+        <div class="mat-card__head"><h2 class="mat-card__title">Route</h2></div>
+        <div class="mat-card__body mat-stack">
+            <p class="mat-hint">The first row answers; when its provider fails, times out or is rate-limited, the next one tries. The model is the name at the provider (an Azure deployment, llama3.1:8b …).</p>
+            @if (Model.Profiles.Count == 0)
+            {
+                <div class="mat-alert mat-alert--warning" role="alert"><icon name="plug" /><div class="mat-alert__body">There is no profile yet. <a href="/Profiles/Edit">Add a profile</a> first.</div></div>
+            }
+            <div class="ai-routes">
+                @for (var i = 0; i < Model.Input.Routes.Count; i++)
+                {
+                    await RouteRow(i, Model.Input.Routes[i].ProfileId, Model.Input.Routes[i].Model);
+                }
+            </div>
+            <template data-route-template>@{ await RouteRow(0, Model.Profiles.FirstOrDefault()?.Id ?? 0, null); }</template>
+            <span class="mat-error" aria-live="polite">@(ViewData.ModelState["Input.Routes"]?.Errors.FirstOrDefault()?.ErrorMessage)</span>
+            <div><button type="button" class="mat-btn mat-btn--secondary mat-btn--sm" data-route-add><icon name="plus" /><span>Add a fallback</span></button></div>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section" data-show-if="#Input_Kind" data-show-value="Chat">
+        <div class="mat-card__head"><h2 class="mat-card__title">Base instructions</h2></div>
+        <div class="mat-card__body mat-stack">
+            <mat-field label="Instructions in front of every request" asp-for="Input.BaseInstructions" hint="A system message MatAi puts first. The app's own system message stays and comes after it; an assistant's prompt comes between them.">
+                <textarea asp-for="Input.BaseInstructions" class="mat-input" rows="5" maxlength="20000"></textarea>
+            </mat-field>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Limits</h2></div>
+        <div class="mat-card__body mat-stack">
+            <p class="mat-hint">For every caller together. A client and a client with this model can have tighter ones; the tightest wins. Empty: no limit.</p>
+            <div class="mat-form__grid mat-form__grid--3">
+                <mat-field label="Requests per minute" asp-for="Input.RequestsPerMinute">
+                    <input asp-for="Input.RequestsPerMinute" type="number" min="1" class="mat-input" />
+                </mat-field>
+                <mat-field label="Tokens per month" asp-for="Input.MonthlyTokenBudget">
+                    <input asp-for="Input.MonthlyTokenBudget" type="number" min="1" class="mat-input" />
+                </mat-field>
+                <mat-field label="Most output tokens" asp-for="Input.MaxOutputTokens" hint="A larger max_tokens is lowered.">
+                    <input asp-for="Input.MaxOutputTokens" type="number" min="1" class="mat-input" />
+                </mat-field>
+            </div>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section" data-show-if="#Input_Kind" data-show-value="Chat">
+        <div class="mat-card__head"><h2 class="mat-card__title">Parameters</h2></div>
+        <div class="mat-card__body mat-stack">
+            <div class="mat-form__grid">
+                <mat-field label="Temperature" asp-for="Input.Temperature" hint="0 to 2.">
+                    <input asp-for="Input.Temperature" type="number" step="0.05" min="0" max="2" class="mat-input" />
+                </mat-field>
+                <mat-field label="Top p" asp-for="Input.TopP" hint="0 to 1.">
+                    <input asp-for="Input.TopP" type="number" step="0.05" min="0" max="1" class="mat-input" />
+                </mat-field>
+                <mat-field label="Presence penalty" asp-for="Input.PresencePenalty" hint="-2 to 2.">
+                    <input asp-for="Input.PresencePenalty" type="number" step="0.1" min="-2" max="2" class="mat-input" />
+                </mat-field>
+                <mat-field label="Frequency penalty" asp-for="Input.FrequencyPenalty" hint="-2 to 2.">
+                    <input asp-for="Input.FrequencyPenalty" type="number" step="0.1" min="-2" max="2" class="mat-input" />
+                </mat-field>
+            </div>
+            <label class="mat-check"><input asp-for="Input.ParametersLocked" type="checkbox" /><span class="mat-check__text">Always these values (off: they are defaults a client may change)</span></label>
+        </div>
+    </section>
+
+    <div class="mat-btn-row">
+        <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+        <a href="/Models" class="mat-btn mat-btn--secondary"><icon name="back" /><span>Back</span></a>
+        @if (Model.IsEdit)
+        {
+            <span class="mat-btn-row__spacer"></span>
+            <button type="submit" class="mat-btn mat-btn--danger mat-btn--end" asp-page-handler="Delete" asp-route-id="@Model.Id" formnovalidate data-confirm="Delete the virtual model @Model.CurrentName? Apps that use it get model_not_found." data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
+        }
+    </div>
+</form>

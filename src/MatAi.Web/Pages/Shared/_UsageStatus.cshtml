@@ -1,0 +1,17 @@
+@model UsageRecord
+@* How a request ended, as a pill; the reason of an error or a limit as its title. *@
+@switch (Model.Status)
+{
+    case UsageStatus.Ok:
+        <span class="mat-pill mat-pill--ok">@(Model.Attempts > 1 ? $"OK after {Model.Attempts} tries" : "OK")</span>
+        break;
+    case UsageStatus.Limited:
+        <span class="mat-pill mat-pill--warn" title="@Model.Error">Limited</span>
+        break;
+    case UsageStatus.Cancelled:
+        <span class="mat-pill mat-pill--plain" title="@Model.Error">Stopped</span>
+        break;
+    default:
+        <span class="mat-pill mat-pill--error" title="@Model.Error">Failed</span>
+        break;
+}

@@ -1,0 +1,78 @@
+@page
+@model MatAi.Web.Pages.Settings.IndexModel
+@{
+    ViewData["Title"] = "Settings";
+    ViewData["PageSub"] = "Mattiverse shows the same settings on its page of MatAi.";
+    ViewData["Crumbs"] = Crumbs.Of(("Administration", null), ("Settings", null));
+    ViewData["Width"] = "narrow";
+}
+
+<form method="post" class="mat-form" novalidate>
+    <partial name="_ValidationSummary" />
+
+    <section class="mat-card">
+        <div class="mat-card__head"><h2 class="mat-card__title">General</h2></div>
+        <div class="mat-card__body mat-stack">
+            <mat-field label="Name" asp-for="Input.InstanceName" required="true" hint="In the menu and on the sign-in page.">
+                <input asp-for="Input.InstanceName" class="mat-input" required maxlength="80" data-msg-required="Please enter a name." />
+            </mat-field>
+            <mat-field label="Public address" asp-for="Input.PublicUrl" hint="The address visitors and other sites reach MatAi at (https://ai.example.com): the snippets of the widget and of the clients use it. Empty: the address of the request.">
+                <input asp-for="Input.PublicUrl" type="url" class="mat-input mat-mono" placeholder="https://ai.example.com" data-msg-type="Enter an address like https://ai.example.com." />
+            </mat-field>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Features</h2></div>
+        <div class="mat-card__body mat-stack">
+            <label class="mat-check"><input asp-for="Input.ChatEnabled" type="checkbox" /><span class="mat-check__text">The chat for signed-in people</span></label>
+            <mat-field label="Model of new conversations" asp-for="Input.DefaultChatModel" required="true">
+                <select asp-for="Input.DefaultChatModel" class="mat-select">
+                    @foreach (var name in Model.ModelNames)
+                    {
+                        <option value="@name" selected="@(name == Model.Input.DefaultChatModel)">@name</option>
+                    }
+                </select>
+            </mat-field>
+            <label class="mat-check"><input asp-for="Input.AssistantsEnabled" type="checkbox" /><span class="mat-check__text">Public assistants answer visitors (each one still has to be public itself)</span></label>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Retention and time</h2></div>
+        <div class="mat-card__body mat-stack">
+            <div class="mat-form__grid">
+                <mat-field label="Logged prompts (days)" asp-for="Input.PromptLogDays" required="true" hint="Only clients with prompt logging, which is off until you switch it on.">
+                    <input asp-for="Input.PromptLogDays" type="number" min="1" max="365" class="mat-input" required />
+                </mat-field>
+                <mat-field label="Usage counts (months)" asp-for="Input.UsageRetentionMonths" required="true">
+                    <input asp-for="Input.UsageRetentionMonths" type="number" min="1" max="60" class="mat-input" required />
+                </mat-field>
+                <mat-field label="Wait per provider (seconds)" asp-for="Input.RequestTimeoutSeconds" required="true" hint="Then the next route tries.">
+                    <input asp-for="Input.RequestTimeoutSeconds" type="number" min="5" max="600" class="mat-input" required />
+                </mat-field>
+                <mat-field label="Stay signed in (days)" asp-for="Input.SessionLifetimeDays" required="true">
+                    <input asp-for="Input.SessionLifetimeDays" type="number" min="1" max="90" class="mat-input" required />
+                </mat-field>
+            </div>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Sign-in</h2></div>
+        <div class="mat-card__body">
+            @if (Model.IdentityEnabled)
+            {
+                <p>People sign in through MatIdentity at <span class="mat-mono">@Model.IdentityAuthority</span>; the password form stays at <a href="/Account/Login?local=1">/Account/Login?local=1</a>.</p>
+            }
+            else
+            {
+                <p class="mat-muted">People sign in with their password here. With <span class="mat-mono">MATIDENTITY_AUTHORITY</span> (Mattiverse sets it) they sign in through MatIdentity.</p>
+            }
+        </div>
+    </section>
+
+    <div class="mat-btn-row">
+        <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+    </div>
+</form>

@@ -1,0 +1,68 @@
+@page "/a/{slug}"
+@model MatAi.Web.Pages.Public.AssistantModel
+@inject Toolkit Toolkit
+@{
+    Layout = null;
+    var assistant = Model.Assistant;
+    var title = assistant?.Name ?? "Not available";
+}
+<!DOCTYPE html>
+<html lang="en" data-app="@Ui.App.Id">
+<partial name="_Head" model="@title" />
+<body>
+    @Html.Raw(Toolkit.Sprite)
+    @if (assistant is null)
+    {
+        <main class="mat-auth" id="main">
+            <div class="mat-auth__card">
+                <div class="mat-auth__brand">
+                    @Ui.Logo("lg")
+                    <h1>Not available</h1>
+                    <p class="mat-muted">This assistant does not exist or is not public at the moment.</p>
+                </div>
+            </div>
+        </main>
+    }
+    else
+    {
+        <main class="ai-public @(Model.Embedded ? "ai-public--embed" : "")" id="main" data-assistant-chat="@assistant.Slug" data-name="@assistant.Name" data-welcome="@assistant.WelcomeText">
+            <header class="ai-public__head">
+                @Ui.Logo(Model.Embedded ? "sm" : "md")
+                <div>
+                    <h1>@assistant.Name</h1>
+                    <p>An AI assistant. Answers can be wrong.</p>
+                </div>
+                <span class="mat-btn-row__spacer"></span>
+                <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-reset aria-label="New conversation" title="New conversation"><icon name="refresh" /></button>
+            </header>
+
+            <div class="ai-chat__log" aria-live="polite">
+                <div class="ai-chat__inner"></div>
+            </div>
+
+            <form class="ai-composer ai-challenge mat-form" data-challenge hidden novalidate>
+                <div class="ai-composer__inner">
+                    <p><strong data-question></strong> Please answer once, so we know you are a person.</p>
+                    <div class="ai-composer__row">
+                        <input class="mat-input" inputmode="numeric" autocomplete="off" aria-label="Answer" />
+                        <button type="submit" class="mat-btn mat-btn--primary"><icon name="check" /><span>Go on</span></button>
+                    </div>
+                </div>
+            </form>
+
+            <form class="ai-composer" data-composer>
+                <div class="ai-composer__inner">
+                    <div class="ai-composer__row">
+                        <textarea class="mat-input" rows="1" placeholder="Ask a question" aria-label="Question" maxlength="@assistant.MaxInputChars"></textarea>
+                        <button type="submit" class="mat-btn mat-btn--primary mat-btn--icon" data-send aria-label="Send" title="Send"><icon name="arrow-up" /></button>
+                        <button type="button" class="mat-btn mat-btn--secondary mat-btn--icon" data-stop aria-label="Stop" title="Stop" hidden><icon name="stop" /></button>
+                    </div>
+                </div>
+            </form>
+            <div class="ai-public__foot">@(assistant.KeepTranscriptDays > 0 ? $"Questions and answers are kept for {assistant.KeepTranscriptDays} days." : "Nothing you write is kept after the answer.") Powered by MatAi.</div>
+        </main>
+    }
+    <script src="~/matui/matui.js" asp-append-version="true"></script>
+    <script src="~/js/matai.js" asp-append-version="true"></script>
+</body>
+</html>

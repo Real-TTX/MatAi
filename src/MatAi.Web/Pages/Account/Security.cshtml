@@ -1,0 +1,57 @@
+@page
+@model MatAi.Web.Pages.Account.SecurityModel
+@{
+    ViewData["Title"] = "Second step";
+    ViewData["PageSub"] = "An authenticator app asks for a code after the password. Optional, and recommended for administrators.";
+    ViewData["Width"] = "narrow";
+    ViewData["ActiveHref"] = "";
+    ViewData["Crumbs"] = Crumbs.Of(("Account", "/Account/Profile"), ("Second step", null));
+}
+
+@if (!string.IsNullOrEmpty(Model.ErrorMessage))
+{
+    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.ErrorMessage</div></div>
+}
+
+<div class="mat-card">
+    <div class="mat-card__body mat-stack">
+        @if (Model.SetupSecret is not null)
+        {
+            <p>Scan the code with your authenticator app (or type the key), then enter the code the app shows.</p>
+            <div class="ai-qr"><img src="@Model.SetupQr" alt="QR code for the authenticator app" width="240" height="240" /></div>
+            <p class="mat-mono">@SecurityModel.Grouped(Model.SetupSecret)</p>
+            <form method="post" asp-page-handler="Enable" class="mat-form" novalidate>
+                <input type="hidden" asp-for="ProtectedSecret" />
+                <mat-field label="Code of the app" for-id="Code" required="true">
+                    <input id="Code" name="Code" class="mat-input mat-mono" autocomplete="one-time-code" inputmode="numeric" required autofocus data-msg-required="Please enter the code." />
+                </mat-field>
+                <div class="mat-btn-row">
+                    <button type="submit" class="mat-btn mat-btn--primary"><icon name="check" /><span>Switch on</span></button>
+                    <a class="mat-btn mat-btn--secondary" href="/Account/Security">Cancel</a>
+                </div>
+            </form>
+        }
+        else if (Model.Me?.HasTwoFactor == true)
+        {
+            <div class="mat-alert mat-alert--success" role="status"><icon name="check-circle" /><div class="mat-alert__body">The authenticator app is on. Every sign-in with the password asks for its code.</div></div>
+            <form method="post" asp-page-handler="Disable" class="mat-form" novalidate>
+                @if (Model.Me.PasswordHash is not null)
+                {
+                    <mat-field label="Your password" for-id="CurrentPassword" required="true" hint="To switch the second step off.">
+                        <input id="CurrentPassword" name="CurrentPassword" type="password" class="mat-input" autocomplete="current-password" required data-msg-required="Please enter your password." />
+                    </mat-field>
+                }
+                <div class="mat-btn-row">
+                    <button type="submit" class="mat-btn mat-btn--danger" data-confirm="Switch the second step off?"><icon name="x" /><span>Switch off</span></button>
+                </div>
+            </form>
+        }
+        else
+        {
+            <p>The second step is off.</p>
+            <form method="post" asp-page-handler="Start">
+                <button type="submit" class="mat-btn mat-btn--primary"><icon name="shield" /><span>Set up an authenticator app</span></button>
+            </form>
+        }
+    </div>
+</div>

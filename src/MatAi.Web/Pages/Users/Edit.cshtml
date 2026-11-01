@@ -1,0 +1,63 @@
+@page
+@model MatAi.Web.Pages.Users.EditModel
+@{
+    var title = Model.IsEdit ? Model.Current?.DisplayName ?? "Person" : "Add a person";
+    ViewData["Title"] = title;
+    ViewData["Crumbs"] = Crumbs.Of(("Administration", null), ("People", "/Users"), (title, null));
+    ViewData["Width"] = "narrow";
+}
+
+<form method="post" class="mat-form" novalidate>
+    <partial name="_ValidationSummary" />
+
+    <section class="mat-card">
+        <div class="mat-card__body mat-stack">
+            <div class="mat-form__grid">
+                <mat-field label="User name" asp-for="Input.Username" required="true">
+                    <input asp-for="Input.Username" class="mat-input" autocomplete="off" required data-msg-required="Please enter a user name." />
+                </mat-field>
+                <mat-field label="Display name" asp-for="Input.DisplayName">
+                    <input asp-for="Input.DisplayName" class="mat-input" autocomplete="off" />
+                </mat-field>
+                <mat-field label="E-mail" asp-for="Input.Email" full="true">
+                    <input asp-for="Input.Email" type="email" class="mat-input" autocomplete="off" data-msg-type="Please enter a valid e-mail address." />
+                </mat-field>
+                <mat-field label="Role" asp-for="Input.Role">
+                    <select asp-for="Input.Role" class="mat-select">
+                        <option value="User">User: chats</option>
+                        <option value="Admin">Administrator: manages MatAi</option>
+                    </select>
+                </mat-field>
+                <mat-field label="@(Model.IsEdit ? "New password" : "Password")" asp-for="Input.Password" required="@(!Model.IsEdit)" hint="@(Model.IsEdit ? "Empty keeps it. A new one is changed by the person at the next sign-in." : "At least 8 characters. The person chooses a new one at the first sign-in.")">
+                    <input asp-for="Input.Password" class="mat-input" autocomplete="new-password" />
+                </mat-field>
+            </div>
+            @if (Model.IsEdit)
+            {
+                <label class="mat-check"><input asp-for="Input.IsActive" type="checkbox" /><span class="mat-check__text">Active (off: signed out everywhere, cannot sign in)</span></label>
+                <div class="mat-kv">
+                    <span>MatIdentity</span><strong>@(Model.Current?.ExternalSubject is null ? "not linked" : "linked")</strong>
+                    <span>Second step</span><strong>@(Model.Current?.HasTwoFactor == true ? "authenticator app" : "off")</strong>
+                    <span>Last sign-in</span><strong>@(Model.Current?.LastSignInUtc is { } last ? Format.DateTimeLocal(last) : "never")</strong>
+                </div>
+            }
+        </div>
+    </section>
+
+    <div class="mat-btn-row">
+        <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+        <a href="/Users" class="mat-btn mat-btn--secondary"><icon name="back" /><span>Back</span></a>
+        @if (Model.IsEdit)
+        {
+            <span class="mat-btn-row__spacer"></span>
+            @if (Model.Current?.HasTwoFactor == true)
+            {
+                <button type="submit" class="mat-btn mat-btn--secondary" asp-page-handler="ResetTwoFactor" asp-route-id="@Model.Id" formnovalidate data-confirm="Switch the second step off for @Model.Current.DisplayName?" data-confirm-ok="Switch off"><icon name="shield" /><span>Second step off</span></button>
+            }
+            @if (!Model.IsSelf)
+            {
+                <button type="submit" class="mat-btn mat-btn--danger mat-btn--end" asp-page-handler="Delete" asp-route-id="@Model.Id" formnovalidate data-confirm="Delete @Model.Current?.DisplayName and their conversations?" data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
+            }
+        }
+    </div>
+</form>

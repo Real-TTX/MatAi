@@ -1,0 +1,13 @@
+{
+  "profiles": {
+    "MatAi.Web": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "applicationUrl": "http://localhost:2301",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "MATAI_API_KEY": "dev-key"
+      }
+    }
+  }
+}
