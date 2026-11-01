@@ -171,7 +171,7 @@ public sealed class GatewayService
                 var result = await _providers.For(route.Profile.Kind).ChatAsync(target, call.Body, cts.Token);
                 var response = result.Response;
                 response["model"] = call.Model.Name;
-                var text = ProviderHttp.TextOf(response["choices"]?[0]?["message"]?["content"]);
+                var text = ProviderHttp.MessageText(response);
                 var usage = result.Usage ?? new ProviderUsage(Estimate(call.Body), ProviderHttp.EstimateTokens(text));
                 await SucceededAsync(call, route, usage, timer, attempts, stream: false, text);
                 return (response, new GatewayOutcome(null, text, usage.InputTokens, usage.OutputTokens) { Route = Describe(route) });
@@ -249,7 +249,7 @@ public sealed class GatewayService
                     }
 
                     chunk["model"] = call.Model.Name;
-                    if (chunk["choices"]?[0]?["delta"]?["content"] is JsonValue piece && piece.TryGetValue<string>(out var s))
+                    if (ProviderHttp.DeltaText(chunk) is { } s)
                     {
                         text.Append(s);
                     }

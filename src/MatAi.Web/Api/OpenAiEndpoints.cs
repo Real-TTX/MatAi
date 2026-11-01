@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using MatAi.Core.Entities;
 using MatAi.Core.Gateway;
+using MatAi.Core.Providers;
 
 namespace MatAi.Web.Api;
 
@@ -64,7 +65,7 @@ public static class OpenAiEndpoints
                     http.Response.Headers["X-MatAi-Route"] = route;
                 }
 
-                return Results.Text(response.ToJsonString(), "application/json");
+                return Results.Text(response.ToJsonString(ProviderHttp.Output), "application/json");
             }
 
             var sse = new Sse(http.Response);
@@ -99,7 +100,7 @@ public static class OpenAiEndpoints
             }
 
             var (response, error) = await gateway.EmbedAsync(GatewayCaller.ForClient(ClientOf(http)), request, ct);
-            return response is null ? Error(error!) : Results.Text(response.ToJsonString(), "application/json");
+            return response is null ? Error(error!) : Results.Text(response.ToJsonString(ProviderHttp.Output), "application/json");
         });
     }
 
@@ -170,7 +171,7 @@ public static class OpenAiEndpoints
             }
 
             httpContext.Response.ContentType = "application/json";
-            await httpContext.Response.WriteAsync(_error.ToJson().ToJsonString());
+            await httpContext.Response.WriteAsync(_error.ToJson().ToJsonString(ProviderHttp.Output));
         }
     }
 }

@@ -110,6 +110,17 @@ public static class ProviderHttp
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    /// <summary>How MatAi writes JSON to its callers: letters and quotes as they are (<c>'</c>, <c>ü</c>), like OpenAI does. Never used inside HTML.</summary>
+    public static readonly JsonSerializerOptions Output = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>The text piece of a chunk of OpenAI's stream (<c>choices[0].delta.content</c>); null for a chunk without one (the usage chunk has no choices).</summary>
+    public static string? DeltaText(JsonObject chunk)
+        => chunk["choices"] is JsonArray { Count: > 0 } choices && choices[0]?["delta"]?["content"] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    /// <summary>The text of the answer of a chat completion (<c>choices[0].message.content</c>), empty when there is none.</summary>
+    public static string MessageText(JsonObject response)
+        => response["choices"] is JsonArray { Count: > 0 } choices ? TextOf(choices[0]?["message"]?["content"]) : string.Empty;
+
     public static StringContent Body(JsonNode node) => new(node.ToJsonString(), Encoding.UTF8, "application/json");
 
     /// <summary>Sends a request; a refusal becomes a <see cref="ProviderException"/> with the provider's own message (its <c>error.message</c>).</summary>

@@ -122,7 +122,7 @@ public static class ChatEndpoints
         var outcome = await gateway.StreamAsync(
             call,
             () => Task.CompletedTask,
-            chunk => chunk["choices"]?[0]?["delta"]?["content"] is JsonValue piece && piece.TryGetValue<string>(out var text) && text.Length > 0
+            chunk => MatAi.Core.Providers.ProviderHttp.DeltaText(chunk) is { Length: > 0 } text
                 ? sse.WriteAsync(new JsonObject { ["type"] = "delta", ["text"] = text })
                 : Task.CompletedTask,
             ct);

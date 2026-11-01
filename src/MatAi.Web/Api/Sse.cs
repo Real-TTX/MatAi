@@ -33,7 +33,7 @@ public sealed class Sse
         return _response.Body.FlushAsync(CancellationToken.None);
     }
 
-    public Task WriteAsync(JsonNode data) => WriteRawAsync(data.ToJsonString());
+    public Task WriteAsync(JsonNode data) => WriteRawAsync(data.ToJsonString(MatAi.Core.Providers.ProviderHttp.Output));
 
     public async Task WriteRawAsync(string data)
     {
