@@ -6,12 +6,16 @@ Guidance for working in this repository. Keep it in sync with the code: update i
 
 The **AI engine** of the Mat family: an OpenAI-compatible gateway in front of the AI providers (OpenAI, Anthropic, Gemini, Mistral, Azure OpenAI and every
 OpenAI-compatible server such as Ollama, LM Studio, vLLM), a chat for signed-in people and public assistants for websites. Apps call `/v1` with their own key and
-ask for **virtual models** (`default`, `fast`, `smart`, `vision`, `embed`, custom ones); MatAi routes each to a profile and a real model with fallbacks, puts the base
-instructions in front, applies the limits (client, model, pair: the tightest wins) and records the usage. Mattiverse creates the clients through the engine API
-(`/api/v1`) and hands the apps `MATAI_URL`, `MATAI_KEY`, `MATAI_MODEL`.
+ask for **virtual models** (`default`, `fast`, `smart`, `vision`, `embed`, custom ones); the **routing policies** may send a request to another virtual model or
+refuse it (by app, tag, model; the first that matches decides), MatAi routes the model to a profile and a real model with fallbacks, puts the instructions in front
+(global, the model's, the app's), applies the limits (client, model, pair: the tightest wins) and records the usage. It is to AI what MatSMTP is to mail: it
+**provides the capability `ai.openai`** of the Mat platform (contract 2), a binding is a client, and MatOS's broker binds every app that consumes it and hands it
+`MATAI_URL`, `MATAI_KEY`, `MATAI_MODEL` (docs/ARCHITECTURE.md "Bindings", "What MatOS needs"). Agents and automations come later on the same clients
+(docs/ARCHITECTURE.md "Agents and automations").
 
 Stack (the same as MatIdentity): ASP.NET Core on **.NET 10**, C#, **Razor Pages** + TagHelper controls, EF Core + **SQLite**, plain JavaScript (no build step),
-Docker-first, runs as the unprivileged user `app`. Web port **2310**.
+Docker-first, runs as the unprivileged user `app`. Web port **2310** (chosen 2026-11-28: 2301, the first choice, is MatNote's; 2310/2311 were free in MatOS's catalog,
+MatDesign's AppRegistry, the compose files of the repositories and `docker ps`).
 
 The look and the controls are **MatUi**, the toolkit of [MatDesign](https://github.com/Real-TTX/MatDesign) (a copy in `wwwroot/matui`, rule CODE-03). The accent is
 `#a21caf` (a deep orchid no other app has; white text 6.3:1, the dark theme's dark text 5.3:1). MatAi is **not in MatDesign's `AppRegistry` yet**, so the accent is set in
@@ -24,12 +28,17 @@ The look and the controls are **MatUi**, the toolkit of [MatDesign](https://gith
   parameters, caps, limits, errors, `RateCounterTests`, `AdapterTests`: the translation to Anthropic and Gemini and back, SSE, `RulesTests`: assistants, conversations,
   settings, passwords, `WebUiTests`: the rules of the pages) and the whole site in memory (`AiFactory`, a `WebApplicationFactory` on its own temp data folder,
   Development, engine key `engine-key-…`, platform key `platform-key-…`): `GatewayApiTests`, `LimitTests`, `EngineApiTests` (+ without a key, + `MATAI_ADMIN_PASSWORD`),
-  `PlatformApiTests`, `PagesTests`, `ChatTests`, `AssistantTests`, `IdentityTests` (`IdentityFactory`: a fixed OpenID configuration, logout tokens signed by the test).
+  `PlatformApiTests`, `PagesTests`, `ChatTests`, `AssistantTests`, `RoutingRulesTests` + `RoutingApiTests` (policies, tags, the order of the instructions, the bindings of
+  `ai.openai`), `IdentityTests` (`IdentityFactory`: a fixed OpenID configuration, logout tokens signed by the test).
   **The providers are `FakeProvider`**, a local Kestrel server that plays OpenAI, Anthropic and Gemini (`/{tag}/{mode}/…`, modes `openai`, `anthropic`, `gemini`,
   `down`, `limited`, `bad`, `broken`): never a real provider, never a real key.
 - **Run / test the app: always rebuild the container and redeploy the stack** (project rule): `./scripts/redeploy.ps1` (`-Fresh` wipes the volume, `-Port` / `-DbPort`
   change the host ports). Dev stack: `docker-compose.dev.yml` (app + `sqlite-web` on 2311, subnet `10.253.27.0/24` because the PC has its Docker address pools used up;
   `MATAI_DEV_SUBNET` overrides). In `Development` the account `admin@example.com` / `Start12345` exists and `MATAI_API_KEY` is `dev-key`.
+- **Browser check:** `tests/e2e/run.js` (Playwright, installed Edge) against the dev stack with the fake OpenAI server `tests/e2e/stub` on its network as `ollama`
+  (`docker run -d --name matai-dev-stub --network matai-dev_default --network-alias ollama -v <tests/e2e/stub>:/stub:ro node:22-alpine node /stub/server.js`, then
+  `cd tests/e2e && npm install && node run.js`): the forms, `/v1` with a policy, a binding, the chat, every page light, dark and on a phone; it sweeps everything
+  named `e2e…` before and after. Remove the stub container afterwards.
 - **Release stack:** `docker-compose.yml`, image `ghcr.io/real-ttx/matai`, one service and one volume: keep it that simple.
 - **The volume and a non-root image:** the image has a placeholder file in `/data` so that Docker copies the folder's owner (`app`) into a new named volume. `sqlite-web`
   (root) starts only when MatAi is healthy. The database runs in WAL mode.
@@ -43,11 +52,11 @@ The look and the controls are **MatUi**, the toolkit of [MatDesign](https://gith
 
 ```
 src/MatAi.Core             domain, no web types
-  Entities/ Data/            User, UserSession, ActivityEntry, Profile, VirtualModel, ModelRoute, Client, ClientModelLimit, UsageRecord, PromptLog, Price,
+  Entities/ Data/            User, UserSession, ActivityEntry, Profile, VirtualModel, ModelRoute, Client, ClientModelLimit, RoutingPolicy, UsageRecord, PromptLog, Price,
                              Conversation, ChatMessage, Assistant, AssistantTranscript; DbContext (soft delete, except content and counts), migrations
   Providers/                 IProviderAdapter: OpenAiAdapter (OpenAI, Mistral, Azure, compatible), AnthropicAdapter, GeminiAdapter (both translate to and from
                              OpenAI's shape, also the streams); ProviderHttp (SSE reader, errors, data URLs), ProviderRegistry
-  Gateway/                   GatewayService (resolve, limits, instructions, parameters, routes with fallback, streaming, embeddings, usage), LimitService,
+  Gateway/                   GatewayService (resolve, policies, limits, instructions, parameters, routes with fallback, streaming, embeddings, usage), LimitService, PolicyService (the routing policies: Decide, tags),
                              RateCounter (fixed windows in memory), ProfileService (keys encrypted), VirtualModelService, ClientService (keys hashed, engine upsert),
                              UsageService (reports, prices, prompt logs), UsageWriter (the one writer of usage rows), GatewayModels (errors in OpenAI's shape)
   Chat/ Assistants/          ConversationService; AssistantService (visitor messages, limits per visitor, the question, transcripts)
@@ -56,12 +65,14 @@ src/MatAi.Core             domain, no web types
 src/MatAi.Web              Razor Pages, controls, endpoints, Program.cs (cookie, rate limits, forwarded headers, security headers)
   Api/                       OpenAiEndpoints (/v1), EngineApi (/api/v1), ChatEndpoints (/chat/api), AssistantEndpoints (/a/{slug}/api), Sse
   Platform/                  AiPlatform (the MatApiDefinition and its values), AiIdentityUsers (sign-in and back-channel logout through MatIdentity)
-  MatPlatform/               the copy of MatDesign's MatPlatform 1.4.0
+  MatPlatform/               the copy of MatDesign's MatPlatform 2.4.0
+  Platform/AiBindings        the bindings of ai.openai (a binding is a client: ClientService.BindClientAsync / UnbindClientAsync)
   Infrastructure/            Auth (claims, SignInFlow, SessionValidation), Guards (setup, password change), RateLimits, DbBootstrapper, SecurityHeaders, HealthCheck
-  Pages/                     Index (overview), Chat/, Profiles/, Models/, Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts), Users/, Activity/,
+  Pages/                     Index (overview), Chat/, Profiles/, Models/, Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts), Users/, Activity/, Connections/ (MatPlatform's <mat-connections />),
                              Settings/, Account/ (Login, TwoFactor, Logout, Profile, Security), Public/Assistant (/a/{slug}), Setup, StatusCode, Error
   wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (chat, assistant, Markdown into elements), widget.js, img/, manifest
 tests/MatAi.Tests          unit tests + the site in memory + FakeProvider
+tests/e2e                  run.js (the browser check against the dev stack), stub/server.js (a fake OpenAI-compatible server for it and for screenshots)
 ```
 
 ## Conventions
@@ -76,7 +87,9 @@ tests/MatAi.Tests          unit tests + the site in memory + FakeProvider
 - Every limit that applies is checked; the tightest decides (`LimitService`); a refused request uses no rate and no budget and reaches no provider.
 - Nothing of a visitor's conversation is kept unless the assistant keeps transcripts; usage rows never hold content; prompt logging is off per client by default.
 - The scripts never turn text into HTML (`textContent` and elements only; `WebUiTests` checks).
-- The engine API is a contract with Mattiverse: `EngineApiTests` pin its shapes; change them only together with Mattiverse.
+- The engine API is a contract with MatOS (before the bindings): `EngineApiTests` pin its shapes; change them only together with MatOS. The bindings of `ai.openai`
+  follow MatDesign's PLATFORM.md (`RoutingApiTests`).
+- The routing policies are decided in one pure place (`PolicyService.Decide`); the client's list is checked for the name asked for, the limits are the target's.
 
 **Database**
 - JSON for configuration, SQLite for logic. Tables PascalCase and singular, key `Id` (64 bit), `CreateDate`, `CreateUserId`, `UpdateDate`, `UpdateUserId`, `UpdateState`

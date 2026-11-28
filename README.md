@@ -28,18 +28,23 @@ provider key, its own model names and its own idea of what is allowed. MatAi is 
 - **People chat** in MatAi itself, with the models their role may use.
 - **Visitors of your websites** ask a public assistant, on its own page or in a small widget, without an account and within the budget you set.
 
-With [Mattiverse](https://github.com/Real-TTX/Mattiverse) you do not even hand out the keys: every app of its catalog that wants AI (`ai: {}`) gets its
-client in MatAi and the variables `MATAI_URL`, `MATAI_KEY` and `MATAI_MODEL` when it is installed.
+With [MatOS](https://github.com/Real-TTX/Mattiverse) you do not even hand out the keys: MatAi **provides the capability `ai.openai`** of the Mat platform, and
+every app that consumes it gets its own client in MatAi and the variables `MATAI_URL`, `MATAI_KEY` and `MATAI_MODEL` when it is installed – the way MatSMTP
+gives every app its own relay user.
 
 ## At a glance
 
 **The gateway**
-- **Profiles**: connections to **OpenAI**, **Anthropic** (Messages API), **Google Gemini**, **Mistral**, **Azure OpenAI** (deployments, api-version) and every
-  **OpenAI-compatible** server (**Ollama**, **LM Studio**, **vLLM**, LiteLLM …). Keys are **encrypted at rest** (Data Protection), never shown again, never
+- **Profiles**: connections to **OpenAI**, **Anthropic** (Messages API), **Google Gemini**, **Mistral**, **Azure OpenAI** (deployments, api-version), a local
+  **Ollama** (no key, `http://ollama:11434/v1` by default) and every **OpenAI-compatible** server (LM Studio, vLLM, LiteLLM …). Keys are **encrypted at rest** (Data Protection), never shown again, never
   logged; a **connection test** per profile (and one for all of them)
 - **Virtual models** with a **route**: a profile and a real model, then **fallbacks in order** – a provider that fails, times out or rate-limits passes the request
   to the next one. Kinds: chat or embeddings; one may read images
-- **Base instructions** per virtual model: a system message MatAi puts **in front** of the request; the app's own system message stays and comes after it
+- **Instructions on three levels**: **global** ones (Settings), the **virtual model's** and the **app's** (Clients), each a system message in this order **in front**
+  of the request; an assistant's prompt follows, and the app's own system message stays and comes last
+- **Policy-based routing** (*Routing*): ordered policies send a request to **another virtual model**, or **refuse** it, by the **app**, a **tag** (of the request,
+  `X-MatAi-Tags`, or of the app) and the **model it asks for** – the first that matches decides; *private stays on the local Ollama*, *the support app gets the
+  fast model*. The fallbacks are the routes of the model the request ends up at; `X-MatAi-Policy` names the policy that decided
 - **Parameters** per virtual model (temperature, top p, presence and frequency penalty) as **defaults** an app may change, or **locked**
 - **Limits on three levels** – the client, the virtual model, and the client with that model: requests per minute, tokens per month, the most output tokens.
   Every one that applies is checked, **the tightest wins**, and the answer is OpenAI's own `429` (`rate_limit_exceeded` with `Retry-After`, or `insufficient_quota`)
@@ -67,7 +72,8 @@ client in MatAi and the variables `MATAI_URL`, `MATAI_KEY` and `MATAI_MODEL` whe
 - First-run setup, people with roles (administrator, user), sessions in SQLite that **survive a restart**, an optional **authenticator app** (TOTP),
   five wrong passwords lock an account for five minutes, rate limits per address, forwarded headers only from known proxies
 - Optional **sign-in through MatIdentity** (single sign-on, the proof of both identities before an account is linked, back-channel logout)
-- The **Mat platform contract** (`/api`) and an **engine API** for Mattiverse (`/api/v1`)
+- The **Mat platform contract** 2 (`/api`, MatPlatform 2.4.0): MatAi **provides `ai.openai`** (a binding is a client of the gateway), consumes `identity.oidc`,
+  and has the **Connections** page of every Mat app (connect an app by hand without MatOS); the older **engine API** (`/api/v1`) stays for MatOS versions before the bindings
 - MatUi (the toolkit of MatDesign): light and dark, made for phones too
 
 ## Screenshots
@@ -90,7 +96,7 @@ client in MatAi and the variables `MATAI_URL`, `MATAI_KEY` and `MATAI_MODEL` whe
 
 ### Clients: the apps and their keys
 
-![The clients: made by Mattiverse or here, the models they may use, their budget](docs/images/clients.png)
+![The clients: made by MatOS or here, the models they may use, their budget](docs/images/clients.png)
 
 | A new client: the key, shown once, with the variables for the app | Limits per virtual model |
 |---|---|
@@ -176,10 +182,12 @@ docker run -d --name matai --restart unless-stopped -p 2310:2310 -v matai-data:/
 Put MatAi behind Matcad, Caddy, Traefik or nginx and set the **public address** in *Settings* (the widget of the assistants and the snippets of the clients use it).
 `X-Forwarded-*` count only from known proxies: by default loopback and the private networks, or `MatAi__TrustedProxies`.
 
-### 3. With Mattiverse
+### 3. With MatOS
 
-Install **MatAi** from the store of Mattiverse. Mattiverse hands it `MATAI_API_KEY` and `MATAI_ADMIN_PASSWORD` (no first-run page), and for every app of its catalog
-with `ai: {}` it creates a client through the engine API and sets the app's `MATAI_*` variables (below).
+Install **MatAi** from the store of MatOS. MatOS hands it `MAT_API_KEY`, `MATAI_API_KEY` and `MATAI_ADMIN_PASSWORD` (no first-run page) and the sign-in through
+MatIdentity. Its broker then binds every installed app that consumes `ai.openai` (in its catalog entry or its `/api`): `PUT /api/bindings/ai.openai/<app>` makes
+the app's client here, and the answer becomes the app's `MATAI_*` variables (below). Uninstalling the app removes its client. See
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#what-matos-needs) for what MatOS's catalog needs.
 
 ### 4. From source
 
@@ -211,7 +219,8 @@ MatAi sends no mail, so it has no `MATSMTP_*` variables.
 
 ## How apps use MatAi
 
-An app gets three variables (Mattiverse fills them in for every catalog entry with `ai: {}`):
+An app gets three variables (MatOS fills them in for every app that consumes `ai.openai`; without MatOS: *Connections*, *Connect an app by hand*, or a client of
+the *Clients* page):
 
 | Variable | Example | Meaning |
 |---|---|---|
@@ -238,11 +247,15 @@ var client = new OpenAI.Chat.ChatClient(Environment.GetEnvironmentVariable("MATA
 - `POST /v1/embeddings` for a virtual model of the kind *embeddings*.
 - Errors are OpenAI's: `{"error": {"message", "type", "param", "code"}}` with `401 invalid_api_key`, `404 model_not_found`, `429 rate_limit_exceeded` /
   `insufficient_quota`, `502 upstream_error` when every provider of the route failed, `503 model_not_configured` for a model without a route.
-- The answer names the virtual model as `model`; the header `X-MatAi-Route` says which profile and real model answered.
+- The answer names the virtual model as `model`; the header `X-MatAi-Route` says which profile and real model answered, `X-MatAi-Policy` which routing policy
+  sent the request elsewhere (`<name>; model=<virtual model>`).
+- **Tags** go along as `X-MatAi-Tags: private, eu-only` (small letters, digits, `.` `_` `-`; at most 16): a routing policy can match them. A policy that refuses
+  answers `403 model_not_allowed` before any provider is asked.
 
 ## Mat platform: API and the engine API
 
-MatAi speaks the platform contract of the Mat apps (MatDesign [docs/PLATFORM.md](https://github.com/Real-TTX/MatDesign/blob/main/docs/PLATFORM.md), MatPlatform 1.4.0):
+MatAi speaks the platform contract of the Mat apps (MatDesign [docs/PLATFORM.md](https://github.com/Real-TTX/MatDesign/blob/main/docs/PLATFORM.md), contract 2,
+MatPlatform 2.4.0):
 
 | Address | What |
 |---|---|
@@ -251,18 +264,22 @@ MatAi speaks the platform contract of the Mat apps (MatDesign [docs/PLATFORM.md]
 | `GET /api/state[/key]` | The values of the tiles |
 | `GET/PUT /api/configure` | The settings |
 | `POST /api/actions/testProfiles` | Tests every enabled profile |
+| `GET /api/bindings` | The apps bound to `ai.openai` (the clients a broker or the Connections page made) |
+| `PUT /api/bindings/ai.openai/{app}` | Makes or updates the app's client: `{"version":1,"managedBy":"matos","consumer":{"id","name"},"provider":{"url","internalUrl"},"params":{"model":"fast"},"renew":false}` → `{"variables":{"MATAI_URL":"<internal address>/v1","MATAI_KEY":"mai-…" (only when made now, else {"isSet":true}),"MATAI_MODEL":"fast"}}`; `409` for a client made by hand |
+| `DELETE /api/bindings/ai.openai/{app}?managedBy=matos` | Removes it (`204`, `404` when there is none of that owner) |
+| `GET /api/connections` | What MatAi uses, offers and adds to a home screen |
 
 Access with `X-Api-Key: <MAT_API_KEY>` (or the engine key when `MAT_API_KEY` is not set) or a token of MatIdentity for the audience `matai`.
 
-The **engine API** for Mattiverse (`/api/v1`, header `X-Api-Key` = `MATAI_API_KEY`; `503 {"error"}` without a configured key, `401` for a wrong one; the cookie
+The **engine API** for MatOS before the bindings (`/api/v1`, header `X-Api-Key` = `MATAI_API_KEY`; `503 {"error"}` without a configured key, `401` for a wrong one; the cookie
 of a session counts for nothing):
 
 | Call | Body / answer |
 |---|---|
 | `GET /api/v1/status` | `{"ok":true,"app":"matai","version":"…","apiVersion":1,"openAiPath":"/v1"}` |
-| `PUT /api/v1/clients/{id}` | id `[a-z0-9-]{2,64}`; `{"displayName":"…","managedBy":"mattiverse","allowedAliases":["default","fast"] or null for all,"monthlyTokenBudget":null or a number,"renewSecret":false}` → `201`/`200` `{"id":"…","key":"…","created":bool}`; `key` only when the client was created or `renewSecret` was set; `409` when another `managedBy` (or nobody: made in MatAi) owns it |
+| `PUT /api/v1/clients/{id}` | id `[a-z0-9-]{2,64}`; `{"displayName":"…","managedBy":"matos","allowedAliases":["default","fast"] or null for all,"monthlyTokenBudget":null or a number,"renewSecret":false}` → `201`/`200` `{"id":"…","key":"…","created":bool}`; `key` only when the client was created or `renewSecret` was set; `409` when another `managedBy` (or nobody: made in MatAi) owns it |
 | `GET /api/v1/clients` | `[{"id","displayName","managedBy","allowedAliases","monthlyTokenBudget","tokensThisMonth","lastUsedUtc"}]`, never a key |
-| `DELETE /api/v1/clients/{id}?managedBy=mattiverse` | `204`; `404` when there is none; `409` when another caller manages it (it stays) |
+| `DELETE /api/v1/clients/{id}?managedBy=matos` | `204`; `404` when there is none; `409` when another caller manages it (it stays) |
 | `GET`/`PUT /api/v1/settings` | `{"setupCompleted":bool}` |
 
 `allowedAliases` are names of virtual models. Errors are `{"error": "…"}` with `400`, `401`, `404`, `409` or `503`.
@@ -298,7 +315,14 @@ dotnet test                           # unit tests and the whole site in memory 
 ./scripts/update-matui.ps1            # bring a newer MatUi from a running MatDesign into wwwroot/matui
 ```
 
-The dev stack is the app plus a SQLite web viewer on `http://localhost:2311`. In `Development` the account **`admin@example.com` / `Start12345`** exists and the
+The dev stack is the app plus a SQLite web viewer on `http://localhost:2311`. The browser check (`tests/e2e`, Playwright with the installed Edge) runs against
+it with a fake OpenAI-compatible server on its network (`tests/e2e/stub`, alias `ollama`): the forms, the API with a routing policy, a binding, the chat, every page
+light, dark and on a phone; it removes what it makes.
+
+```bash
+docker run -d --name matai-dev-stub --network matai-dev_default --network-alias ollama -v "$PWD/tests/e2e/stub:/stub:ro" node:22-alpine node /stub/server.js
+cd tests/e2e && npm install && node run.js http://localhost:2310
+``` In `Development` the account **`admin@example.com` / `Start12345`** exists and the
 engine key is `dev-key`.
 
 ### Branches and versions
@@ -319,7 +343,9 @@ engine key is `dev-key`.
 | Clients, usage per client / model / day, price table, prompt logging (off by default) | ✅ |
 | Chat for signed-in people | ✅ |
 | Public assistants: page, widget, limits per visitor, budget, question, transcripts by choice | ✅ |
-| Platform contract, engine API for Mattiverse, sign-in through MatIdentity with back-channel logout | ✅ |
+| Platform contract 2: `ai.openai` bindings, the Connections page; the engine API; sign-in through MatIdentity with back-channel logout | ✅ |
+| Routing policies (app, tag, model; send elsewhere or refuse), global, model and app instructions, client tags | ✅ |
+| Agents and automations (Hermes- or OpenClaw-style bots with tools and schedules) | Planned: the design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#agents-and-automations-later) |
 | Signing in with a ChatGPT subscription | ✗ not built: there is no documented, permitted way for a server to use a ChatGPT subscription; use an API key |
 
 ## License
