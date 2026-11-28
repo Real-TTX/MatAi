@@ -151,10 +151,12 @@ MatOS's broker (`BindingBroker`) is generic, so no MatAi code is needed there; w
    `/api` says `provides: ai.openai`, so the broker finds it without a word in the entry.
 2. **Consumers**: an app that wants AI names `consumes: - capability: ai.openai` (optional: true, `params: { model: fast }` when it wants another virtual model)
    in its catalog entry or its `/api`; it reads `MATAI_URL`, `MATAI_KEY`, `MATAI_MODEL` and works without them.
-3. **`Capabilities.AiOpenAi = "ai.openai"`** next to the others in `CatalogModels.cs` (only for code and tests that name it), and the setup screen of the engines
-   (`/Setup/Engines`) no longer calls MatAi *coming later*: it is an app of the store, not a sixth engine (the old branch `feature/matai`, with `ai: {}`, `AiLink`
-   and `MatAiClient`, is superseded by the bindings).
-4. **Adoption**: apps that an earlier Mattiverse connected through the engine API keep their client (`managedBy: mattiverse` is taken as MatOS's own).
+3. **`Capabilities.AiOpenAi = "ai.openai"`** next to the others in `CatalogModels.cs` (only for code and tests that name it). The old branch `feature/matai` (MatAi
+   as a sixth engine with `ai: {}`, `AiLink` and `MatAiClient`) is superseded by the bindings. Points 1 and 3 are on MatOS's branch `feature/matai-ai-openai`
+   (with a test that no two catalog entries publish the same host port).
+4. **Open, the owner's decision:** the setup screen of the engines (`/Setup/Engines`) shows MatAi as *coming later*. Either the first start installs it like MatSMTP
+   (it needs no question: no domain, no account; a provider key is entered in MatAi afterwards), or it stays an app of the store that an administrator installs.
+5. **Adoption**: apps that an earlier Mattiverse connected through the engine API keep their client (`managedBy: mattiverse` is taken as MatOS's own).
 
 ## Agents and automations (later)
 
