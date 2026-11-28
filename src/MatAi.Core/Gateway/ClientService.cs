@@ -7,7 +7,10 @@ using Microsoft.EntityFrameworkCore;
 namespace MatAi.Core.Gateway;
 
 /// <summary>What the form of a client sends. <see cref="AllowedModels"/> null: every virtual model.</summary>
-public sealed record ClientInput(string ApiId, string DisplayName, IReadOnlyList<string>? AllowedModels, long? MonthlyTokenBudget, int? RequestsPerMinute, bool Enabled, bool LogPrompts);
+public sealed record ClientInput(string ApiId, string DisplayName, IReadOnlyList<string>? AllowedModels, long? MonthlyTokenBudget, int? RequestsPerMinute, bool Enabled, bool LogPrompts, string? Instructions = null, string? Tags = null);
+
+/// <summary>A binding of <c>ai.openai</c> as the client sees it: the client, its key (only when it was made now) and whether it was created.</summary>
+public sealed record ClientBinding(Client Client, string? Key, bool Created);
 
 /// <summary>The limits of one client for one virtual model.</summary>
 public sealed record PairLimitInput(string VirtualModel, long? MonthlyTokenBudget, int? RequestsPerMinute, int? MaxOutputTokens);
@@ -17,7 +20,7 @@ public sealed record ClientUpsert(int Status, Client? Client, string? Key, bool 
 
 /// <summary>
 /// The clients (the apps that call the API): their keys (shown once, stored as a hash), which virtual models they may use, their limits and the limits per pair.
-/// Shared by the pages and the engine API of Mattiverse, so a rule is checked in one place.
+/// Shared by the pages and the engine API of MatOS, so a rule is checked in one place.
 /// </summary>
 public sealed partial class ClientService
 {
@@ -84,6 +87,17 @@ public sealed partial class ClientService
         if (input.RequestsPerMinute is <= 0)
         {
             errors["RequestsPerMinute"] = "Enter a number above 0, or leave it empty for no limit.";
+        }
+
+        if (input.Instructions is { Length: > Configuration.SystemConfigService.MaxInstructions })
+        {
+            errors["Instructions"] = $"Keep the instructions under {Configuration.SystemConfigService.MaxInstructions} characters.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.Tags)
+            && PolicyService.ParseTags(input.Tags).Count != input.Tags.Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase).Count())
+        {
+            errors["Tags"] = "A tag uses small letters, digits and . _ - (up to 64), at most 16 tags.";
         }
 
         return errors;
@@ -309,5 +323,78 @@ public sealed partial class ClientService
         client.RequestsPerMinute = input.RequestsPerMinute;
         client.Enabled = input.Enabled;
         client.LogPrompts = input.LogPrompts;
+        client.Instructions = string.IsNullOrWhiteSpace(input.Instructions) ? null : input.Instructions.Trim();
+        client.Tags = PolicyService.NormalizeTags(input.Tags);
+    }
+
+    // ------------------------------------------------------------------ the bindings of ai.openai (docs/ARCHITECTURE.md "Bindings")
+
+    /// <summary>The marks of a broker that are one owner: MatOS was called MatOS, and a client made under the earlier name is still its own.</summary>
+    public static bool SameOwner(string? a, string? b)
+        => string.Equals(a, b, StringComparison.Ordinal)
+           || (a is "matos" or "mattiverse" && b is "matos" or "mattiverse");
+
+    /// <summary>The clients of the bindings: every client that a broker or the Connections area made (<see cref="Client.ManagedBy"/> set).</summary>
+    public Task<List<Client>> ListBindingsAsync(CancellationToken ct = default)
+        => _db.Clients.AsNoTracking().Where(c => c.ManagedBy != null).OrderBy(c => c.ApiId).ToListAsync(ct);
+
+    /// <summary>
+    /// Makes or updates the client of a binding. A new client may use every virtual model and has no limit (the administrator narrows it in MatAi); its key is in the
+    /// answer. An existing one keeps its models, limits, tags and instructions, takes the consumer's name and gets a new key only with <paramref name="renew"/>.
+    /// A client made in MatAi itself, or managed by someone else, is not taken over: the error says why.
+    /// </summary>
+    public async Task<(ClientBinding? Binding, string? Error)> BindClientAsync(string consumer, string? name, string managedBy, bool renew, CancellationToken ct = default)
+    {
+        if (!IsValidId(consumer))
+        {
+            return (null, "The id of the app must be 2 to 64 characters of a-z, 0-9 and -.");
+        }
+
+        var display = string.IsNullOrWhiteSpace(name) ? consumer : name.Trim();
+        display = display.Length > 200 ? display[..200] : display;
+        var existing = await _db.Clients.FirstOrDefaultAsync(c => c.ApiId == consumer, ct);
+        if (existing is null)
+        {
+            var (client, key, errors) = await CreateAsync(new ClientInput(consumer, display, null, null, null, true, false), managedBy, ct);
+            return client is null ? (null, string.Join(" ", errors.Values)) : (new ClientBinding(client, key, true), null);
+        }
+
+        if (existing.ManagedBy is null)
+        {
+            return (null, $"MatAi has a client '{consumer}' that was made by hand; remove it or give it another id first.");
+        }
+
+        if (!SameOwner(existing.ManagedBy, managedBy))
+        {
+            return (null, $"The client '{consumer}' is managed by '{existing.ManagedBy}'.");
+        }
+
+        existing.DisplayName = display;
+        existing.ManagedBy = managedBy;
+        string? renewed = null;
+        if (renew)
+        {
+            renewed = ClientKeys.New();
+            existing.KeyHash = ClientKeys.Hash(renewed);
+            existing.KeyHint = ClientKeys.Hint(renewed);
+        }
+
+        await _db.SaveChangesAsync(ct);
+        return (new ClientBinding(existing, renewed, false), null);
+    }
+
+    /// <summary>Removes the client of a binding: only one that a broker or the Connections area made, and only of <paramref name="managedBy"/> (null: any of them).</summary>
+    public async Task<Client?> UnbindClientAsync(string consumer, string? managedBy, CancellationToken ct = default)
+    {
+        var client = await _db.Clients.Include(c => c.ModelLimits).FirstOrDefaultAsync(c => c.ApiId == consumer, ct);
+        if (client?.ManagedBy is null || (managedBy is not null && !SameOwner(client.ManagedBy, managedBy)))
+        {
+            return null;
+        }
+
+        _db.ClientModelLimits.RemoveRange(client.ModelLimits);
+        _db.Clients.Remove(client);
+        await _db.SaveChangesAsync(ct);
+        return client;
     }
 }

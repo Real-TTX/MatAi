@@ -35,6 +35,19 @@ public enum ProviderKind
 
     /// <summary>Any server that speaks the OpenAI API: Ollama, LM Studio, vLLM, LiteLLM, ...</summary>
     OpenAiCompatible = 5,
+
+    /// <summary>A local Ollama (its OpenAI-compatible <c>/v1</c>; no key, the address defaults to the container <c>ollama</c> on the same network).</summary>
+    Ollama = 6,
+}
+
+/// <summary>What a routing policy does with a request it matches.</summary>
+public enum PolicyAction
+{
+    /// <summary>The request goes to another virtual model (its routes, fallbacks, instructions and limits).</summary>
+    Route = 0,
+
+    /// <summary>The request is refused (403 <c>model_not_allowed</c>) before it reaches a provider.</summary>
+    Deny = 1,
 }
 
 /// <summary>What a virtual model is for: chat completions or embeddings.</summary>
@@ -88,4 +101,6 @@ public enum ActivityKind
     TwoFactorChanged = 13,
     PasswordChanged = 14,
     LinkedWithIdentity = 15,
+    PolicyChanged = 16,
+    BindingChanged = 17,
 }

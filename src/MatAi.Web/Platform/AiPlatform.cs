@@ -13,7 +13,7 @@ using MatPlatform;
 namespace MatAi.Web.Platform;
 
 /// <summary>
-/// MatAi as an app of the platform contract (MatDesign docs/PLATFORM.md) on the shared package MatPlatform (the folder <c>MatPlatform/</c>, a copy): how Mattiverse
+/// MatAi as an app of the platform contract (MatDesign docs/PLATFORM.md) on the shared package MatPlatform (the folder <c>MatPlatform/</c>, a copy): how MatOS
 /// shows it (<see cref="Describe"/>: tiles, the few settings, buttons), its values and what the buttons do. The values come from the services of Core; this class
 /// is the web layer and never touches the database. Texts are German, or English when the caller asks for it with <c>Accept-Language</c>.
 /// </summary>
@@ -84,7 +84,9 @@ public sealed class AiPlatform(
 
         o.Role("admin", T("Administrator", "Administrator"));
         o.Role("user", T("Benutzer (Chat)", "User (chat)"));
-        o.Provides("ai.openai", 1);
+        // Contract 2: the OpenAI-compatible gateway of the other apps (a binding is a client: AiBindings), the sign-in through MatIdentity.
+        o.Provides(MatCapabilities.AiOpenAi, label: T("KI für", "AI for"));
+        o.Consumes(MatCapabilities.IdentityOidc, optional: true);
     }
 
     public async Task<IReadOnlyList<MatHealthCheck>> CheckHealthAsync(MatPlatformCall call, CancellationToken ct)

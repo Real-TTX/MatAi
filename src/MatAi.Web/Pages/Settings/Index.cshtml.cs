@@ -49,6 +49,9 @@ public class IndexModel : PageModel
 
         public string DefaultChatModel { get; set; } = "default";
 
+        [StringLength(20000)]
+        public string? BaseInstructions { get; set; }
+
         public int PromptLogDays { get; set; }
 
         public int UsageRetentionMonths { get; set; }
@@ -69,6 +72,7 @@ public class IndexModel : PageModel
             ChatEnabled = c.ChatEnabled,
             AssistantsEnabled = c.AssistantsEnabled,
             DefaultChatModel = c.DefaultChatModel,
+            BaseInstructions = c.BaseInstructions,
             PromptLogDays = c.PromptLogDays,
             UsageRetentionMonths = c.UsageRetentionMonths,
             RequestTimeoutSeconds = c.RequestTimeoutSeconds,
@@ -91,6 +95,7 @@ public class IndexModel : PageModel
         c.ChatEnabled = Input.ChatEnabled;
         c.AssistantsEnabled = Input.AssistantsEnabled;
         c.DefaultChatModel = Input.DefaultChatModel;
+        c.BaseInstructions = Input.BaseInstructions;
         c.PromptLogDays = Input.PromptLogDays;
         c.UsageRetentionMonths = Input.UsageRetentionMonths;
         c.RequestTimeoutSeconds = Input.RequestTimeoutSeconds;

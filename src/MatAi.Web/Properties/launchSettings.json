@@ -3,7 +3,7 @@
     "MatAi.Web": {
       "commandName": "Project",
       "launchBrowser": false,
-      "applicationUrl": "http://localhost:2301",
+      "applicationUrl": "http://localhost:2310",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
         "MATAI_API_KEY": "dev-key"

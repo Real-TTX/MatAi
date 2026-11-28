@@ -78,6 +78,12 @@ public class EditModel : PageModel
 
         public bool LogPrompts { get; set; }
 
+        [StringLength(20000)]
+        public string? Instructions { get; set; }
+
+        [StringLength(1000)]
+        public string? Tags { get; set; }
+
         public List<LimitRow> Limits { get; set; } = [];
     }
 
@@ -105,6 +111,8 @@ public class EditModel : PageModel
             RequestsPerMinute = Current.RequestsPerMinute,
             Enabled = Current.Enabled,
             LogPrompts = Current.LogPrompts,
+            Instructions = Current.Instructions,
+            Tags = Current.Tags,
             Limits = ModelNames.Select(n =>
             {
                 var limit = Current.ModelLimits.FirstOrDefault(l => string.Equals(l.VirtualModel, n, StringComparison.OrdinalIgnoreCase));
@@ -127,7 +135,7 @@ public class EditModel : PageModel
             return Page();
         }
 
-        var input = new ClientInput(Input.ApiId.Trim(), Input.DisplayName, Input.AllModels ? null : Input.AllowedModels, Input.MonthlyTokenBudget, Input.RequestsPerMinute, Input.Enabled, Input.LogPrompts);
+        var input = new ClientInput(Input.ApiId.Trim(), Input.DisplayName, Input.AllModels ? null : Input.AllowedModels, Input.MonthlyTokenBudget, Input.RequestsPerMinute, Input.Enabled, Input.LogPrompts, Input.Instructions, Input.Tags);
         var limits = Input.Limits.Select(l => new PairLimitInput(l.Model, l.MonthlyTokenBudget, l.RequestsPerMinute, l.MaxOutputTokens)).ToList();
         IReadOnlyDictionary<string, string> errors;
         long id;

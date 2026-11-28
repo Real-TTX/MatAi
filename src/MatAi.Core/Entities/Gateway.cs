@@ -121,9 +121,21 @@ public class Client : AuditableEntity
     /// <summary>Keep the prompts and answers of this client (off by default; the settings say for how long).</summary>
     public bool LogPrompts { get; set; }
 
+    /// <summary>
+    /// The instructions of this app: a system message after the global and the model's instructions, before an assistant's prompt and the app's own messages
+    /// (<see cref="Gateway.GatewayService.BuildMessages"/>).
+    /// </summary>
+    public string? Instructions { get; set; }
+
+    /// <summary>Tags of the app, separated by spaces (<c>internal</c>, <c>eu-only</c>): a routing policy matches them like the tags of a request.</summary>
+    public string? Tags { get; set; }
+
     public DateTime? LastUsedUtc { get; set; }
 
     public List<ClientModelLimit> ModelLimits { get; set; } = [];
+
+    /// <summary>The tags of the app (never null).</summary>
+    public IReadOnlyList<string> TagList => Tags is null ? [] : Tags.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>The virtual models it may use; null: all.</summary>
     public IReadOnlyList<string>? AllowedList => AllowedModels is null ? null : AllowedModels.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -200,4 +212,34 @@ public class Price : AuditableEntity
     public decimal InputPerMillion { get; set; }
 
     public decimal OutputPerMillion { get; set; }
+}
+
+/// <summary>
+/// A rule of the policy-based routing: when a request matches (an app, a tag of the request or of the app, the virtual model it asks for; an empty condition matches
+/// everything), it goes to <see cref="TargetModel"/> instead, or it is refused. The policies are checked in <see cref="Position"/> order and the first one that matches
+/// decides; when none matches, the request keeps its virtual model. The fallbacks are those of the virtual model the request ends up at.
+/// </summary>
+public class RoutingPolicy : AuditableEntity
+{
+    public string Name { get; set; } = string.Empty;
+
+    public int Position { get; set; }
+
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>The <see cref="Client.ApiId"/> of an app; null: any caller (the chat and the public assistants too).</summary>
+    public string? ClientApiId { get; set; }
+
+    /// <summary>A tag of the request (<c>X-MatAi-Tags</c>) or of the app; null: any.</summary>
+    public string? Tag { get; set; }
+
+    /// <summary>The virtual model the request asks for; null: any.</summary>
+    public string? RequestedModel { get; set; }
+
+    public PolicyAction Action { get; set; }
+
+    /// <summary>The virtual model the request goes to (<see cref="PolicyAction.Route"/>).</summary>
+    public string? TargetModel { get; set; }
+
+    public string? Note { get; set; }
 }

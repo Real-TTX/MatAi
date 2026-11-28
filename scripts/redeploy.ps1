@@ -8,9 +8,9 @@
 .PARAMETER Fresh
     Also deletes the data volume first (clean start: the first-run setup appears again, the stored provider keys are gone).
 .PARAMETER Port
-    Host port of the web interface (default 2301).
+    Host port of the web interface (default 2310).
 .PARAMETER DbPort
-    Host port of the SQLite viewer (default 2318).
+    Host port of the SQLite viewer (default 2311).
 .EXAMPLE
     ./scripts/redeploy.ps1
 .EXAMPLE
@@ -18,8 +18,8 @@
 #>
 param(
     [switch]$Fresh,
-    [int]$Port = 2301,
-    [int]$DbPort = 2318
+    [int]$Port = 2310,
+    [int]$DbPort = 2311
 )
 
 $ErrorActionPreference = 'Stop'

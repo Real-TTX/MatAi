@@ -8,6 +8,7 @@ using MatAi.Web.Api;
 using MatAi.Web.Platform;
 using MatPlatform;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.StaticFiles;
@@ -45,7 +46,7 @@ builder.Services.AddMatAiCore();
 builder.Services.AddMatAiRateLimits(builder.Configuration);
 builder.Services.AddAntiforgery(options => options.HeaderName = "RequestVerificationToken");
 
-// The engine API for Mattiverse (/api/v1): its own key MATAI_API_KEY.
+// The engine API for MatOS (/api/v1): its own key MATAI_API_KEY.
 var engineApi = EngineApiOptions.From(builder.Configuration);
 builder.Services.AddSingleton(engineApi);
 
@@ -74,7 +75,15 @@ if (string.IsNullOrWhiteSpace(builder.Configuration[MatPlatformSettings.ApiKeyVa
     builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { [MatPlatformSettings.ApiKeyVariable] = engineKey });
 }
 
-var platform = builder.AddMatPlatform<AiPlatform>(AiPlatform.Describe);
+// Contract 2: MatAi provides ai.openai (a binding is a client of the gateway, AiBindings) and consumes identity.oidc; the bindings MatAi consumes by hand live in the
+// data folder. The Connections area (/Connections) is for the administrators; MatAi's pages are English, so is MatPlatform's part of them.
+var platform = builder.AddMatPlatform<AiPlatform>(AiPlatform.Describe, o =>
+{
+    o.DataDirectory = appPaths.DataPath;
+    o.ConnectionsAccess = async http => (await http.AuthenticateAsync(AuthConstants.CookieScheme)).Principal?.IsInRole(nameof(UserRole.Admin)) == true;
+    o.UiLanguage = _ => "en";
+});
+builder.Services.AddScoped<IMatBindingHandler, AiBindings>();
 
 builder.Services.AddAuthentication(AuthConstants.CookieScheme)
     .AddCookie(AuthConstants.CookieScheme, options =>
@@ -136,7 +145,7 @@ builder.Services.AddRazorPages(options =>
     options.Conventions.AllowAnonymousToPage("/Error");
     options.Conventions.AllowAnonymousToPage("/StatusCode");
     options.Conventions.AllowAnonymousToFolder("/Public");
-    foreach (var folder in new[] { "/Profiles", "/Models", "/Clients", "/Usage", "/Prices", "/Assistants", "/Users", "/Activity", "/Settings" })
+    foreach (var folder in new[] { "/Profiles", "/Models", "/Policies", "/Clients", "/Usage", "/Prices", "/Assistants", "/Users", "/Activity", "/Connections", "/Settings" })
     {
         options.Conventions.AuthorizeFolder(folder, AuthConstants.AdminPolicy);
     }

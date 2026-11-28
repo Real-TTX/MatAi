@@ -54,6 +54,7 @@ public static class Navigation
             groups.Add(new("Gateway", [
                 new("Profiles", "/Profiles", "plug", failingProfiles > 0 ? NavBadge.Count(failingProfiles, "error", failingProfiles == 1 ? "failing profile" : "failing profiles") : null),
                 new("Virtual models", "/Models", "layers"),
+                new("Routing", "/Policies", "route"),
                 new("Clients", "/Clients", "key"),
                 new("Usage", "/Usage", "bar-chart"),
                 new("Prices", "/Prices", "dollar"),
@@ -62,6 +63,7 @@ public static class Navigation
             groups.Add(new("Administration", [
                 new("People", "/Users", "users"),
                 new("Activity", "/Activity", "activity"),
+                new("Connections", "/Connections", "link"),
                 new("Settings", "/Settings", "settings"),
             ]));
         }

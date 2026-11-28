@@ -30,7 +30,7 @@ RUN BUILD_DATE="${BuildDate:-$(date -u +%Y%m%d)}" && \
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
-ENV HTTP_PORTS=2301 \
+ENV HTTP_PORTS=2310 \
     ASPNETCORE_ENVIRONMENT=Production \
     MatAi__DataPath=/data \
     DOTNET_gcServer=0 \
@@ -41,7 +41,7 @@ ENV HTTP_PORTS=2301 \
 # The placeholder makes Docker copy the folder (and its owner) into a new, empty volume; without a file in it a named volume stays owned by root.
 RUN mkdir -p /data && touch /data/.matai && chown -R app:app /data
 VOLUME ["/data"]
-EXPOSE 2301
+EXPOSE 2310
 
 COPY --from=build /app/publish .
 USER app

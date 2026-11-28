@@ -1,0 +1,86 @@
+@page
+@model MatAi.Web.Pages.Policies.EditModel
+@{
+    var title = Model.IsEdit ? Model.Current?.Name ?? "Policy" : "Add a policy";
+    ViewData["Title"] = title;
+    ViewData["PageSub"] = "When a request matches every condition that is set, the policy decides where it goes. An empty condition matches every request.";
+    ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Routing", "/Policies"), (title, null));
+    ViewData["Width"] = "narrow";
+}
+
+<form method="post" class="mat-form" novalidate>
+    <partial name="_ValidationSummary" />
+
+    <section class="mat-card">
+        <div class="mat-card__head"><h2 class="mat-card__title">Policy</h2></div>
+        <div class="mat-card__body mat-stack">
+            <mat-field label="Name" asp-for="Input.Name" required="true" hint="For you: private data stays local, the support app gets the fast model …">
+                <input asp-for="Input.Name" class="mat-input" required maxlength="100" data-msg-required="Please enter a name." />
+            </mat-field>
+            <label class="mat-check"><input asp-for="Input.Enabled" type="checkbox" /><span class="mat-check__text">On (off: the policy is skipped)</span></label>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">When</h2></div>
+        <div class="mat-card__body mat-stack">
+            <mat-field label="The app" asp-for="Input.ClientApiId" hint="Any app also means the chat and the public assistants.">
+                <select asp-for="Input.ClientApiId" class="mat-select">
+                    <option value="">Any app</option>
+                    @foreach (var c in Model.Clients)
+                    {
+                        <option value="@c.ApiId" selected="@(c.ApiId == Model.Input.ClientApiId)">@c.DisplayName (@c.ApiId)</option>
+                    }
+                </select>
+            </mat-field>
+            <mat-field label="Has the tag" asp-for="Input.Tag" hint="A tag of the request (the header X-MatAi-Tags) or of the app (Clients). Empty: any.">
+                <input asp-for="Input.Tag" class="mat-input mat-mono" maxlength="64" pattern="[a-z0-9][a-z0-9._\-]{0,63}" autocomplete="off" data-msg-pattern="Use small letters, digits and . _ -." />
+            </mat-field>
+            <mat-field label="Asks for the model" asp-for="Input.RequestedModel">
+                <select asp-for="Input.RequestedModel" class="mat-select">
+                    <option value="">Any model</option>
+                    @foreach (var name in Model.ModelNames)
+                    {
+                        <option value="@name" selected="@(name == Model.Input.RequestedModel)">@name</option>
+                    }
+                </select>
+            </mat-field>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Then</h2></div>
+        <div class="mat-card__body mat-stack">
+            <mat-field label="What happens" asp-for="Input.Action">
+                <select asp-for="Input.Action" class="mat-select">
+                    <option value="Route" selected="@(Model.Input.Action == PolicyAction.Route)">Send it to another virtual model</option>
+                    <option value="Deny" selected="@(Model.Input.Action == PolicyAction.Deny)">Refuse it (403 model_not_allowed)</option>
+                </select>
+            </mat-field>
+            <div data-show-if="#Input_Action" data-show-value="Route">
+                <mat-field label="The virtual model" asp-for="Input.TargetModel" required="true" hint="Its routes, fallbacks, instructions and limits apply.">
+                    <select asp-for="Input.TargetModel" class="mat-select">
+                        <option value="">Choose …</option>
+                        @foreach (var name in Model.ModelNames)
+                        {
+                            <option value="@name" selected="@(name == Model.Input.TargetModel)">@name</option>
+                        }
+                    </select>
+                </mat-field>
+            </div>
+            <mat-field label="Note" asp-for="Input.Note">
+                <input asp-for="Input.Note" class="mat-input" maxlength="500" />
+            </mat-field>
+        </div>
+    </section>
+
+    <div class="mat-btn-row">
+        <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+        <a href="/Policies" class="mat-btn mat-btn--secondary"><icon name="back" /><span>Back</span></a>
+        @if (Model.IsEdit)
+        {
+            <span class="mat-btn-row__spacer"></span>
+            <button type="submit" class="mat-btn mat-btn--danger mat-btn--end" asp-page-handler="Delete" asp-route-id="@Model.Id" formnovalidate data-confirm="Delete the policy @Model.Current?.Name?" data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
+        }
+    </div>
+</form>

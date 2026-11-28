@@ -42,6 +42,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ProfileService>();
         services.AddScoped<VirtualModelService>();
         services.AddScoped<ClientService>();
+        services.AddScoped<PolicyService>();
         services.AddScoped<UsageService>();
         services.AddScoped<LimitService>();
         services.AddScoped<GatewayService>();

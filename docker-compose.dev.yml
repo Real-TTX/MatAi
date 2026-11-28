@@ -3,8 +3,8 @@
 #   ./scripts/redeploy.ps1            (rebuilds the container and redeploys the stack)
 #   docker compose -f docker-compose.dev.yml up -d --build
 #
-# Web:        http://localhost:2301      (MATAI_PORT changes the host port)
-# SQLite web: http://localhost:2318      (MATAI_DB_PORT changes the host port)
+# Web:        http://localhost:2310      (MATAI_PORT changes the host port)
+# SQLite web: http://localhost:2311      (MATAI_DB_PORT changes the host port)
 name: matai-dev
 
 services:
@@ -20,7 +20,7 @@ services:
     container_name: matai-dev
     restart: unless-stopped
     ports:
-      - "${MATAI_PORT:-2301}:2301"
+      - "${MATAI_PORT:-2310}:2310"
     environment:
       # Development seeds a ready-to-use account (admin@example.com / Start12345) so testing never touches the real admin.
       ASPNETCORE_ENVIRONMENT: Development
@@ -38,7 +38,7 @@ services:
       matai:
         condition: service_healthy
     ports:
-      - "${MATAI_DB_PORT:-2318}:8080"
+      - "${MATAI_DB_PORT:-2311}:8080"
     environment:
       SQLITE_DATABASE: /data/matai.db
     volumes:

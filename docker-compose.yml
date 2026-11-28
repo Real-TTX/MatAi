@@ -2,10 +2,10 @@
 #   docker compose up -d
 #
 # Or without Compose, a single command:
-#   docker run -d --name matai --restart unless-stopped -p 2301:2301 -v matai-data:/data ghcr.io/real-ttx/matai:latest
+#   docker run -d --name matai --restart unless-stopped -p 2310:2310 -v matai-data:/data ghcr.io/real-ttx/matai:latest
 #
-# Web: http://localhost:2301  (the first start asks for the administrator)
-# The apps use the OpenAI-compatible API at http://matai:2301/v1 inside the same Docker network.
+# Web: http://localhost:2310  (the first start asks for the administrator)
+# The apps use the OpenAI-compatible API at http://matai:2310/v1 inside the same Docker network.
 # Put it behind your reverse proxy with HTTPS and set the public address in Settings (the widget of the assistants needs it).
 name: matai
 
@@ -15,9 +15,9 @@ services:
     container_name: matai
     restart: unless-stopped
     ports:
-      - "${MATAI_PORT:-2301}:2301"
+      - "${MATAI_PORT:-2310}:2310"
     # environment:
-    #   MATAI_API_KEY: <a long random key>               # the engine API /api/v1 for Mattiverse (without it: 503)
+    #   MATAI_API_KEY: <a long random key>               # the engine API /api/v1 for MatOS (without it: 503)
     #   MATAI_ADMIN_PASSWORD: <at least 8 characters>     # seeds the administrator "admin" and skips the first-run page
     #   MAT_API_KEY: ""                                   # the key of /api/* (the platform contract; without it MATAI_API_KEY serves there too)
     #   MATIDENTITY_AUTHORITY: ""                         # https://id.example.com: sign-in through MatIdentity

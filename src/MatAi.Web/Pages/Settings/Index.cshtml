@@ -2,7 +2,7 @@
 @model MatAi.Web.Pages.Settings.IndexModel
 @{
     ViewData["Title"] = "Settings";
-    ViewData["PageSub"] = "Mattiverse shows the same settings on its page of MatAi.";
+    ViewData["PageSub"] = "MatOS shows most of these settings on its page of MatAi.";
     ViewData["Crumbs"] = Crumbs.Of(("Administration", null), ("Settings", null));
     ViewData["Width"] = "narrow";
 }
@@ -39,6 +39,15 @@
     </section>
 
     <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Global instructions</h2></div>
+        <div class="mat-card__body mat-stack">
+            <mat-field label="Instructions of every request" asp-for="Input.BaseInstructions" hint="A system message in front of all others: then the virtual model's, the app's, an assistant's prompt, the caller's own. Empty: none.">
+                <textarea asp-for="Input.BaseInstructions" class="mat-input" rows="5" maxlength="20000"></textarea>
+            </mat-field>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
         <div class="mat-card__head"><h2 class="mat-card__title">Retention and time</h2></div>
         <div class="mat-card__body mat-stack">
             <div class="mat-form__grid">
@@ -67,7 +76,7 @@
             }
             else
             {
-                <p class="mat-muted">People sign in with their password here. With <span class="mat-mono">MATIDENTITY_AUTHORITY</span> (Mattiverse sets it) they sign in through MatIdentity.</p>
+                <p class="mat-muted">People sign in with their password here. With <span class="mat-mono">MATIDENTITY_AUTHORITY</span> (MatOS sets it) they sign in through MatIdentity.</p>
             }
         </div>
     </section>

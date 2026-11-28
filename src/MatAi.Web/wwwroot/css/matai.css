@@ -134,3 +134,6 @@
   .ai-chat__bar .mat-select { min-width: 0; width: 7.5rem; flex: none; }
   .ai-chat__log { padding: var(--mat-space-4) var(--mat-space-3); }
 }
+
+/* A routing policy: where it sends a request (an arrow and the virtual model). */
+.ai-policy-target { display: inline-flex; gap: var(--mat-space-1); align-items: center; }

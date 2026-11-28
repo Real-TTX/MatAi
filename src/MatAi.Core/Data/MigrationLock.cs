@@ -6,7 +6,7 @@ namespace MatAi.Core.Data;
 /// <summary>
 /// The lock EF Core takes while it migrates the SQLite database (a row in <c>__EFMigrationsLock</c>). A process that is stopped in the middle of it
 /// leaves the row behind, and every later start waits for it forever ("Acquiring an exclusive lock for migration application"). That happens on an
-/// update: Mattiverse starts the stack again after the backup and recreates it seconds later. MatAi is the only process that opens its database, so a
+/// update: MatOS starts the stack again after the backup and recreates it seconds later. MatAi is the only process that opens its database, so a
 /// row found before the migration is always stale and is removed.
 /// </summary>
 public static class MigrationLock

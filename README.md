@@ -144,7 +144,7 @@ services:
     container_name: matai
     restart: unless-stopped
     ports:
-      - "2301:2301"
+      - "2310:2310"
     volumes:
       - matai-data:/data
 
@@ -156,7 +156,7 @@ volumes:
 docker compose up -d
 ```
 
-Open **http://localhost:2301**: the first start asks for the administrator (health check: `/api/health`). Then:
+Open **http://localhost:2310**: the first start asks for the administrator (health check: `/api/health`). Then:
 
 1. **Profiles → Add a profile**: the provider, its key (or the address of your Ollama: `http://ollama:11434/v1`), **Test**.
 2. **Virtual models**: give `default` (and the others you need) a route – the profile and the model there, then fallbacks.
@@ -165,7 +165,7 @@ Open **http://localhost:2301**: the first start asks for the administrator (heal
 Without Compose:
 
 ```bash
-docker run -d --name matai --restart unless-stopped -p 2301:2301 -v matai-data:/data ghcr.io/real-ttx/matai:latest
+docker run -d --name matai --restart unless-stopped -p 2310:2310 -v matai-data:/data ghcr.io/real-ttx/matai:latest
 ```
 
 > **The volume holds the keys that encrypt your provider keys.** Back it up together with the database: without the keys the stored provider keys cannot be read
@@ -185,7 +185,7 @@ with `ai: {}` it creates a client through the engine API and sets the app's `MAT
 
 ```bash
 git clone https://github.com/Real-TTX/MatAi.git && cd MatAi
-docker compose -f docker-compose.dev.yml up -d --build    # the app on 2301 and a SQLite web viewer on 2318
+docker compose -f docker-compose.dev.yml up -d --build    # the app on 2310 and a SQLite web viewer on 2311
 ```
 
 ### Settings that matter
@@ -202,7 +202,7 @@ docker compose -f docker-compose.dev.yml up -d --build    # the app on 2301 and 
 | `MATIDENTITY_INTERNAL_URL` | – | `http://matidentity:2300` inside Docker |
 | `MatAi__TrustedProxies` | private networks | Who may send `X-Forwarded-*` (addresses or networks, comma-separated) |
 | `MatAi__RateLimits__SignIn` / `__Api` / `__Public` | `20` / `240` / `120` | Requests a minute per address: sign-in attempts, the engine API, the public assistants |
-| `MATAI_PORT` / `MATAI_DB_PORT` | `2301` / `2318` | Host ports in the compose files |
+| `MATAI_PORT` / `MATAI_DB_PORT` | `2310` / `2311` | Host ports in the compose files |
 
 The rest is in *Settings* (also through the platform API): the name, the public address, the chat and the assistants on or off, the model of new conversations,
 how long logged prompts (14 days) and the usage (13 months) are kept, how long MatAi waits for a provider before it tries the next (120 s), how long a sign-in lasts.
@@ -215,7 +215,7 @@ An app gets three variables (Mattiverse fills them in for every catalog entry wi
 
 | Variable | Example | Meaning |
 |---|---|---|
-| `MATAI_URL` | `http://matai:2301/v1` | The OpenAI-compatible base URL, on the Docker network (the container of MatAi and its port) |
+| `MATAI_URL` | `http://matai:2310/v1` | The OpenAI-compatible base URL, on the Docker network (the container of MatAi and its port) |
 | `MATAI_KEY` | `mai-…` | The key of the app's client |
 | `MATAI_MODEL` | `default` | The virtual model to use when the app does not choose |
 
@@ -298,7 +298,7 @@ dotnet test                           # unit tests and the whole site in memory 
 ./scripts/update-matui.ps1            # bring a newer MatUi from a running MatDesign into wwwroot/matui
 ```
 
-The dev stack is the app plus a SQLite web viewer on `http://localhost:2318`. In `Development` the account **`admin@example.com` / `Start12345`** exists and the
+The dev stack is the app plus a SQLite web viewer on `http://localhost:2311`. In `Development` the account **`admin@example.com` / `Start12345`** exists and the
 engine key is `dev-key`.
 
 ### Branches and versions

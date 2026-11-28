@@ -11,7 +11,7 @@ instructions in front, applies the limits (client, model, pair: the tightest win
 (`/api/v1`) and hands the apps `MATAI_URL`, `MATAI_KEY`, `MATAI_MODEL`.
 
 Stack (the same as MatIdentity): ASP.NET Core on **.NET 10**, C#, **Razor Pages** + TagHelper controls, EF Core + **SQLite**, plain JavaScript (no build step),
-Docker-first, runs as the unprivileged user `app`. Web port **2301**.
+Docker-first, runs as the unprivileged user `app`. Web port **2310**.
 
 The look and the controls are **MatUi**, the toolkit of [MatDesign](https://github.com/Real-TTX/MatDesign) (a copy in `wwwroot/matui`, rule CODE-03). The accent is
 `#a21caf` (a deep orchid no other app has; white text 6.3:1, the dark theme's dark text 5.3:1). MatAi is **not in MatDesign's `AppRegistry` yet**, so the accent is set in
@@ -28,7 +28,7 @@ The look and the controls are **MatUi**, the toolkit of [MatDesign](https://gith
   **The providers are `FakeProvider`**, a local Kestrel server that plays OpenAI, Anthropic and Gemini (`/{tag}/{mode}/…`, modes `openai`, `anthropic`, `gemini`,
   `down`, `limited`, `bad`, `broken`): never a real provider, never a real key.
 - **Run / test the app: always rebuild the container and redeploy the stack** (project rule): `./scripts/redeploy.ps1` (`-Fresh` wipes the volume, `-Port` / `-DbPort`
-  change the host ports). Dev stack: `docker-compose.dev.yml` (app + `sqlite-web` on 2318, subnet `10.253.27.0/24` because the PC has its Docker address pools used up;
+  change the host ports). Dev stack: `docker-compose.dev.yml` (app + `sqlite-web` on 2311, subnet `10.253.27.0/24` because the PC has its Docker address pools used up;
   `MATAI_DEV_SUBNET` overrides). In `Development` the account `admin@example.com` / `Start12345` exists and `MATAI_API_KEY` is `dev-key`.
 - **Release stack:** `docker-compose.yml`, image `ghcr.io/real-ttx/matai`, one service and one volume: keep it that simple.
 - **The volume and a non-root image:** the image has a placeholder file in `/data` so that Docker copies the folder's owner (`app`) into a new named volume. `sqlite-web`

@@ -12,7 +12,7 @@ public sealed class PagesTests
 {
     private static readonly string[] AdminPages =
     [
-        "/", "/Profiles", "/Profiles/Edit", "/Models", "/Models/Edit", "/Clients", "/Clients/Edit", "/Usage", "/Usage?by=model", "/Usage?by=day", "/Usage/Prompts",
+        "/", "/Profiles", "/Profiles/Edit", "/Models", "/Models/Edit", "/Policies", "/Policies/Edit", "/Connections", "/Clients", "/Clients/Edit", "/Usage", "/Usage?by=model", "/Usage?by=day", "/Usage/Prompts",
         "/Prices", "/Assistants", "/Assistants/Edit", "/Users", "/Users/Edit", "/Activity", "/Settings", "/Chat", "/Account/Profile", "/Account/Profile?tab=password",
         "/Account/Security",
     ];
@@ -57,7 +57,7 @@ public sealed class PagesTests
         Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/Chat")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/Account/Profile")).StatusCode);
 
-        foreach (var page in new[] { "/Profiles", "/Models", "/Clients/Edit", "/Usage", "/Prices", "/Assistants", "/Users", "/Activity", "/Settings" })
+        foreach (var page in new[] { "/Profiles", "/Models", "/Policies", "/Connections", "/Clients/Edit", "/Usage", "/Prices", "/Assistants", "/Users", "/Activity", "/Settings" })
         {
             var response = await browser.GetAsync(page);
             Assert.True(response.StatusCode == HttpStatusCode.Redirect && response.Headers.Location!.OriginalString.Contains("/Account/AccessDenied", StringComparison.Ordinal), page);

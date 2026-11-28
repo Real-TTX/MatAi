@@ -27,6 +27,7 @@ public class MatAiDbContext : DbContext
     public DbSet<ModelRoute> ModelRoutes => Set<ModelRoute>();
     public DbSet<Client> Clients => Set<Client>();
     public DbSet<ClientModelLimit> ClientModelLimits => Set<ClientModelLimit>();
+    public DbSet<RoutingPolicy> RoutingPolicies => Set<RoutingPolicy>();
     public DbSet<UsageRecord> Usage => Set<UsageRecord>();
     public DbSet<PromptLog> PromptLogs => Set<PromptLog>();
     public DbSet<Price> Prices => Set<Price>();
@@ -127,8 +128,23 @@ public class MatAiDbContext : DbContext
             e.Property(x => x.KeyHash).HasMaxLength(128).IsRequired();
             e.Property(x => x.KeyHint).HasMaxLength(32).IsRequired();
             e.Property(x => x.AllowedModels).HasMaxLength(4000);
+            e.Property(x => x.Instructions).HasMaxLength(20000);
+            e.Property(x => x.Tags).HasMaxLength(1000);
             e.HasIndex(x => x.ApiId).IsUnique().HasFilter("\"UpdateState\" <> 0");
             e.HasIndex(x => x.KeyHash);
+            e.HasQueryFilter(x => x.UpdateState != UpdateState.Deleted);
+        });
+
+        modelBuilder.Entity<RoutingPolicy>(e =>
+        {
+            e.ToTable("RoutingPolicy");
+            e.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            e.Property(x => x.ClientApiId).HasMaxLength(64);
+            e.Property(x => x.Tag).HasMaxLength(64);
+            e.Property(x => x.RequestedModel).HasMaxLength(64);
+            e.Property(x => x.TargetModel).HasMaxLength(64);
+            e.Property(x => x.Note).HasMaxLength(500);
+            e.HasIndex(x => x.Position);
             e.HasQueryFilter(x => x.UpdateState != UpdateState.Deleted);
         });
 

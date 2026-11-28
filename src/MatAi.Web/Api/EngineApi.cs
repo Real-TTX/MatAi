@@ -19,7 +19,7 @@ public sealed record EngineApiOptions(string? Key)
 }
 
 /// <summary>
-/// The engine API of MatAi for Mattiverse (<c>/api/v1</c>, the dialect of Mattiverse's docs/ENGINES.md): the status (where the OpenAI-compatible API is), the clients
+/// The engine API of MatAi for MatOS (<c>/api/v1</c>, the dialect of MatOS's docs/ENGINES.md): the status (where the OpenAI-compatible API is), the clients
 /// of the apps (their keys, which virtual models they may use, their budget) and the one setting of a headless install. The header <c>X-Api-Key</c> is compared in
 /// constant time with <c>MATAI_API_KEY</c>; without a configured key every call answers 503, a wrong or missing key 401, always <c>{"error": "..."}</c>. The cookie
 /// of a session counts for nothing here. A key of a client is in an answer only when it was made now (created, or <c>renewSecret</c>).

@@ -8,7 +8,7 @@ namespace MatAi.Web.Infrastructure;
 
 /// <summary>
 /// At start: removes a migration lock left behind by a stopped process, applies the migrations, makes the standard virtual models and the example prices on a fresh
-/// database, seeds the administrator <c>admin</c> from <c>MATAI_ADMIN_PASSWORD</c> (a headless install by Mattiverse: no forced change, the setup is done) and the
+/// database, seeds the administrator <c>admin</c> from <c>MATAI_ADMIN_PASSWORD</c> (a headless install by MatOS: no forced change, the setup is done) and the
 /// account of a Development start.
 /// </summary>
 public static class DbBootstrapper

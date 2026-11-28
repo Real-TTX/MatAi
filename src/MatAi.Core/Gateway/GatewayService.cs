@@ -32,10 +32,12 @@ public sealed class GatewayService
     private readonly UsageService _usage;
     private readonly ClientService _clients;
     private readonly SystemConfigService _config;
+    private readonly PolicyService _policies;
     private readonly ILogger<GatewayService> _logger;
 
-    public GatewayService(VirtualModelService models, ProfileService profiles, ProviderRegistry providers, LimitService limits, UsageService usage, ClientService clients, SystemConfigService config, ILogger<GatewayService> logger)
+    public GatewayService(VirtualModelService models, ProfileService profiles, ProviderRegistry providers, LimitService limits, UsageService usage, ClientService clients, SystemConfigService config, PolicyService policies, ILogger<GatewayService> logger)
     {
+        _policies = policies;
         _models = models;
         _profiles = profiles;
         _providers = providers;
@@ -52,21 +54,23 @@ public sealed class GatewayService
 
     // ------------------------------------------------------------------ the request
 
-    /// <summary>
-    /// The messages as the provider gets them: the virtual model's base instructions first, then the assistant's prompt, then the caller's own messages
-    /// (its system message stays where it was, after both).
-    /// </summary>
+    /// <summary>The messages with the model's base instructions and an assistant's prompt in front (<see cref="BuildMessages(IEnumerable{string?}, JsonArray)"/>).</summary>
     public static JsonArray BuildMessages(string? baseInstructions, string? assistantPrompt, JsonArray messages)
+        => BuildMessages([baseInstructions, assistantPrompt], messages);
+
+    /// <summary>
+    /// The messages as the provider gets them: the instructions in their order, each a system message of its own (the global ones of the settings, the virtual
+    /// model's, the app's, an assistant's prompt; empty ones are left out), then the caller's own messages (its system message stays where it was, after them).
+    /// </summary>
+    public static JsonArray BuildMessages(IEnumerable<string?> instructions, JsonArray messages)
     {
         var result = new JsonArray();
-        if (!string.IsNullOrWhiteSpace(baseInstructions))
+        foreach (var instruction in instructions)
         {
-            result.Add(new JsonObject { ["role"] = "system", ["content"] = baseInstructions });
-        }
-
-        if (!string.IsNullOrWhiteSpace(assistantPrompt))
-        {
-            result.Add(new JsonObject { ["role"] = "system", ["content"] = assistantPrompt });
+            if (!string.IsNullOrWhiteSpace(instruction))
+            {
+                result.Add(new JsonObject { ["role"] = "system", ["content"] = instruction });
+            }
         }
 
         foreach (var message in messages)
@@ -118,7 +122,7 @@ public sealed class GatewayService
     /// <summary>Checks a chat request and makes it ready; the error in OpenAI's shape otherwise (and nothing is used up).</summary>
     public async Task<(PreparedCall? Call, GatewayError? Error)> PrepareChatAsync(GatewayCaller caller, JsonObject request, IReadOnlyList<RateLimit>? extraLimits = null, CancellationToken ct = default)
     {
-        var (model, error) = await ResolveAsync(caller, request, ModelKind.Chat, ct);
+        var (model, policy, error) = await ResolveAsync(caller, request, ModelKind.Chat, ct);
         if (model is null)
         {
             return (null, error);
@@ -139,7 +143,8 @@ public sealed class GatewayService
         var includeUsage = body["stream_options"]?["include_usage"] is JsonValue include && include.TryGetValue<bool>(out var wants) && wants;
         body.Remove("stream_options");
         body.Remove("stream");
-        body["messages"] = BuildMessages(model.BaseInstructions, caller.Assistant?.SystemPrompt, messages);
+        var global = (await _config.GetAsync(ct)).BaseInstructions;
+        body["messages"] = BuildMessages([global, model.BaseInstructions, caller.Client?.Instructions, caller.Assistant?.SystemPrompt], messages);
         ApplyParameters(body, model, LimitService.MaxOutputTokens(model, LimitService.PairOf(caller.Client, model.Name)));
 
         var call = new PreparedCall
@@ -149,6 +154,7 @@ public sealed class GatewayService
             Routes = model.Routes.Where(r => r.Profile is { Enabled: true }).Select(r => new RouteTarget(r.Profile!, r.Model)).ToList(),
             Body = body,
             IncludeUsage = includeUsage,
+            Policy = policy,
         };
         return (call, null);
     }
@@ -312,7 +318,7 @@ public sealed class GatewayService
     /// <summary>Embeddings for a virtual model of the kind embedding, with the same access, limits and fallbacks as a chat.</summary>
     public async Task<(JsonObject? Response, GatewayError? Error)> EmbedAsync(GatewayCaller caller, JsonObject request, CancellationToken ct = default)
     {
-        var (model, error) = await ResolveAsync(caller, request, ModelKind.Embedding, ct);
+        var (model, policy, error) = await ResolveAsync(caller, request, ModelKind.Embedding, ct);
         if (model is null)
         {
             return (null, error);
@@ -335,6 +341,7 @@ public sealed class GatewayService
             Model = model,
             Routes = model.Routes.Where(r => r.Profile is { Enabled: true }).Select(r => new RouteTarget(r.Profile!, r.Model)).ToList(),
             Body = request,
+            Policy = policy,
         };
 
         var timer = Stopwatch.StartNew();
@@ -370,30 +377,46 @@ public sealed class GatewayService
 
     // ------------------------------------------------------------------ helpers
 
-    private async Task<(VirtualModel? Model, GatewayError? Error)> ResolveAsync(GatewayCaller caller, JsonObject request, ModelKind kind, CancellationToken ct)
+    /// <summary>
+    /// The virtual model of a request: the one it asks for (on the client's list), then the routing policies (the first that matches sends it to another virtual
+    /// model or refuses it). The client's list is checked for the name the request asks for; a policy is the administrator's own decision.
+    /// </summary>
+    private async Task<(VirtualModel? Model, string? Policy, GatewayError? Error)> ResolveAsync(GatewayCaller caller, JsonObject request, ModelKind kind, CancellationToken ct)
     {
         var name = request["model"] is JsonValue value && value.TryGetValue<string>(out var s) ? s.Trim() : null;
         if (string.IsNullOrEmpty(name))
         {
-            return (null, GatewayError.Invalid("You must provide a model parameter (the name of a virtual model, see GET /v1/models).", "model"));
+            return (null, null, GatewayError.Invalid("You must provide a model parameter (the name of a virtual model, see GET /v1/models).", "model"));
         }
 
-        var model = ModelNames.IsValid(name) ? await _models.FindByNameAsync(name, ct) : null;
-        if (model is null || !model.Enabled || !caller.MayUse(model.Name))
+        if (!ModelNames.IsValid(name) || !caller.MayUse(name))
         {
-            return (null, GatewayError.ModelNotFound(name));
+            return (null, null, GatewayError.ModelNotFound(name));
         }
 
+        var decision = PolicyService.Decide(await _policies.ListAsync(ct), caller.Client?.ApiId, caller.AllTags, name);
+        if (decision is { Denied: true })
+        {
+            return (null, decision.Policy.Name, GatewayError.PolicyDenied(name));
+        }
+
+        var model = await _models.FindByNameAsync(decision?.TargetModel ?? name, ct);
+        if (model is null || !model.Enabled)
+        {
+            return (null, null, decision is null ? GatewayError.ModelNotFound(name) : GatewayError.NotConfigured(decision.TargetModel ?? name));
+        }
+
+        var policy = decision?.Policy.Name;
         if (model.Kind != kind)
         {
-            return (null, GatewayError.Invalid(kind == ModelKind.Chat
+            return (null, null, GatewayError.Invalid(kind == ModelKind.Chat
                 ? $"The model '{model.Name}' is for embeddings; use POST /v1/embeddings."
                 : $"The model '{model.Name}' is a chat model; use POST /v1/chat/completions.", "model"));
         }
 
         if (!model.Routes.Any(r => r.Profile is { Enabled: true }))
         {
-            return (null, GatewayError.NotConfigured(model.Name));
+            return (null, null, GatewayError.NotConfigured(model.Name));
         }
 
         if (caller.Client is { } client)
@@ -401,7 +424,7 @@ public sealed class GatewayService
             await _clients.TouchAsync(client.Id, CancellationToken.None);
         }
 
-        return (model, null);
+        return (model, policy, null);
     }
 
     private async Task<TimeSpan> TimeoutAsync(CancellationToken ct)

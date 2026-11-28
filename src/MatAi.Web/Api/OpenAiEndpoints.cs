@@ -45,10 +45,16 @@ public static class OpenAiEndpoints
                 return Error(GatewayError.Invalid("The body must be a JSON object (OpenAI's chat completion request)."));
             }
 
-            var (call, error) = await gateway.PrepareChatAsync(GatewayCaller.ForClient(ClientOf(http)), request, ct: ct);
+            var (call, error) = await gateway.PrepareChatAsync(CallerOf(http), request, ct: ct);
             if (call is null)
             {
                 return Error(error!);
+            }
+
+            if (call.Policy is { } policy)
+            {
+                // Before a stream starts: which routing policy sent the request to which virtual model (escaped: a header is ASCII).
+                http.Response.Headers["X-MatAi-Policy"] = Uri.EscapeDataString(policy) + "; model=" + call.Model.Name;
             }
 
             var stream = request["stream"] is JsonValue s && s.TryGetValue<bool>(out var wants) && wants;
@@ -99,7 +105,7 @@ public static class OpenAiEndpoints
                 return Error(GatewayError.Invalid("The body must be a JSON object (OpenAI's embeddings request)."));
             }
 
-            var (response, error) = await gateway.EmbedAsync(GatewayCaller.ForClient(ClientOf(http)), request, ct);
+            var (response, error) = await gateway.EmbedAsync(CallerOf(http), request, ct);
             return response is null ? Error(error!) : Results.Text(response.ToJsonString(ProviderHttp.Output), "application/json");
         });
     }
@@ -108,6 +114,10 @@ public static class OpenAiEndpoints
     public static IResult Error(GatewayError error) => new ErrorResult(error);
 
     private static Client ClientOf(HttpContext http) => (Client)http.Items[ClientItem]!;
+
+    /// <summary>The client of the key with the tags of the request (<c>X-MatAi-Tags</c>) for the routing policies.</summary>
+    private static GatewayCaller CallerOf(HttpContext http)
+        => GatewayCaller.ForClient(ClientOf(http)) with { Tags = PolicyService.ParseTags(http.Request.Headers[PolicyService.TagsHeader].ToString()) };
 
     private static JsonObject Model(VirtualModel model) => new()
     {

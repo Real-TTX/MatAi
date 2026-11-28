@@ -7,7 +7,7 @@ using MatAi.Web.Api;
 namespace MatAi.Tests;
 
 /// <summary>
-/// The engine API for Mattiverse, pinned: the status, the clients (a key only when it was made now, never in a list), <c>managedBy</c> and its 409, the setting
+/// The engine API for MatOS, pinned: the status, the clients (a key only when it was made now, never in a list), <c>managedBy</c> and its 409, the setting
 /// <c>setupCompleted</c>, the key (503 without one configured, 401 for a wrong one).
 /// </summary>
 [Collection(SiteCollection.Name)]
@@ -204,7 +204,7 @@ public sealed class EngineApiWithoutKeyTests : IClassFixture<NoKeyFactory>
     }
 }
 
-/// <summary><c>MATAI_ADMIN_PASSWORD</c>: a headless install by Mattiverse.</summary>
+/// <summary><c>MATAI_ADMIN_PASSWORD</c>: a headless install by MatOS.</summary>
 [Collection(SiteCollection.Name)]
 public sealed class SeededAdminTests : IClassFixture<SeededFactory>
 {

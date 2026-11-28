@@ -84,7 +84,7 @@
     <section class="mat-card ai-section" data-show-if="#Input_Kind" data-show-value="Chat">
         <div class="mat-card__head"><h2 class="mat-card__title">Base instructions</h2></div>
         <div class="mat-card__body mat-stack">
-            <mat-field label="Instructions in front of every request" asp-for="Input.BaseInstructions" hint="A system message MatAi puts first. The app's own system message stays and comes after it; an assistant's prompt comes between them.">
+            <mat-field label="Instructions in front of every request" asp-for="Input.BaseInstructions" hint="A system message after the global instructions (Settings) and before the app's and an assistant's; the app's own system message stays and comes last.">
                 <textarea asp-for="Input.BaseInstructions" class="mat-input" rows="5" maxlength="20000"></textarea>
             </mat-field>
         </div>

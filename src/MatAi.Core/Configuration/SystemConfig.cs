@@ -17,6 +17,9 @@ public sealed class SystemConfig
     /// <summary>Public assistants answer visitors (each one still has to be public itself).</summary>
     public bool AssistantsEnabled { get; set; } = true;
 
+    /// <summary>The instructions of every request: a system message in front of all others (the model's, the app's, an assistant's, the caller's). Empty: none.</summary>
+    public string? BaseInstructions { get; set; }
+
     /// <summary>The virtual model a new conversation starts with.</summary>
     public string DefaultChatModel { get; set; } = "default";
 
@@ -32,6 +35,6 @@ public sealed class SystemConfig
     /// <summary>Without activity a person has to sign in again after this many days.</summary>
     public int SessionLifetimeDays { get; set; } = 14;
 
-    /// <summary>The first-run setup is done (or was skipped by Mattiverse through the engine API).</summary>
+    /// <summary>The first-run setup is done (or was skipped by MatOS through the engine API).</summary>
     public bool SetupCompleted { get; set; }
 }

@@ -76,13 +76,14 @@ public static class ProviderDefaults
         ProviderKind.Anthropic => "https://api.anthropic.com",
         ProviderKind.Gemini => "https://generativelanguage.googleapis.com",
         ProviderKind.Mistral => "https://api.mistral.ai/v1",
+        ProviderKind.Ollama => "http://ollama:11434/v1",
         _ => null,
     };
 
     public static bool NeedsBaseUrl(ProviderKind kind) => kind is ProviderKind.AzureOpenAi or ProviderKind.OpenAiCompatible;
 
     /// <summary>A local server (Ollama, LM Studio) often has no key.</summary>
-    public static bool NeedsKey(ProviderKind kind) => kind != ProviderKind.OpenAiCompatible;
+    public static bool NeedsKey(ProviderKind kind) => kind is not (ProviderKind.OpenAiCompatible or ProviderKind.Ollama);
 
     public static string Label(ProviderKind kind) => kind switch
     {
@@ -92,6 +93,7 @@ public static class ProviderDefaults
         ProviderKind.Mistral => "Mistral",
         ProviderKind.AzureOpenAi => "Azure OpenAI",
         ProviderKind.OpenAiCompatible => "OpenAI-compatible",
+        ProviderKind.Ollama => "Ollama (local)",
         _ => kind.ToString(),
     };
 

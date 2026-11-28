@@ -22,6 +22,12 @@ public static partial class ModelNames
 /// </summary>
 public sealed record GatewayCaller(UsageSource Source, Client? Client = null, long? UserId = null, Assistant? Assistant = null)
 {
+    /// <summary>The tags of the request (the header <c>X-MatAi-Tags</c>); a routing policy matches them and the tags of the client.</summary>
+    public IReadOnlyList<string> Tags { get; init; } = [];
+
+    /// <summary>The tags a routing policy sees: the request's and the client's.</summary>
+    public IReadOnlyList<string> AllTags => Client is null ? Tags : [.. Tags.Concat(Client.TagList).Distinct(StringComparer.OrdinalIgnoreCase)];
+
     public static GatewayCaller ForClient(Client client) => new(UsageSource.Api, Client: client);
 
     public static GatewayCaller ForUser(long userId) => new(UsageSource.Chat, UserId: userId);
@@ -56,6 +62,9 @@ public sealed record GatewayError(int Status, string Message, string Type, strin
     public static GatewayError RateLimited(string message, int retryAfterSeconds)
         => new(429, message, "requests", "rate_limit_exceeded", null, retryAfterSeconds);
 
+    public static GatewayError PolicyDenied(string? model)
+        => new(403, $"A policy of MatAi does not let this caller use the model '{model}'.", "invalid_request_error", "model_not_allowed", "model");
+
     public static GatewayError QuotaExceeded(string message)
         => new(429, message, "insufficient_quota", "insufficient_quota");
 
@@ -88,6 +97,9 @@ public sealed class PreparedCall
 
     /// <summary>The client asked for the tokens in the last chunk of a stream (<c>stream_options.include_usage</c>).</summary>
     public bool IncludeUsage { get; init; }
+
+    /// <summary>The routing policy that sent the request to <see cref="Model"/>, or null (the request asked for it).</summary>
+    public string? Policy { get; init; }
 }
 
 /// <summary>How a request through the gateway ended: the answer's text (for the chat and the transcripts), the tokens, or the error.</summary>

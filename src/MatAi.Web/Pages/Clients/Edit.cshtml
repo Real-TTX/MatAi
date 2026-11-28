@@ -25,7 +25,7 @@
         <div class="mat-card__head"><h2 class="mat-card__title">Variables for the app</h2></div>
         <div class="mat-card__body mat-stack">
             <pre class="ai-secret mat-mono" id="client-env">@env</pre>
-            <p class="mat-hint">Inside the same Docker network the address is the container's: <span class="mat-mono">http://matai:2301/v1</span>. Mattiverse fills these in by itself for every app with <span class="mat-mono">ai: {}</span>.</p>
+            <p class="mat-hint">Inside the same Docker network the address is the container's: <span class="mat-mono">http://matai:2310/v1</span>. MatOS fills them in by itself for every app that consumes <span class="mat-mono">ai.openai</span>.</p>
             <pre class="ai-secret mat-mono" id="client-curl">@curl</pre>
             <div class="mat-btn-row mat-btn-row--plain">
                 <button type="button" class="mat-btn mat-btn--primary" data-copy="#client-env"><icon name="copy" /><span>Copy the variables</span></button>
@@ -78,6 +78,18 @@ else
                     }
                 </div>
                 <p class="mat-hint">GET /v1/models lists exactly these; any other model answers 404 model_not_found.</p>
+            </div>
+        </section>
+
+        <section class="mat-card ai-section">
+            <div class="mat-card__head"><h2 class="mat-card__title">Instructions and tags</h2></div>
+            <div class="mat-card__body mat-stack">
+                <mat-field label="Instructions of this app" asp-for="Input.Instructions" hint="A system message after the global instructions (Settings) and the virtual model's, before the app's own messages.">
+                    <textarea asp-for="Input.Instructions" class="mat-input" rows="4" maxlength="20000"></textarea>
+                </mat-field>
+                <mat-field label="Tags" asp-for="Input.Tags" hint="Separated by spaces, like internal eu-only. A routing policy can send the requests of every app with a tag elsewhere.">
+                    <input asp-for="Input.Tags" class="mat-input mat-mono" maxlength="1000" autocomplete="off" />
+                </mat-field>
             </div>
         </section>
 

@@ -1,0 +1,9 @@
+@page
+@model MatAi.Web.Pages.Connections.IndexModel
+@{
+    ViewData["Title"] = "Connections";
+    ViewData["PageSub"] = "What MatAi offers other apps (ai.openai: a client of the gateway for each app) and what it uses of them. MatOS connects the apps by itself; without MatOS you connect an app here by hand.";
+    ViewData["Crumbs"] = Crumbs.Of(("Administration", null), ("Connections", null));
+}
+
+<mat-connections />

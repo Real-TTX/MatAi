@@ -13,6 +13,7 @@ public sealed class SystemConfigService
     public const int MaxTimeoutSeconds = 600;
     public const int MinSessionDays = 1;
     public const int MaxSessionDays = 90;
+    public const int MaxInstructions = 20_000;
 
     private readonly JsonConfigStore _store;
 
@@ -32,6 +33,7 @@ public sealed class SystemConfigService
             config.InstanceName = config.InstanceName.Trim();
             config.PublicUrl = string.IsNullOrWhiteSpace(config.PublicUrl) ? null : config.PublicUrl.Trim().TrimEnd('/');
             config.DefaultChatModel = config.DefaultChatModel.Trim();
+            config.BaseInstructions = string.IsNullOrWhiteSpace(config.BaseInstructions) ? null : config.BaseInstructions.Trim();
             await _store.SaveAsync(SystemConfig.FileName, config, ct);
         }
 
@@ -58,6 +60,11 @@ public sealed class SystemConfigService
         if (string.IsNullOrWhiteSpace(config.DefaultChatModel) || !Gateway.ModelNames.IsValid(config.DefaultChatModel.Trim()))
         {
             errors["defaultChatModel"] = "Enter the name of a virtual model (letters, digits, - . _).";
+        }
+
+        if (config.BaseInstructions is { Length: > MaxInstructions })
+        {
+            errors["baseInstructions"] = $"Keep the instructions under {MaxInstructions} characters.";
         }
 
         Range(errors, "promptLogDays", config.PromptLogDays, MinPromptLogDays, MaxPromptLogDays);
@@ -87,6 +94,7 @@ public sealed class SystemConfigService
 
         Check("name", before.InstanceName, after.InstanceName);
         Check("public address", before.PublicUrl, after.PublicUrl);
+        Check("base instructions", before.BaseInstructions, after.BaseInstructions);
         Check("chat", before.ChatEnabled, after.ChatEnabled);
         Check("assistants", before.AssistantsEnabled, after.AssistantsEnabled);
         Check("default chat model", before.DefaultChatModel, after.DefaultChatModel);

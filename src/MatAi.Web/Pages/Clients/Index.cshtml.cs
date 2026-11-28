@@ -28,15 +28,15 @@ public class IndexModel : PageModel
         var who = ListQuery.Text(Request, "who");
         IEnumerable<Client> rows = who switch
         {
-            "mattiverse" => all.Where(c => c.ManagedBy is not null),
+            "broker" => all.Where(c => c.ManagedBy is not null),
             "manual" => all.Where(c => c.ManagedBy is null),
             "off" => all.Where(c => !c.Enabled),
             _ => all,
         };
-        who = who is "mattiverse" or "manual" or "off" ? who : null;
+        who = who is "broker" or "manual" or "off" ? who : null;
 
         List = ListBuilder.Build(Request, rows, all.Count, "clients", "/Clients", "Clients", ("client", "clients"),
             (c, q) => ListBuilder.Has(c.DisplayName, q) || ListBuilder.Has(c.ApiId, q) || ListBuilder.Has(c.AllowedModels, q),
-            [new FilterField("who", "Made by", [new("mattiverse", "Mattiverse (engine API)"), new("manual", "Here"), new("off", "Switched off")], who)]);
+            [new FilterField("who", "Made by", [new("broker", "MatOS or a connection"), new("manual", "Here"), new("off", "Switched off")], who)]);
     }
 }

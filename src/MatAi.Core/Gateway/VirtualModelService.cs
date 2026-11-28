@@ -203,6 +203,8 @@ public sealed class VirtualModelService
     {
         await _db.ClientModelLimits.Where(l => l.VirtualModel == from).ExecuteUpdateAsync(s => s.SetProperty(l => l.VirtualModel, to), ct);
         await _db.Assistants.Where(a => a.VirtualModel == from).ExecuteUpdateAsync(s => s.SetProperty(a => a.VirtualModel, to), ct);
+        await _db.RoutingPolicies.Where(p => p.RequestedModel == from).ExecuteUpdateAsync(s => s.SetProperty(p => p.RequestedModel, to), ct);
+        await _db.RoutingPolicies.Where(p => p.TargetModel == from).ExecuteUpdateAsync(s => s.SetProperty(p => p.TargetModel, to), ct);
         foreach (var client in await _db.Clients.Where(c => c.AllowedModels != null).ToListAsync(ct))
         {
             var list = client.AllowedList!.Select(n => string.Equals(n, from, StringComparison.OrdinalIgnoreCase) ? to : n).ToList();

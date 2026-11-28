@@ -1,0 +1,99 @@
+@page
+@model MatAi.Web.Pages.Policies.IndexModel
+@{
+    ViewData["Title"] = "Routing";
+    ViewData["PageSub"] = "Policies send a request to another virtual model, or refuse it, by the app, a tag or the model it asks for. The first that matches decides; the fallbacks are the routes of the model it ends up at.";
+    ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Routing", null));
+    var list = Model.List;
+}
+
+<div class="mat-list">
+    <partial name="_Toolbar" model="list.Toolbar" />
+
+    @if (list.Items.Count == 0)
+    {
+        <div class="mat-empty @(list.Filtered ? string.Empty : "mat-empty--first")">
+            <span class="mat-empty__icon"><icon name="route" /></span>
+            @if (list.Filtered)
+            {
+                <div class="mat-empty__title">Nothing matches</div>
+                <p>No policy matches. Change the search or the filter.</p>
+                <a class="mat-btn mat-btn--secondary" href="/Policies">Reset the tools</a>
+            }
+            else
+            {
+                <div class="mat-empty__title">No policy yet</div>
+                <p>Without a policy every request goes to the virtual model it asks for. A policy can, for example, send everything with the tag private to a local Ollama.</p>
+                <a class="mat-btn mat-btn--primary" href="/Policies/Edit"><icon name="plus" /><span>Add a policy</span></a>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <caption class="mat-sr-only">Routing policies in the order they are checked</caption>
+                <thead>
+                    <tr><th scope="col" class="mat-num">#</th><th scope="col">Name</th><th scope="col">When</th><th scope="col">Then</th><th scope="col"><span class="mat-sr-only">Actions</span></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var p in list.Items)
+                    {
+                        <tr>
+                            <td data-label="#" class="mat-num">@p.Position</td>
+                            <td data-label="Name">
+                                <div class="mat-table__name"><a href="/Policies/Edit?id=@p.Id">@p.Name</a></div>
+                                @if (!p.Enabled) { <span class="mat-pill mat-pill--plain">Off</span> }
+                                @if (p.Note is { } note) { <div class="mat-hint">@note</div> }
+                            </td>
+                            <td data-label="When">
+                                @if (p.ClientApiId is null && p.Tag is null && p.RequestedModel is null)
+                                {
+                                    <span class="mat-muted">Every request</span>
+                                }
+                                else
+                                {
+                                    @if (p.ClientApiId is { } client) { <div>App <strong>@(Model.ClientNames.GetValueOrDefault(client) ?? client)</strong></div> }
+                                    @if (p.Tag is { } tag) { <div>Tag <span class="mat-tag">@tag</span></div> }
+                                    @if (p.RequestedModel is { } asked) { <div>Asks for <span class="mat-mono">@asked</span></div> }
+                                }
+                            </td>
+                            <td data-label="Then">
+                                @if (p.Action == PolicyAction.Deny)
+                                {
+                                    <span class="mat-pill mat-pill--error">Refused</span>
+                                }
+                                else
+                                {
+                                    <span class="ai-policy-target"><icon name="arrow-right" /><span class="mat-mono">@p.TargetModel</span></span>
+                                }
+                            </td>
+                            <td class="mat-table__cell-actions">
+                                <form method="post" class="mat-table__actions">
+                                    <input type="hidden" name="id" value="@p.Id" />
+                                    @if (p.Id != Model.Ends.First)
+                                    {
+                                        <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" asp-page-handler="Move" name="up" value="true" aria-label="Check @p.Name earlier" data-tip="Earlier"><icon name="arrow-up" /></button>
+                                    }
+                                    @if (p.Id != Model.Ends.Last)
+                                    {
+                                        <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" asp-page-handler="Move" name="up" value="false" aria-label="Check @p.Name later" data-tip="Later"><icon name="arrow-down" /></button>
+                                    }
+                                    <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Policies/Edit?id=@p.Id" aria-label="Edit @p.Name" data-tip="Edit"><icon name="edit" /></a>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <partial name="_Pager" model="list.Pager" />
+
+    <div class="mat-actions">
+        <a href="/Policies/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Add a policy</span></a>
+    </div>
+
+    <p class="mat-hint">An app sends tags with the header <span class="mat-mono">X-MatAi-Tags: private, eu-only</span>; a client can have tags of its own (Clients). The answer names the policy that decided in <span class="mat-mono">X-MatAi-Policy</span>.</p>
+</div>
