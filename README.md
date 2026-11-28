@@ -28,7 +28,7 @@ provider key, its own model names and its own idea of what is allowed. MatAi is 
 - **People chat** in MatAi itself, with the models their role may use.
 - **Visitors of your websites** ask a public assistant, on its own page or in a small widget, without an account and within the budget you set.
 
-With [MatOS](https://github.com/Real-TTX/Mattiverse) you do not even hand out the keys: MatAi **provides the capability `ai.openai`** of the Mat platform, and
+With [MatOS](https://github.com/Real-TTX/MatOS) you do not even hand out the keys: MatAi **provides the capability `ai.openai`** of the Mat platform, and
 every app that consumes it gets its own client in MatAi and the variables `MATAI_URL`, `MATAI_KEY` and `MATAI_MODEL` when it is installed – the way MatSMTP
 gives every app its own relay user.
 
