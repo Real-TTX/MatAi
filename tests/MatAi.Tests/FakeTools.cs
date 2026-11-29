@@ -63,3 +63,31 @@ public sealed class FakeMcp : IMcpConnector
         return Task.FromResult(new ToolOutcome(ToolRunStatus.Done, $"{tool} answered"));
     }
 }
+
+/// <summary>
+/// The mail of the tests: no server, it keeps what it was asked to send (MatSMTP counts as connected). An address that starts with <c>refuse</c> is refused, as
+/// a mail server would. The end-to-end check (tests/e2e) sends through the real <see cref="MatAi.Core.Mail.SmtpMailSender"/> to the SMTP sink of its stub.
+/// </summary>
+public sealed class FakeMail : MatAi.Core.Mail.IMailSender
+{
+    public static readonly FakeMail Instance = new();
+
+    public ConcurrentQueue<MatAi.Core.Mail.OutgoingMail> Sent { get; } = new();
+
+    public IReadOnlyList<MatAi.Core.Mail.OutgoingMail> To(string address) => Sent.Where(m => m.To.Contains(address)).ToList();
+
+    public bool IsConfigured => true;
+
+    public string? Describe() => "Through MatSMTP (fake:2025) as matai@example.test.";
+
+    public Task SendAsync(MatAi.Core.Mail.OutgoingMail mail, CancellationToken ct = default)
+    {
+        if (mail.To.Any(a => a.StartsWith("refuse", StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException("5.7.1 Relaying denied");
+        }
+
+        Sent.Enqueue(mail);
+        return Task.CompletedTask;
+    }
+}

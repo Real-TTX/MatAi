@@ -16,6 +16,18 @@ public enum AutomationTrigger
     Weekly = 3,
 }
 
+/// <summary>When the report of a run is mailed (through MatSMTP).</summary>
+public enum AutomationMail
+{
+    Off = 0,
+
+    /// <summary>After every run that ends by itself, and when a run waits for an approval.</summary>
+    EveryRun = 1,
+
+    /// <summary>Only when a run fails, runs out of tokens or steps, or waits for an approval.</summary>
+    Problems = 2,
+}
+
 /// <summary>
 /// An automation: an agent with a task and no person in the chat. It runs on a schedule, when its webhook is called (a message from another app, with the
 /// automation's token) or by hand. A run that would need an approval stops and waits for an administrator; a run that fails, uses up its steps or its token
@@ -59,6 +71,12 @@ public class Automation : AuditableEntity
 
     /// <summary>The most tokens (in and out) one run may use; the run stops when it has used them.</summary>
     public int TokenBudget { get; set; } = 50_000;
+
+    /// <summary>When the report goes out by mail.</summary>
+    public AutomationMail MailWhen { get; set; } = AutomationMail.Off;
+
+    /// <summary>Where the report goes: up to ten addresses, separated by ", ".</summary>
+    public string? MailTo { get; set; }
 
     /// <summary>The administrator the runs act for: their requests, their tool calls in the log.</summary>
     public long OwnerUserId { get; set; }
@@ -135,6 +153,14 @@ public class AutomationRun : AuditableEntity
 
     /// <summary>The tokens it used (in and out, all steps).</summary>
     public int Tokens { get; set; }
+
+    /// <summary>When its report (or the note that it waits) was mailed last, and to whom.</summary>
+    public DateTime? MailedUtc { get; set; }
+
+    public string? MailedTo { get; set; }
+
+    /// <summary>Why the last mail of the run did not go out (null when it did, or none was due).</summary>
+    public string? MailError { get; set; }
 
     /// <summary>The person who started it by hand or stopped it.</summary>
     public long? ByUserId { get; set; }

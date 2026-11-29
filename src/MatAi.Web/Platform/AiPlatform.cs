@@ -84,9 +84,11 @@ public sealed class AiPlatform(
 
         o.Role("admin", T("Administrator", "Administrator"));
         o.Role("user", T("Benutzer (Chat)", "User (chat)"));
-        // Contract 2: the OpenAI-compatible gateway of the other apps (a binding is a client: AiBindings), the sign-in through MatIdentity.
+        // Contract 2: the OpenAI-compatible gateway of the other apps (a binding is a client: AiBindings), the sign-in through MatIdentity, the mail through MatSMTP.
         o.Provides(MatCapabilities.AiOpenAi, label: T("KI für", "AI for"));
         o.Consumes(MatCapabilities.IdentityOidc, optional: true);
+        // The reports of the automations by mail (MATSMTP_*): without it they are only on the run's page.
+        o.Consumes(MatCapabilities.MailSmtp, optional: true);
     }
 
     public async Task<IReadOnlyList<MatHealthCheck>> CheckHealthAsync(MatPlatformCall call, CancellationToken ct)

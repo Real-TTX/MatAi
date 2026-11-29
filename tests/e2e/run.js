@@ -12,6 +12,9 @@
 // The automations: one runs by hand and on its webhook (a token shown once) with the agent's allowed command, one stops at a change until it is approved on
 // the run's page; the audit's template and the run pages are checked like every page.
 // MATAI_E2E_SSHD names that container (default matai-e2e-sshd); "off" leaves the agents out. Remove the container afterwards.
+// The report by mail: with the stack started with MATSMTP_HOST=ollama MATSMTP_PORT=2025 MATSMTP_USERNAME=matai MATSMTP_PASSWORD=x MATSMTP_FROM=matai@example.test
+// and MAT_PUBLIC_URL=<base>, the runs mail through the real sender to the SMTP server of the stub (MATAI_E2E_STUB names its container, default matai-dev-stub),
+// which this check reads; MATAI_E2E_MAIL=off leaves it out.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 
@@ -21,6 +24,19 @@ const EMAIL = 'admin@example.com', PASS = 'Start12345'; // the test account of e
 const tag = 'e2e' + Date.now().toString(36);
 const sshd = process.env.MATAI_E2E_SSHD || 'matai-e2e-sshd';
 const inSshd = command => execFileSync('docker', ['exec', sshd, 'sh', '-c', command], { encoding: 'utf8' }).trim();
+const stub = process.env.MATAI_E2E_STUB || 'matai-dev-stub';
+const mailOn = process.env.MATAI_E2E_MAIL !== 'off';
+// What the SMTP server of the stub kept.
+const sentMail = () => JSON.parse(execFileSync('docker', ['exec', stub, 'wget', '-qO-', 'http://127.0.0.1:11434/mail'], { encoding: 'utf8' }));
+// The mails whose subject has the text, once there are at least so many (10 s at most).
+async function mailsAbout(page, text, atLeast = 1) {
+  for (let i = 0; i < 20; i++) {
+    const found = sentMail().filter(m => m.subject.includes(text));
+    if (found.length >= atLeast) { return found; }
+    await page.waitForTimeout(500);
+  }
+  return sentMail().filter(m => m.subject.includes(text));
+}
 const problems = [];
 let checks = 0;
 
@@ -258,6 +274,10 @@ async function layoutOk(page, label) {
 
     console.log('an automation: by hand, with its webhook');
     await page.goto(base + '/Automations/Edit');
+    if (mailOn) {
+      expect((await page.locator('main').textContent()).includes('Through MatSMTP (ollama:2025) as matai@example.test.'), 'the form says where the mail goes');
+      expect(await page.inputValue('[name="Input.MailWhen"]') === 'EveryRun' && await page.inputValue('[name="Input.MailTo"]') === EMAIL, 'a new automation mails its report to its maker');
+    }
     await page.fill('[name="Input.Name"]', `${tag}-check`);
     await page.selectOption('[name="Input.AgentId"]', String(agentId));
     await page.fill('[name="Input.Task"]', 'run: uptime');
@@ -273,6 +293,16 @@ async function layoutOk(page, label) {
     await Promise.all([page.waitForURL(/\/Automations\/Run\?id=/), page.click('button[formaction*="handler=Run"]')]);
     expect(await runEnds(['Done', 'Failed']) === 'Done', 'the run by hand ends');
     expect((await page.locator('main').innerText()).includes('load average'), 'its report has what the server said');
+    if (mailOn) {
+      const runId = new URL(page.url()).searchParams.get('id');
+      const [report] = await mailsAbout(page, `${tag}-check: the report of run ${runId}`);
+      expect(report && report.to.includes(EMAIL) && report.user === 'matai' && report.from === 'matai@example.test', 'the report went through the SMTP server, signed in as the relay user, to the maker');
+      expect(report && report.text.includes('load average') && report.text.includes(`${base}/Automations/Run?id=${runId}`), 'the mail has the report and the link to the run');
+      await page.reload({ waitUntil: 'networkidle' });
+      expect((await page.locator('main').textContent()).includes('to ' + EMAIL), 'the run says where its mail went');
+      await Promise.all([page.waitForLoadState('networkidle'), page.click('button[formaction*="handler=Mail"]')]);
+      expect((await mailsAbout(page, `${tag}-check: the report of run ${runId}`, 2)).length === 2, 'Mail it again sends it once more');
+    }
     const hooked = await page.request.post(`${base}/hooks/automations/${automationId}`, { headers: { Authorization: `Bearer ${hookToken}` }, data: { input: 'from the browser check' } });
     expect(hooked.status() === 202, `the webhook starts a run (${hooked.status()})`);
     const wrong = await page.request.post(`${base}/hooks/automations/${automationId}`, { headers: { Authorization: 'Bearer mah-wrong' }, data: {} });
@@ -288,11 +318,16 @@ async function layoutOk(page, label) {
     await page.fill('[name="Input.Name"]', `${tag}-change`);
     await page.selectOption('[name="Input.AgentId"]', String(agentId));
     await page.fill('[name="Input.Task"]', 'run: touch /tmp/e2e-auto');
+    if (mailOn) { await page.selectOption('[name="Input.MailWhen"]', 'Problems'); }
     await submit(page);
     await page.goto(`${base}/Automations?q=${tag}-change`);
     await Promise.all([page.waitForURL(/\/Automations\/Run\?id=/), page.click('button[formaction*="handler=Run"]')]);
     expect(await runEnds(['Waits for approval', 'Failed', 'Done']) === 'Waits for approval', 'the run stops and waits for approval');
     expect(inSshd('test -e /tmp/e2e-auto && echo yes || echo no') === 'no', 'nothing ran before the approval');
+    if (mailOn) {
+      const [note] = await mailsAbout(page, `${tag}-change: run `);
+      expect(note && note.subject.endsWith('waits for your approval') && note.text.includes('    touch /tmp/e2e-auto'), 'a run that waits mails the call it waits for');
+    }
     const waitingRun = page.url();
     await page.goto(base + '/Automations');
     expect(await page.locator('.mat-nav__badge--warn').count() > 0, 'the menu shows that a run waits');
@@ -300,6 +335,10 @@ async function layoutOk(page, label) {
     await Promise.all([page.waitForLoadState('networkidle'), page.click('button[formaction*="handler=Decide"][value="true"]')]);
     expect(await runEnds(['Done', 'Failed']) === 'Done', 'after the approval the run goes on and ends');
     expect(inSshd('test -e /tmp/e2e-auto && echo yes || echo no') === 'yes', 'the approved command ran on the server');
+    if (mailOn) {
+      await page.waitForTimeout(1500);
+      expect(sentMail().filter(m => m.subject.includes(`${tag}-change: `)).length === 1, 'only problems: the run that then ends well mails nothing more');
+    }
     const automationRun = new URL(page.url()).pathname + new URL(page.url()).search;
     agentPages.push('/Automations', `/Automations/Edit?id=${automationId}`, '/Automations/Edit?template=audit', '/Automations/Runs', automationRun);
     agentPages.push('/Agents', `/Agents/Edit?id=${agentId}`, '/Credentials', `/Credentials/Edit?id=${credentialId}`, '/Agents/Runs', runHref, `/Chat?c=${conversation}`);

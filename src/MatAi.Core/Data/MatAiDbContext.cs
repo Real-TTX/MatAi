@@ -306,6 +306,8 @@ public class MatAiDbContext : DbContext
             e.Property(x => x.TimeZone).HasMaxLength(100).IsRequired();
             e.Property(x => x.WebhookTokenHash).HasMaxLength(128);
             e.Property(x => x.WebhookTokenHint).HasMaxLength(32);
+            e.Property(x => x.MailWhen).HasConversion<int>();
+            e.Property(x => x.MailTo).HasMaxLength(2600);
             e.HasIndex(x => x.Name).IsUnique().HasFilter("\"UpdateState\" <> 0");
             e.HasIndex(x => x.NextRunUtc);
             e.HasOne(x => x.Agent).WithMany().HasForeignKey(x => x.AgentId).OnDelete(DeleteBehavior.Restrict);
@@ -321,6 +323,8 @@ public class MatAiDbContext : DbContext
             e.Property(x => x.Input).HasMaxLength(16000);
             e.Property(x => x.Result).HasMaxLength(20000);
             e.Property(x => x.Error).HasMaxLength(1000);
+            e.Property(x => x.MailedTo).HasMaxLength(2600);
+            e.Property(x => x.MailError).HasMaxLength(1000);
             e.HasIndex(x => new { x.AutomationId, x.CreateDate });
             e.HasIndex(x => x.Status);
         });

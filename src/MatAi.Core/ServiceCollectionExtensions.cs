@@ -6,6 +6,7 @@ using MatAi.Core.Chat;
 using MatAi.Core.Configuration;
 using MatAi.Core.Data;
 using MatAi.Core.Gateway;
+using MatAi.Core.Mail;
 using MatAi.Core.Maintenance;
 using MatAi.Core.Providers;
 using MatAi.Core.Security;
@@ -43,6 +44,10 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<ISshRunner, SshNetRunner>();
         services.TryAddSingleton<IMcpConnector, McpConnector>();
         services.AddSingleton<HttpToolRunner>();
+
+        // The mail (the reports of the automations) through MatSMTP: the host registers a MailServer when MATSMTP_* is set; without one nothing is sent.
+        services.TryAddSingleton(new PublicAddress(null));
+        services.TryAddSingleton<IMailSender>(sp => new SmtpMailSender(sp.GetService<MailServer>(), sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SmtpMailSender>>()));
 
         services.AddScoped<DatabaseService>();
         services.AddScoped<UserService>();

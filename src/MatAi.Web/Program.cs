@@ -42,6 +42,16 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserAccessor, HttpCurrentUserAccessor>();
 builder.Services.AddSingleton<SetupState>();
 builder.Services.AddSingleton<MatAi.Web.Support.Toolkit>();
+
+// The mail through MatSMTP (the binding mail.smtp: MATSMTP_*, MatOS sets them) and the public address MatOS gives (MAT_PUBLIC_URL), for the links in the mail.
+var smtp = MatSmtpSettings.From(builder.Configuration);
+if (smtp.IsConfigured)
+{
+    builder.Services.AddSingleton(new MatAi.Core.Mail.MailServer(smtp.Host!, smtp.Port, smtp.Username, smtp.Password, smtp.FromAddress ?? "matai@" + smtp.Host,
+        smtp.UseTls ? MatAi.Core.Mail.MailSecurity.Tls : smtp.UseStartTls ? MatAi.Core.Mail.MailSecurity.StartTls : MatAi.Core.Mail.MailSecurity.None));
+}
+
+builder.Services.AddSingleton(PublicAddress.From(builder.Configuration[MatPlatformSettings.PublicUrlVariable]));
 builder.Services.AddMatAiCore();
 builder.Services.AddMatAiRateLimits(builder.Configuration);
 builder.Services.AddAntiforgery(options => options.HeaderName = "RequestVerificationToken");

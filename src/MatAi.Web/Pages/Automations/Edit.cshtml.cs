@@ -5,6 +5,7 @@ using MatAi.Core.Agents;
 using MatAi.Core.Automations;
 using MatAi.Core.Configuration;
 using MatAi.Core.Entities;
+using MatAi.Core.Users;
 using MatAi.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -21,14 +22,21 @@ public class EditModel : PageModel
     private readonly AgentService _agents;
     private readonly SystemConfigService _config;
     private readonly ActivityService _activity;
+    private readonly UserService _users;
 
-    public EditModel(AutomationService automations, AgentService agents, SystemConfigService config, ActivityService activity)
+    public EditModel(AutomationService automations, AgentService agents, SystemConfigService config, ActivityService activity, UserService users)
     {
         _automations = automations;
         _agents = agents;
         _config = config;
         _activity = activity;
+        _users = users;
     }
+
+    /// <summary>Can MatAi mail (MatSMTP is connected), and where the mail goes.</summary>
+    public bool CanMail => _automations.CanMail;
+
+    public string? MailRoute => _automations.MailRoute;
 
     [BindProperty(SupportsGet = true, Name = "id")]
     public long? Id { get; set; }
@@ -82,6 +90,11 @@ public class EditModel : PageModel
         public bool WebhookEnabled { get; set; }
 
         public int TokenBudget { get; set; } = 50_000;
+
+        public AutomationMail MailWhen { get; set; } = AutomationMail.Off;
+
+        [StringLength(2600)]
+        public string? MailTo { get; set; }
     }
 
     public async Task<IActionResult> OnGetAsync()
@@ -95,6 +108,13 @@ public class EditModel : PageModel
                 var audit = AutomationTemplates.Audit(AgentOptions.FirstOrDefault()?.Id ?? 0, Input.TimeZone ?? "UTC");
                 Input = From(audit);
                 Input.AgentId = AgentOptions.FirstOrDefault()?.Id;
+            }
+
+            // A new automation mails its report to the person who makes it, once MatAi can mail.
+            if (CanMail && await _users.FindAsync(User.GetUserId() ?? 0, HttpContext.RequestAborted) is { Email: { Length: > 0 } email } && MatAi.Core.Mail.MailAddresses.IsAddress(email))
+            {
+                Input.MailWhen = AutomationMail.EveryRun;
+                Input.MailTo = email;
             }
 
             return Page();
@@ -118,6 +138,8 @@ public class EditModel : PageModel
             TimeZone = Current.TimeZone,
             WebhookEnabled = Current.WebhookEnabled,
             TokenBudget = Current.TokenBudget,
+            MailWhen = Current.MailWhen,
+            MailTo = Current.MailTo,
         };
         return Page();
     }
@@ -142,7 +164,7 @@ public class EditModel : PageModel
         }
 
         var input = new AutomationInput(Input.Name, Input.AgentId ?? 0, Input.Task, Input.Enabled, Input.Trigger, Input.EveryMinutes, atMinute, Input.OnDay,
-            Input.TimeZone, Input.WebhookEnabled, Input.TokenBudget);
+            Input.TimeZone, Input.WebhookEnabled, Input.TokenBudget, Input.MailTo, Input.MailWhen);
         var (automation, errors) = await _automations.SaveAsync(Id, input, User.GetUserId()!.Value, HttpContext.RequestAborted);
         if (automation is null)
         {
@@ -204,6 +226,8 @@ public class EditModel : PageModel
         TimeZone = input.TimeZone,
         WebhookEnabled = input.WebhookEnabled,
         TokenBudget = input.TokenBudget,
+        MailWhen = input.MailWhen,
+        MailTo = input.MailTo,
     };
 
     private async Task PrepareAsync()

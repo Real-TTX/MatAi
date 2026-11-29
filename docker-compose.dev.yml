@@ -26,6 +26,16 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       # The key of the engine API (and of the platform API), for trying /api/v1 and /api/state with curl.
       MATAI_API_KEY: ${MATAI_API_KEY:-dev-key}
+      # The mail of the automations (the binding mail.smtp; MatOS sets these). Empty: no mail. The browser check points them at the SMTP server of its stub:
+      #   MATSMTP_HOST=ollama MATSMTP_PORT=2025 MATSMTP_USERNAME=matai MATSMTP_PASSWORD=x MATSMTP_FROM=matai@example.test
+      MATSMTP_HOST: ${MATSMTP_HOST:-}
+      MATSMTP_PORT: ${MATSMTP_PORT:-}
+      MATSMTP_USERNAME: ${MATSMTP_USERNAME:-}
+      MATSMTP_PASSWORD: ${MATSMTP_PASSWORD:-}
+      MATSMTP_FROM: ${MATSMTP_FROM:-}
+      MATSMTP_TLS: ${MATSMTP_TLS:-}
+      # The public address MatOS gives (the links of the mail).
+      MAT_PUBLIC_URL: ${MAT_PUBLIC_URL:-}
     volumes:
       - matai-data:/data
 

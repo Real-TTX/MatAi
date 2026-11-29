@@ -147,7 +147,7 @@ PUT /api/bindings/ai.openai/matcms        X-Api-Key: <MAT_API_KEY>
 MatOS's broker (`BindingBroker`) is generic, so no MatAi code is needed there; what the MatOS repository needs is data and words:
 
 1. **The catalog entry `matai.yml`**: web port **2310** (`ui.port`, `hostPort`; 2301 is MatNote's), the variables as now (`MATAI_API_KEY`, `MATAI_ADMIN_PASSWORD`,
-   `MAT_API_KEY`, the `MATIDENTITY_*` of `identity.oidc`), `state` from `preview` to `beta` once the image `ghcr.io/real-ttx/matai` is published. MatAi's own
+   `MAT_API_KEY`, the `MATIDENTITY_*` of `identity.oidc`, the `MATSMTP_*` of `mail.smtp` for the reports of the automations, `MAT_PUBLIC_URL` for their links), `state` from `preview` to `beta` once the image `ghcr.io/real-ttx/matai` is published. MatAi's own
    `/api` says `provides: ai.openai`, so the broker finds it without a word in the entry.
 2. **Consumers**: an app that wants AI names `consumes: - capability: ai.openai` (optional: true, `params: { model: fast }` when it wants another virtual model)
    in its catalog entry or its `/api`; it reads `MATAI_URL`, `MATAI_KEY`, `MATAI_MODEL` and works without them.
@@ -225,9 +225,15 @@ An automation is an agent with a **task** and no person in the chat (`Core/Autom
   on it, it can run commands); anything else still stops the run.
 - **The template** *Weekly security audit* (`?template=audit`): Mondays at 06:00, a task that asks for updates, listening ports, the SSH settings, failed logins
   and sudo use, login users, set-uid and world-writable files, disk space, containers and the firewall, read-only, with a report per server, most urgent first.
-- Runs are kept like the tool log (a year, `MaintenanceWorker`; a waiting one stays).
+- **The report by mail** (since 2026-11-29): an automation mails *after every run* or *only when a run fails, runs out or waits*, to up to ten addresses
+  (a new one: its maker's, once MatAi can mail). The mail (`AutomationReport`, pure, unit-tested) is plain text: the state, the times in the automation's time
+  zone, tokens and tool calls, the call a waiting run waits for (and why), the report (Markdown, as it is), and the link to the run's page (the setting *Public
+  address*, else `MAT_PUBLIC_URL` that MatOS gives). A run a person stopped mails nothing. It goes out through **MatSMTP**: MatAi consumes `mail.smtp`
+  (optional, its `/api` says so), MatOS binds it as for every mail app (a relay user, `MATSMTP_*`, the sender `matai@<domain>`); `Core/Mail` sends with
+  MailKit, one connection per mail, 15 s a step. A mail that does not go out never fails the run: the run says why (*Not mailed: …*), and its page has *Mail the
+  report* / *Mail it again*. Without MatSMTP the form says so and the report stays on the run's page.
 
-Later: a run's report by **mail** (MatAi does not consume `mail.smtp` yet), an agent outside MatAi (Hermes, an OpenClaw-style bot) is a **client** like an app
+Later: an agent outside MatAi (Hermes, an OpenClaw-style bot) is a **client** like an app
 (`MATAI_URL` and its own key; every limit and policy apply), and a capability `ai.tools` through which MatOS binds the MCP tools of an app without a typed token.
 
 ## The platform contract and the engine API

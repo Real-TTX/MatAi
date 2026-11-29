@@ -1,6 +1,7 @@
 // A fake OpenAI-compatible server for the browser checks and the screenshots: it answers /v1/models, /v1/chat/completions (also as a stream) and /v1/embeddings
 // with made-up text, so no real provider and no real key is ever used. Offered tools (an agent of MatAi), it calls them: "run: <command>" calls ssh_exec on the
-// first server, "read: <path>" ssh_read_file; after a tool result it answers with the result's last line. Run on MatAi's dev network with the alias "ollama":
+// first server, "read: <path>" ssh_read_file; after a tool result it answers with the result's last line. It also stands in for MatSMTP (an SMTP server on
+// 2025 that keeps the mail, GET /mail lists it; see the end). Run on MatAi's dev network with the alias "ollama":
 //   docker run -d --name matai-dev-stub --network matai-dev_default --network-alias ollama -v <this folder>:/stub:ro node:22-alpine node /stub/server.js
 const http = require('http');
 
@@ -49,6 +50,9 @@ http.createServer((req, res) => {
     if (req.method === 'GET' && path === '/v1/models') {
       return json(res, 200, { object: 'list', data: models.map(id => ({ id, object: 'model', owned_by: 'stub' })) });
     }
+    if (req.method === 'GET' && path === '/mail') {
+      return json(res, 200, mails); // what the SMTP server below kept
+    }
     let body = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { return json(res, 400, { error: { message: 'Not JSON.' } }); }
     if (req.method === 'POST' && path === '/v1/embeddings') {
@@ -81,3 +85,75 @@ http.createServer((req, res) => {
     json(res, 404, { error: { message: `No ${req.method} ${path} here.` } });
   });
 }).listen(port, () => console.log(`stub on ${port}`));
+
+// ------------------------------------------------------------------ the mail
+// A stand-in for MatSMTP: an SMTP server on SMTP_PORT (default 2025, MatSMTP's port in the network) without TLS that takes AUTH PLAIN and LOGIN and keeps every
+// mail, which GET /mail on the HTTP port lists ({ user, from, to, subject, text }, the newest last; the text decoded from quoted-printable). Nothing is delivered.
+const net = require('net');
+const smtpPort = Number(process.env.SMTP_PORT || 2025);
+
+function decodeQp(text) {
+  const bytes = [];
+  const soft = text.replace(/=\r?\n/g, '');
+  for (let i = 0; i < soft.length; i++) {
+    if (soft[i] === '=' && /^[0-9A-F]{2}$/i.test(soft.substr(i + 1, 2))) { bytes.push(parseInt(soft.substr(i + 1, 2), 16)); i += 2; } else { bytes.push(...Buffer.from(soft[i], 'utf8')); }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+function parseMail(raw) {
+  const split = raw.indexOf('\r\n\r\n');
+  const head = split < 0 ? raw : raw.slice(0, split);
+  let body = split < 0 ? '' : raw.slice(split + 4);
+  const header = name => ((new RegExp('^' + name + ':\\s*(.*(?:\\r\\n[ \\t].*)*)', 'mi').exec(head) || [])[1] || '').replace(/\r\n[ \t]/g, ' ').trim();
+  const encoding = header('Content-Transfer-Encoding').toLowerCase();
+  if (encoding === 'quoted-printable') { body = decodeQp(body); } else if (encoding === 'base64') { body = Buffer.from(body.replace(/\s/g, ''), 'base64').toString('utf8'); }
+  return { subject: header('Subject'), text: body.replace(/\r\n/g, '\n') };
+}
+
+const mails = [];
+net.createServer(socket => {
+  let buffer = '', data = null, user = null, auth = null, from = null, to = [];
+  const say = line => socket.write(line + '\r\n');
+  say('220 stub ESMTP');
+  socket.on('data', chunk => {
+    buffer += chunk.toString('utf8');
+    let at;
+    while ((at = buffer.indexOf('\r\n')) >= 0) {
+      const line = buffer.slice(0, at);
+      buffer = buffer.slice(at + 2);
+      if (data !== null) {
+        if (line === '.') {
+          mails.push({ user, from, to, ...parseMail(data.join('\r\n')) });
+          data = null; from = null; to = [];
+          say('250 2.0.0 kept');
+        } else { data.push(line.startsWith('..') ? line.slice(1) : line); }
+        continue;
+      }
+      if (auth === 'plain') { user = Buffer.from(line, 'base64').toString('utf8').split(String.fromCharCode(0))[1] || null; auth = null; say('235 2.7.0 ok'); continue; }
+      if (auth === 'login-user') { user = Buffer.from(line, 'base64').toString('utf8'); auth = 'login-pass'; say('334 UGFzc3dvcmQ6'); continue; }
+      if (auth === 'login-pass') { auth = null; say('235 2.7.0 ok'); continue; }
+      const [verb, ...rest] = line.split(' ');
+      switch (verb.toUpperCase()) {
+        case 'EHLO': say('250-stub'); say('250-AUTH PLAIN LOGIN'); say('250 8BITMIME'); break;
+        case 'HELO': say('250 stub'); break;
+        case 'AUTH': {
+          const mechanism = (rest[0] || '').toUpperCase();
+          if (mechanism === 'PLAIN' && rest[1]) { user = Buffer.from(rest[1], 'base64').toString('utf8').split(String.fromCharCode(0))[1] || null; say('235 2.7.0 ok'); }
+          else if (mechanism === 'PLAIN') { auth = 'plain'; say('334 '); }
+          else if (mechanism === 'LOGIN') { auth = 'login-user'; say('334 VXNlcm5hbWU6'); }
+          else { say('504 5.5.4 unknown mechanism'); }
+          break;
+        }
+        case 'MAIL': from = (/<([^>]*)>/.exec(line) || [])[1] || ''; say('250 2.1.0 ok'); break;
+        case 'RCPT': to.push((/<([^>]*)>/.exec(line) || [])[1] || ''); say('250 2.1.5 ok'); break;
+        case 'DATA': data = []; say('354 end with .'); break;
+        case 'RSET': from = null; to = []; say('250 ok'); break;
+        case 'NOOP': say('250 ok'); break;
+        case 'QUIT': say('221 bye'); socket.end(); break;
+        default: say('502 5.5.2 not here');
+      }
+    }
+  });
+  socket.on('error', () => {});
+}).listen(smtpPort, () => console.log(`smtp on ${smtpPort}`));

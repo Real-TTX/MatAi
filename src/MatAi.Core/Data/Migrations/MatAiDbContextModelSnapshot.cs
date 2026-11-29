@@ -319,6 +319,13 @@ namespace MatAi.Core.Data.Migrations
                     b.Property<DateTime?>("LastRunUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("MailTo")
+                        .HasMaxLength(2600)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("MailWhen")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -417,6 +424,17 @@ namespace MatAi.Core.Data.Migrations
 
                     b.Property<string>("Input")
                         .HasMaxLength(16000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MailError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MailedTo")
+                        .HasMaxLength(2600)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("MailedUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Result")

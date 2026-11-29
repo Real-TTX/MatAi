@@ -75,11 +75,12 @@ public class AiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(Environment);
-        // The tools of the agents reach no server: SSH and MCP are fakes that record what they were asked.
+        // The tools of the agents and the mail reach no server: SSH, MCP and the mail are fakes that record what they were asked.
         builder.ConfigureTestServices(services =>
         {
             services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Agents.ISshRunner>(FakeSsh.Instance));
             services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Agents.IMcpConnector>(FakeMcp.Instance));
+            services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Mail.IMailSender>(FakeMail.Instance));
         });
         if (Authority is not { } authority)
         {

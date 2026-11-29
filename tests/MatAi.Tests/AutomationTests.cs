@@ -225,9 +225,92 @@ public sealed class AutomationTests
         Assert.NotEqual(HttpStatusCode.OK, (await user.GetAsync("/Automations")).StatusCode);
     }
 
+    [Fact]
+    public async Task The_report_is_mailed_after_a_run_the_run_says_where_it_went_and_its_page_mails_it_again()
+    {
+        var to = AiFactory.Tag() + "@example.test";
+        var (automation, _) = await SetupAsync("run: uptime", allowed: "uptime", mail: AutomationMail.EveryRun, mailTo: to);
+
+        var done = await UntilAsync((await StartAsync(automation.Id)).Id, r => r.MailedUtc is not null || r.MailError is not null);
+
+        Assert.Equal(AutomationRunStatus.Done, done.Status);
+        Assert.Null(done.MailError);
+        Assert.Equal(to, done.MailedTo);
+        var mail = Assert.Single(FakeMail.Instance.To(to));
+        Assert.EndsWith($"] {automation.Name}: the report of run {done.Id}", mail.Subject, StringComparison.Ordinal);
+        Assert.Contains("Report\n------\n\ndone: exit code 0", mail.Text, StringComparison.Ordinal);
+        Assert.Contains("1 tool call", mail.Text, StringComparison.Ordinal);
+
+        var admin = await _site.AdminAsync();
+        var page = await admin.GetStringAsync("/Automations/Run?id=" + done.Id);
+        Assert.Contains(to, page, StringComparison.Ordinal);
+        Assert.Contains("Mail it again", page, StringComparison.Ordinal);
+        var again = await AiFactory.PostFormAsync(admin, $"/Automations/Run?id={done.Id}", new(), $"/Automations/Run?id={done.Id}&handler=Mail");
+        Assert.Equal(HttpStatusCode.Redirect, again.StatusCode);
+        Assert.Equal(2, FakeMail.Instance.To(to).Count);
+    }
+
+    [Fact]
+    public async Task Only_problems_mails_a_run_that_waits_with_the_call_but_not_the_run_that_then_ends_well()
+    {
+        var to = AiFactory.Tag() + "@example.test";
+        var (automation, _) = await SetupAsync("run: systemctl restart nginx", mail: AutomationMail.Problems, mailTo: to);
+        var run = await StartAsync(automation.Id);
+
+        var waiting = await UntilAsync(run.Id, r => r.Status == AutomationRunStatus.Waiting && r.MailedUtc is not null);
+
+        var mail = Assert.Single(FakeMail.Instance.To(to));
+        Assert.EndsWith($"run {run.Id} waits for your approval", mail.Subject, StringComparison.Ordinal);
+        Assert.Contains("wants to use ssh_exec on " + automation.Name, mail.Text, StringComparison.Ordinal);
+        Assert.Contains("\n    systemctl restart nginx\n", mail.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Report\n", mail.Text, StringComparison.Ordinal);
+
+        var toolRunId = await _site.WithScopeAsync(sp => sp.GetRequiredService<MatAiDbContext>().ToolRuns.Where(t => t.ConversationId == waiting.ConversationId).Select(t => t.Id).SingleAsync());
+        Assert.Null(await _site.WithScopeAsync(sp => sp.GetRequiredService<AutomationService>().DecideAsync(run.Id, toolRunId, approve: true, byUserId: 1)));
+        var done = await UntilAsync(run.Id, r => !r.IsOpen);
+
+        Assert.Equal(AutomationRunStatus.Done, done.Status);
+        Assert.Single(FakeMail.Instance.To(to));
+    }
+
+    [Fact]
+    public async Task A_refused_mail_never_fails_the_run_and_the_run_says_why()
+    {
+        var to = "refuse-" + AiFactory.Tag() + "@example.test";
+        var (automation, _) = await SetupAsync("run: uptime", allowed: "uptime", mail: AutomationMail.EveryRun, mailTo: to);
+
+        var done = await UntilAsync((await StartAsync(automation.Id)).Id, r => r.MailError is not null || r.MailedUtc is not null);
+
+        Assert.Equal(AutomationRunStatus.Done, done.Status);
+        Assert.Null(done.MailedUtc);
+        Assert.Equal("Not mailed: 5.7.1 Relaying denied", done.MailError);
+        Assert.Contains("Relaying denied", await (await _site.AdminAsync()).GetStringAsync("/Automations/Run?id=" + done.Id), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Mail_needs_good_addresses_and_a_new_automation_mails_its_maker()
+    {
+        var tag = AiFactory.Tag();
+        var agentId = (await SetupAsync("run: uptime")).Automation.AgentId;
+        async Task<List<(string Field, string Message)>> Check(AutomationMail when, string? to) => await _site.WithScopeAsync(sp => sp.GetRequiredService<AutomationService>()
+            .ValidateAsync(null, new AutomationInput(tag, agentId, "x", true, AutomationTrigger.Manual, null, null, null, "UTC", false, 50_000, to, when)));
+
+        Assert.Contains(await Check(AutomationMail.EveryRun, null), e => e.Field == "MailTo");
+        Assert.Contains(await Check(AutomationMail.Problems, "ops@example.test, not-an-address"), e => e.Field == "MailTo" && e.Message.Contains("not-an-address", StringComparison.Ordinal));
+        Assert.Contains(await Check(AutomationMail.EveryRun, "Ops <ops@example.test>"), e => e.Field == "MailTo");
+        Assert.Contains(await Check(AutomationMail.EveryRun, string.Join(",", Enumerable.Range(0, 11).Select(i => $"a{i}@example.test"))), e => e.Field == "MailTo");
+        Assert.DoesNotContain(await Check(AutomationMail.EveryRun, "ops@example.test; dev@example.test"), e => e.Field == "MailTo");
+        Assert.DoesNotContain(await Check(AutomationMail.Off, null), e => e.Field == "MailTo");
+
+        var form = await (await _site.AdminAsync()).GetStringAsync("/Automations/Edit");
+        Assert.Contains("value=\"" + DevAccount.Username + "\"", form, StringComparison.Ordinal);
+        Assert.Contains("Through MatSMTP (fake:2025)", form, StringComparison.Ordinal);
+    }
+
     // ------------------------------------------------------------------ helpers
 
-    private async Task<(Automation Automation, string Host)> SetupAsync(string task, string? allowed = null, int steps = 8, bool webhook = false, AutomationTrigger trigger = AutomationTrigger.Manual)
+    private async Task<(Automation Automation, string Host)> SetupAsync(string task, string? allowed = null, int steps = 8, bool webhook = false, AutomationTrigger trigger = AutomationTrigger.Manual,
+        AutomationMail mail = AutomationMail.Off, string? mailTo = null)
     {
         var tag = AiFactory.Tag();
         var host = tag + ".test";
@@ -241,7 +324,7 @@ public sealed class AutomationTests
             Assert.Empty(agentErrors);
             var adminId = await sp.GetRequiredService<MatAiDbContext>().Users.Where(u => u.Username == DevAccount.Username).Select(u => u.Id).SingleAsync();
             var (automation, errors) = await sp.GetRequiredService<AutomationService>().SaveAsync(null,
-                new AutomationInput(tag, agent!.Id, task, true, trigger, trigger == AutomationTrigger.Interval ? 60 : null, null, null, "UTC", webhook, 50_000), adminId);
+                new AutomationInput(tag, agent!.Id, task, true, trigger, trigger == AutomationTrigger.Interval ? 60 : null, null, null, "UTC", webhook, 50_000, mailTo, mail), adminId);
             Assert.True(automation is not null, string.Join(", ", errors.Select(e => e.Field + ": " + e.Message)));
             return (automation!, host);
         });

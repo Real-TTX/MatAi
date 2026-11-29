@@ -135,6 +135,31 @@
         </div>
     </section>
 
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Report by mail</h2></div>
+        <div class="mat-card__body mat-stack">
+            @if (!Model.CanMail)
+            {
+                <div class="mat-alert mat-alert--info" role="status">
+                    <icon name="info" />
+                    <div class="mat-alert__body">MatAi mails through MatSMTP, which MatOS connects once MatSMTP is installed. Until then the report is only on the run's page.</div>
+                </div>
+            }
+            <mat-field label="Mail" asp-for="Input.MailWhen" hint="@(Model.MailRoute ?? "The report, the times and the tokens of the run, and a link to its page.")">
+                <select asp-for="Input.MailWhen" class="mat-select">
+                    <option value="Off" selected="@(Model.Input.MailWhen == AutomationMail.Off)">Don't mail</option>
+                    <option value="EveryRun" selected="@(Model.Input.MailWhen == AutomationMail.EveryRun)">After every run, and when one waits for approval</option>
+                    <option value="Problems" selected="@(Model.Input.MailWhen == AutomationMail.Problems)">Only when a run fails, runs out, or waits for approval</option>
+                </select>
+            </mat-field>
+            <div data-show-if="#Input_MailWhen" data-show-value="EveryRun,Problems">
+                <mat-field label="To" asp-for="Input.MailTo" required="true" hint="@($"One or more addresses, separated by commas (at most {MatAi.Core.Mail.MailAddresses.Max}).")">
+                    <input asp-for="Input.MailTo" class="mat-input" maxlength="2600" autocomplete="off" inputmode="email" placeholder="admin@example.com" required data-msg-required="Please enter at least one address." />
+                </mat-field>
+            </div>
+        </div>
+    </section>
+
     <div class="mat-btn-row">
         <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
         <a href="/Automations" class="mat-btn mat-btn--secondary"><icon name="back" /><span>Back</span></a>

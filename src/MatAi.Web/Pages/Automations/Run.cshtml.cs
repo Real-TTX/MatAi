@@ -36,6 +36,12 @@ public class RunModel : PageModel
 
     public ToolRun? Waiting { get; private set; }
 
+    /// <summary>The run's automation (gone when it was deleted).</summary>
+    public Automation? Automation { get; private set; }
+
+    /// <summary>Mail the report from this page: MatSMTP is connected, the automation has addresses, the run is not going.</summary>
+    public bool CanMail => _automations.CanMail && Automation is { MailTo.Length: > 0 } && Current is { Status: not (AutomationRunStatus.Queued or AutomationRunStatus.Running) };
+
     public async Task<IActionResult> OnGetAsync()
     {
         Current = await _automations.RunAsync(Id, HttpContext.RequestAborted);
@@ -44,6 +50,7 @@ public class RunModel : PageModel
             return NotFound();
         }
 
+        Automation = await _automations.FindAsync(Current.AutomationId, HttpContext.RequestAborted);
         if (Current.ConversationId is { } conversationId)
         {
             Conversation = await _automations.TranscriptAsync(Current, HttpContext.RequestAborted);
@@ -64,6 +71,15 @@ public class RunModel : PageModel
         }
 
         TempData["StatusMessage"] = error ?? (approve ? "Approved: the call runs and the run goes on." : "Denied: the run goes on without it.");
+        TempData["IsError"] = error is not null;
+        return RedirectToPage(new { id = Id });
+    }
+
+    public async Task<IActionResult> OnPostMailAsync()
+    {
+        var error = await _automations.MailAsync(Id, HttpContext.RequestAborted);
+        var run = await _automations.RunAsync(Id, HttpContext.RequestAborted);
+        TempData["StatusMessage"] = error ?? $"Mailed to {run?.MailedTo}.";
         TempData["IsError"] = error is not null;
         return RedirectToPage(new { id = Id });
     }

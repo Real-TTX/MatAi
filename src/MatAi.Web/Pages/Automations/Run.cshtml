@@ -28,7 +28,12 @@
             @if (r.EndedUtc is { } e) { <span>Ended</span><strong>@Format.DateTimeLocal(e)</strong> }
             <span>Tokens</span><strong>@r.Tokens.ToString("N0")</strong>
             <span>Tool calls</span><strong>@Model.Runs.Count</strong>
+            @if (r.MailedUtc is { } mailed)
+            {
+                <span>Mailed</span><strong>@Format.DateTimeLocal(mailed) to @r.MailedTo</strong>
+            }
         </div>
+        @if (r.MailError is { } mailError) { <div class="mat-alert mat-alert--warning" role="status"><icon name="mail" /><div class="mat-alert__body">@mailError</div></div> }
         @if (r.Error is { } error) { <div class="mat-alert mat-alert--danger" role="alert"><icon name="alert" /><div class="mat-alert__body">@error</div></div> }
         @if (r.Input is { } input)
         {
@@ -108,6 +113,12 @@
     {
         <form method="post">
             <button type="submit" class="mat-btn mat-btn--secondary" asp-page-handler="Again" asp-route-id="@r.Id"><icon name="refresh" /><span>Run again</span></button>
+        </form>
+    }
+    @if (Model.CanMail)
+    {
+        <form method="post">
+            <button type="submit" class="mat-btn mat-btn--secondary" asp-page-handler="Mail" asp-route-id="@r.Id"><icon name="mail" /><span>@(r.MailedUtc is null ? "Mail the report" : "Mail it again")</span></button>
         </form>
     }
     @if (r.Status is MatAi.Core.Entities.AutomationRunStatus.Waiting or MatAi.Core.Entities.AutomationRunStatus.Queued)

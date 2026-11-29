@@ -77,7 +77,8 @@ gives every app its own relay user.
   own token; the body is the run's input – another app's message, a monitor's alert) or by hand. One run at a time, a **token budget** per run; a call that
   needs an approval **stops the run** until an administrator approves or denies it on the run's page (a badge in the menu); nothing retries by itself. Every run
   has its report and its steps. A template: the **weekly security audit** of every server the agent has an SSH key for (updates, open ports, SSH settings,
-  failed logins, sudo, set-uid files, disk, containers, firewall), with the read-only commands it needs for the agent's list
+  failed logins, sudo, set-uid files, disk, containers, firewall), with the read-only commands it needs for the agent's list. The **report by mail** through
+  MatSMTP: after every run, or only when a run fails, runs out or waits for approval (then with the call it waits for), with a link to the run
 - The **tool log**: every call, what ran where, for whom, who decided, the exit code, the output; kept a year
 
 **Public assistants**
@@ -252,7 +253,8 @@ docker compose -f docker-compose.dev.yml up -d --build    # the app on 2310 and 
 The rest is in *Settings* (also through the platform API): the name, the public address, the chat and the assistants on or off, the model of new conversations,
 how long logged prompts (14 days) and the usage (13 months) are kept, how long MatAi waits for a provider before it tries the next (120 s), how long a sign-in lasts.
 
-MatAi sends no mail, so it has no `MATSMTP_*` variables.
+MatAi mails only the reports of the automations, through MatSMTP: MatOS sets `MATSMTP_HOST`, `MATSMTP_PORT`, `MATSMTP_USERNAME`, `MATSMTP_PASSWORD`,
+`MATSMTP_FROM` and `MATSMTP_TLS` (the binding `mail.smtp`), and `MAT_PUBLIC_URL` for the links in them. Without them nothing is mailed.
 
 ## How apps use MatAi
 
@@ -390,7 +392,8 @@ engine key is `dev-key`.
 | Routing policies (app, tag, model; send elsewhere or refuse), global, model and app instructions, client tags | ✅ |
 | Agents in the chat: a vault (SSH keys, passwords, API tokens, MCP servers), grants, SSH / HTTP / MCP tools, approve or deny, the tool log | ✅ (tested against a fake model and a real sshd) |
 | Automations: schedules (interval, daily, weekly in a time zone), webhook with a token, a budget per run, approval on the run's page, the weekly security audit | ✅ (tested against a fake model and a real sshd) |
-| A run's report by mail, agents outside MatAi as clients, `ai.tools` from MatOS | Planned: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#automations) |
+| A run's report by mail through MatSMTP (every run or only problems, the waiting call, the link; *Mail it again*) | ✅ (tested against an SMTP server of the browser check) |
+| Agents outside MatAi as clients, `ai.tools` from MatOS | Planned: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#automations) |
 | Signing in with a ChatGPT subscription | ✗ not built: there is no documented, permitted way for a server to use a ChatGPT subscription; use an API key |
 
 ## License

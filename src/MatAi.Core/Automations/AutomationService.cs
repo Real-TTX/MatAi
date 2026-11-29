@@ -3,8 +3,10 @@ using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using MatAi.Core.Agents;
 using MatAi.Core.Chat;
+using MatAi.Core.Configuration;
 using MatAi.Core.Data;
 using MatAi.Core.Entities;
+using MatAi.Core.Mail;
 using MatAi.Core.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -23,7 +25,9 @@ public sealed record AutomationInput(
     DayOfWeek? OnDay,
     string? TimeZone,
     bool WebhookEnabled,
-    int TokenBudget);
+    int TokenBudget,
+    string? MailTo = null,
+    AutomationMail MailWhen = AutomationMail.Off);
 
 /// <summary>Work for the worker: a run to start, or a decision about the call a run waits for.</summary>
 public sealed record AutomationWork(long RunId, long? ToolRunId = null, bool Approve = false, long? DecidedBy = null);
@@ -55,16 +59,29 @@ public sealed partial class AutomationService
     private readonly ConversationService _conversations;
     private readonly AgentRunner _runner;
     private readonly AutomationQueue _queue;
+    private readonly IMailSender _mail;
+    private readonly SystemConfigService _config;
+    private readonly PublicAddress _address;
     private readonly ILogger<AutomationService> _logger;
 
-    public AutomationService(MatAiDbContext db, ConversationService conversations, AgentRunner runner, AutomationQueue queue, ILogger<AutomationService> logger)
+    public AutomationService(MatAiDbContext db, ConversationService conversations, AgentRunner runner, AutomationQueue queue, IMailSender mail, SystemConfigService config,
+        PublicAddress address, ILogger<AutomationService> logger)
     {
         _db = db;
         _conversations = conversations;
         _runner = runner;
         _queue = queue;
+        _mail = mail;
+        _config = config;
+        _address = address;
         _logger = logger;
     }
+
+    /// <summary>Can MatAi send mail (is MatSMTP connected)?</summary>
+    public bool CanMail => _mail.IsConfigured;
+
+    /// <summary>Where the mail goes, for the page; null without MatSMTP.</summary>
+    public string? MailRoute => _mail.Describe();
 
     public Task<List<Automation>> ListAsync(CancellationToken ct = default)
         => _db.Automations.AsNoTracking().Include(a => a.Agent).OrderBy(a => a.Name).ToListAsync(ct);
@@ -147,6 +164,15 @@ public sealed partial class AutomationService
             errors.Add(("TokenBudget", $"From {MinBudget:N0} to {MaxBudget:N0} tokens."));
         }
 
+        if (!Enum.IsDefined(input.MailWhen))
+        {
+            errors.Add(("MailWhen", "Choose when the report is mailed."));
+        }
+        else if ((input.MailWhen != AutomationMail.Off || !string.IsNullOrWhiteSpace(input.MailTo)) && MailAddresses.Parse(input.MailTo).Error is { } mailError)
+        {
+            errors.Add(("MailTo", mailError));
+        }
+
         return errors;
     }
 
@@ -180,6 +206,8 @@ public sealed partial class AutomationService
         automation.TimeZone = string.IsNullOrWhiteSpace(input.TimeZone) ? "UTC" : input.TimeZone.Trim();
         automation.WebhookEnabled = input.WebhookEnabled;
         automation.TokenBudget = input.TokenBudget;
+        automation.MailWhen = input.MailWhen;
+        automation.MailTo = string.IsNullOrWhiteSpace(input.MailTo) ? null : MailAddresses.Join(MailAddresses.Parse(input.MailTo).Addresses);
         if (scheduleChanged)
         {
             automation.NextRunUtc = AutomationSchedule.Next(automation, DateTime.UtcNow);
@@ -327,14 +355,15 @@ public sealed partial class AutomationService
         var agent = automation is null ? null : await _db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Id == automation.AgentId, ct);
         if (automation is null || automation.UpdateState == UpdateState.Deleted || agent is null)
         {
-            await EndAsync(run, AutomationRunStatus.Failed, null, automation is null || automation.UpdateState == UpdateState.Deleted ? "The automation was deleted." : "Its agent was deleted.");
+            var gone = automation is null || automation.UpdateState == UpdateState.Deleted;
+            await EndAsync(run, AutomationRunStatus.Failed, null, gone ? "The automation was deleted." : "Its agent was deleted.", automation: gone ? null : automation);
             return;
         }
 
         var owner = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == automation.OwnerUserId, ct);
         if (owner is null)
         {
-            await EndAsync(run, AutomationRunStatus.Failed, null, "The administrator it acts for no longer exists.");
+            await EndAsync(run, AutomationRunStatus.Failed, null, "The administrator it acts for no longer exists.", automation: automation);
             return;
         }
 
@@ -371,7 +400,7 @@ public sealed partial class AutomationService
                 var toolRun = await _db.ToolRuns.AsNoTracking().FirstOrDefaultAsync(t => t.Id == toolRunId, ct);
                 if (toolRun is null)
                 {
-                    await EndAsync(run, AutomationRunStatus.Failed, null, "The step to decide is gone.", options.Used);
+                    await EndAsync(run, AutomationRunStatus.Failed, null, "The step to decide is gone.", options.Used, automation);
                     return;
                 }
 
@@ -402,7 +431,7 @@ public sealed partial class AutomationService
             _ when ct.IsCancellationRequested => AutomationRunStatus.Stopped,
             _ => AutomationRunStatus.Failed,
         };
-        await EndAsync(run, status, outcome.Text, status is AutomationRunStatus.Done or AutomationRunStatus.Waiting ? null : outcome.Error ?? "MatAi stopped while it ran.", options.Used);
+        await EndAsync(run, status, outcome.Text, status is AutomationRunStatus.Done or AutomationRunStatus.Waiting ? null : outcome.Error ?? "MatAi stopped while it ran.", options.Used, automation);
     }
 
     /// <summary>The schedule: every automation whose time has come starts once (its next time is planned at once, also when it is skipped).</summary>
@@ -482,7 +511,8 @@ public sealed partial class AutomationService
         _ => status.ToString(),
     };
 
-    private async Task EndAsync(AutomationRun run, AutomationRunStatus status, string? result, string? error, int tokens = 0)
+    /// <summary>Ends a run (or leaves it waiting) and mails its report when the automation says so.</summary>
+    private async Task EndAsync(AutomationRun run, AutomationRunStatus status, string? result, string? error, int tokens = 0, Automation? automation = null)
     {
         run.Status = status;
         run.Result = result is null ? run.Result : result.Length <= 20_000 ? result : result[..20_000];
@@ -490,6 +520,84 @@ public sealed partial class AutomationService
         run.Tokens = Math.Max(run.Tokens, tokens);
         run.EndedUtc = status == AutomationRunStatus.Waiting ? null : DateTime.UtcNow;
         await _db.SaveChangesAsync(CancellationToken.None);
+        if (automation is not null && AutomationReport.IsDue(automation.MailWhen, status))
+        {
+            await SendReportAsync(automation, run, MailAddresses.Split(automation.MailTo));
+        }
+    }
+
+    /// <summary>
+    /// Mails the report of a run again (a person asks on the run's page), to the automation's addresses; an error for the page, or null. A run that is still
+    /// going has no report yet.
+    /// </summary>
+    public async Task<string?> MailAsync(long runId, CancellationToken ct = default)
+    {
+        var run = await _db.AutomationRuns.FirstOrDefaultAsync(r => r.Id == runId, ct);
+        if (run is null)
+        {
+            return "The run does not exist.";
+        }
+
+        if (run.Status is AutomationRunStatus.Queued or AutomationRunStatus.Running)
+        {
+            return "The run is still going; its report follows when it ends.";
+        }
+
+        var automation = await _db.Automations.AsNoTracking().FirstOrDefaultAsync(a => a.Id == run.AutomationId, ct);
+        if (automation is null)
+        {
+            return "The automation no longer exists.";
+        }
+
+        var to = MailAddresses.Split(automation.MailTo);
+        if (to.Count == 0)
+        {
+            return "Enter the addresses for its mail on the automation first.";
+        }
+
+        return await SendReportAsync(automation, run, to) ? null : run.MailError;
+    }
+
+    /// <summary>Sends the mail of a run and notes on the run when and where it went, or why it did not; never throws (a run never fails because of its mail).</summary>
+    private async Task<bool> SendReportAsync(Automation automation, AutomationRun run, IReadOnlyList<string> to)
+    {
+        try
+        {
+            if (!_mail.IsConfigured)
+            {
+                run.MailError = "Not mailed: MatSMTP is not connected (MatOS connects it once MatSMTP is installed).";
+                return false;
+            }
+
+            if (to.Count == 0)
+            {
+                run.MailError = "Not mailed: the automation has no address for its mail.";
+                return false;
+            }
+
+            var config = await _config.GetAsync(CancellationToken.None);
+            var calls = run.ConversationId is { } conversation ? await _db.ToolRuns.CountAsync(t => t.ConversationId == conversation, CancellationToken.None) : 0;
+            var waiting = run.Status == AutomationRunStatus.Waiting && run.ConversationId is { } c
+                ? await _db.ToolRuns.AsNoTracking().Where(t => t.ConversationId == c && t.Status == ToolRunStatus.Waiting && t.DecidedUtc == null).OrderByDescending(t => t.Id).FirstOrDefaultAsync(CancellationToken.None)
+                : null;
+            var link = _address.Base(config) is { } address ? $"{address}/Automations/Run?id={run.Id}" : null;
+            await _mail.SendAsync(AutomationReport.Compose(config.InstanceName, automation, run, calls, waiting, link, to), CancellationToken.None);
+            run.MailedUtc = DateTime.UtcNow;
+            run.MailedTo = MailAddresses.Join(to);
+            run.MailError = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The mail of run {Run} of {Automation} did not go out", run.Id, automation.Name);
+            var message = "Not mailed: " + ex.Message;
+            run.MailError = message.Length <= 1000 ? message : message[..1000];
+            return false;
+        }
+        finally
+        {
+            await _db.SaveChangesAsync(CancellationToken.None);
+        }
     }
 
     /// <summary>What a turn said: its last text, whether it ended, waits, or stopped with an error (and its code).</summary>
