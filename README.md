@@ -69,9 +69,15 @@ gives every app its own relay user.
 - **Tools that run in MatAi**: `ssh_exec` (a command on a granted server), `ssh_read_file` (over SFTP, never through a shell), `http_request` (below the token's
   address; the token only in its header, no redirects), and the **tools of an MCP server** – so MatOS's MCP endpoint (apps, backups, updates) is a tool source
   with a personal access token in the vault. A **timeout** and an **output cap** per agent
-- **Confirm before a change**: a read runs (a file, an HTTP GET, an MCP tool that says it only reads); a command runs without asking only when it is one simple
-  command on the agent's **list of allowed commands** (`uptime`, `docker ps*`, `systemctl status *`), and one that changes something only when the list names it
-  exactly; a chained, piped or redirected command, a `DELETE`, a destructive MCP tool **always wait** – in the chat, **Approve and run** or **Deny**
+- **Confirm before a change**: a read runs (a file, an HTTP GET, an MCP tool that says it only reads); a command runs without asking only when it is on the
+  agent's **list of allowed commands** (`uptime`, `docker ps*`, `systemctl status *`), one that changes something only when the list names it exactly, a pipe or
+  chain only when every part is listed and none changes something; a redirection or substitution, a `DELETE`, a destructive MCP tool **always wait** – in the
+  chat, **Approve and run** or **Deny**
+- **Automations**: an agent with a task that runs **every N minutes, daily or weekly** (in a time zone), on its **webhook** (`POST /hooks/automations/{id}` with its
+  own token; the body is the run's input – another app's message, a monitor's alert) or by hand. One run at a time, a **token budget** per run; a call that
+  needs an approval **stops the run** until an administrator approves or denies it on the run's page (a badge in the menu); nothing retries by itself. Every run
+  has its report and its steps. A template: the **weekly security audit** of every server the agent has an SSH key for (updates, open ports, SSH settings,
+  failed logins, sudo, set-uid files, disk, containers, firewall), with the read-only commands it needs for the agent's list
 - The **tool log**: every call, what ran where, for whom, who decided, the exit code, the output; kept a year
 
 **Public assistants**
@@ -108,6 +114,14 @@ gives every app its own relay user.
 | An SSH key made in MatAi: only the public key is shown | An agent: its model, the credentials it may use, the commands that run without asking | On a phone |
 |---|---|---|
 | ![The public key of a new SSH key](docs/images/credential-key.png) | ![The editor of an agent](docs/images/agent-edit.png) | ![The approval on a phone](docs/images/mobile-agent.png) |
+
+### Automations
+
+![The automations: the weekly security audit is done, a restart waits for approval](docs/images/automations.png)
+
+| A run that waits: Approve and run, or Deny | The weekly security audit from its template | On a phone |
+|---|---|---|
+| ![A run of an automation that waits for approval](docs/images/automation-waiting.png) | ![The template of the weekly security audit](docs/images/automation-audit.png) | ![The approval on a phone](docs/images/mobile-automation.png) |
 
 ### Profiles and virtual models
 
@@ -272,6 +286,8 @@ var client = new OpenAI.Chat.ChatClient(Environment.GetEnvironmentVariable("MATA
   `insufficient_quota`, `502 upstream_error` when every provider of the route failed, `503 model_not_configured` for a model without a route.
 - The answer names the virtual model as `model`; the header `X-MatAi-Route` says which profile and real model answered, `X-MatAi-Policy` which routing policy
   sent the request elsewhere (`<name>; model=<virtual model>`).
+- **An automation's webhook** starts a run from anywhere: `curl -X POST https://ai.example.com/hooks/automations/3 -H "Authorization: Bearer mah-…" -d '{"input": "disk on web-1 is 95% full"}'`
+  answers `202` with the run's id (the token is made on the automation's page and shown once).
 - **Tags** go along as `X-MatAi-Tags: private, eu-only` (small letters, digits, `.` `_` `-`; at most 16): a routing policy can match them. A policy that refuses
   answers `403 model_not_allowed` before any provider is asked.
 
@@ -317,7 +333,8 @@ password.
 ```
 /data
 ├─ matai.db               SQLite: people, sessions, profiles (keys encrypted), virtual models and routes, clients (keys hashed), usage, prompt logs,
-│                         prices, conversations, assistants, transcripts, credentials (secrets encrypted), agents and their grants, the tool log, activity
+│                         prices, conversations, assistants, transcripts, credentials (secrets encrypted), agents and their grants, the tool log,
+│                         automations (webhook tokens hashed) and their runs, activity
 ├─ config/system.json     JSON: the settings
 └─ dataprotection-keys/   the keys of Data Protection: cookies, the provider keys of the profiles, the secrets of the vault, TOTP secrets
 ```
@@ -372,7 +389,8 @@ engine key is `dev-key`.
 | Platform contract 2: `ai.openai` bindings, the Connections page; the engine API; sign-in through MatIdentity with back-channel logout | ✅ |
 | Routing policies (app, tag, model; send elsewhere or refuse), global, model and app instructions, client tags | ✅ |
 | Agents in the chat: a vault (SSH keys, passwords, API tokens, MCP servers), grants, SSH / HTTP / MCP tools, approve or deny, the tool log | ✅ (tested against a fake model and a real sshd) |
-| Automations (agents on a schedule, a webhook, a message of another app) | Planned: the design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#automations-later) |
+| Automations: schedules (interval, daily, weekly in a time zone), webhook with a token, a budget per run, approval on the run's page, the weekly security audit | ✅ (tested against a fake model and a real sshd) |
+| A run's report by mail, agents outside MatAi as clients, `ai.tools` from MatOS | Planned: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#automations) |
 | Signing in with a ChatGPT subscription | ✗ not built: there is no documented, permitted way for a server to use a ChatGPT subscription; use an API key |
 
 ## License

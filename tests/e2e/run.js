@@ -9,6 +9,8 @@
 // chat an allowed command runs by itself, a change waits and runs once approved, a denied one never runs; the host key is pinned, the tool log has every call:
 //   docker run -d --name matai-e2e-sshd --network matai-dev_default --network-alias sshd node:22-alpine sh -c "apk add --no-cache openssh >/dev/null && ssh-keygen -A
 //     && adduser -D -s /bin/sh deploy && sed -i 's/^deploy:!/deploy:*/' /etc/shadow && exec /usr/sbin/sshd -D -e"
+// The automations: one runs by hand and on its webhook (a token shown once) with the agent's allowed command, one stops at a change until it is approved on
+// the run's page; the audit's template and the run pages are checked like every page.
 // MATAI_E2E_SSHD names that container (default matai-e2e-sshd); "off" leaves the agents out. Remove the container afterwards.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
@@ -33,10 +35,11 @@ async function submit(page, selector = '.mat-btn-row button.mat-btn--primary') {
   if (errors.length) { problems.push(page.url() + ': ' + errors.join(' | ')); }
 }
 
-// A button with data-confirm opens the toolkit's dialog: its last button goes ahead.
+// A button with data-confirm opens the toolkit's dialog: its last button goes ahead; then the post and its redirect are waited for (a next goto would race them).
 async function confirmed(page, selector) {
   await page.click(selector);
-  await Promise.all([page.waitForLoadState('networkidle'), page.locator('dialog[open] .mat-dialog__foot button[value=ok], dialog[open] button[value=ok]').last().click()]);
+  await Promise.all([page.waitForEvent('framenavigated', { predicate: f => f === page.mainFrame() }), page.locator('dialog[open] .mat-dialog__foot button[value=ok], dialog[open] button[value=ok]').last().click()]);
+  await page.waitForLoadState('networkidle');
 }
 
 async function idOf(page, list, text) {
@@ -55,7 +58,7 @@ async function sweep(page) {
     await page.goto(new URL(await link.getAttribute('href'), base).href);
     await confirmed(page, 'form[action*="handler=Delete"] button');
   }
-  for (const list of ['Agents', 'Credentials', 'Policies', 'Clients', 'Models', 'Profiles']) {
+  for (const list of ['Automations', 'Agents', 'Credentials', 'Policies', 'Clients', 'Models', 'Profiles']) {
     for (let i = 0; i < 20; i++) {
       await page.goto(`${base}/${list}?q=e2e`);
       const edit = page.locator(`a[href*="/${list}/Edit?id="]`).first();
@@ -240,6 +243,65 @@ async function layoutOk(page, label) {
     const log = await page.locator('main').innerText();
     expect(log.includes('uptime') && log.includes('touch /tmp/e2e-approved') && log.includes('rm -f /tmp/e2e-approved'), 'the tool log has every call');
     const runHref = await page.locator('a[href*="/Agents/Run?id="]').first().getAttribute('href');
+
+    // Waits until the page of an automation's run (it loads itself again while the run is open) shows one of the states.
+    async function runEnds(states, timeout = 45000) {
+      const end = Date.now() + timeout;
+      while (Date.now() < end) {
+        const state = (await page.locator('.mat-card__head .mat-pill').first().innerText().catch(() => '')).trim();
+        if (states.includes(state)) { return state; }
+        await page.waitForTimeout(1000);
+        await page.reload({ waitUntil: 'networkidle' }).catch(() => {});
+      }
+      return null;
+    }
+
+    console.log('an automation: by hand, with its webhook');
+    await page.goto(base + '/Automations/Edit');
+    await page.fill('[name="Input.Name"]', `${tag}-check`);
+    await page.selectOption('[name="Input.AgentId"]', String(agentId));
+    await page.fill('[name="Input.Task"]', 'run: uptime');
+    await page.check('[name="Input.WebhookEnabled"]');
+    await submit(page);
+    expect(page.url().includes('/Automations/Edit?id='), 'with the webhook on it stays on its page for the token');
+    const automationId = Number(new URL(page.url()).searchParams.get('id'));
+    await confirmed(page, 'button[formaction*="handler=NewToken"]');
+    const call = await page.locator('#hook-curl').innerText();
+    const hookToken = (/Bearer (mah-\S+)"/.exec(call) || [])[1];
+    expect(hookToken, 'the token of the webhook is shown once, in a call to copy');
+    await page.goto(`${base}/Automations?q=${tag}`);
+    await Promise.all([page.waitForURL(/\/Automations\/Run\?id=/), page.click('button[formaction*="handler=Run"]')]);
+    expect(await runEnds(['Done', 'Failed']) === 'Done', 'the run by hand ends');
+    expect((await page.locator('main').innerText()).includes('load average'), 'its report has what the server said');
+    const hooked = await page.request.post(`${base}/hooks/automations/${automationId}`, { headers: { Authorization: `Bearer ${hookToken}` }, data: { input: 'from the browser check' } });
+    expect(hooked.status() === 202, `the webhook starts a run (${hooked.status()})`);
+    const wrong = await page.request.post(`${base}/hooks/automations/${automationId}`, { headers: { Authorization: 'Bearer mah-wrong' }, data: {} });
+    expect(wrong.status() === 401, 'a wrong token is refused');
+    const hookRun = (await hooked.json()).run;
+    await page.goto(`${base}/Automations/Run?id=${hookRun}`);
+    expect(await runEnds(['Done', 'Failed']) === 'Done', 'the run of the webhook ends');
+    expect((await page.locator('main').textContent()).includes('from the browser check'), 'the run shows what the webhook sent');
+
+    console.log('an automation that stops at a change until it is approved');
+    inSshd('rm -f /tmp/e2e-auto');
+    await page.goto(base + '/Automations/Edit');
+    await page.fill('[name="Input.Name"]', `${tag}-change`);
+    await page.selectOption('[name="Input.AgentId"]', String(agentId));
+    await page.fill('[name="Input.Task"]', 'run: touch /tmp/e2e-auto');
+    await submit(page);
+    await page.goto(`${base}/Automations?q=${tag}-change`);
+    await Promise.all([page.waitForURL(/\/Automations\/Run\?id=/), page.click('button[formaction*="handler=Run"]')]);
+    expect(await runEnds(['Waits for approval', 'Failed', 'Done']) === 'Waits for approval', 'the run stops and waits for approval');
+    expect(inSshd('test -e /tmp/e2e-auto && echo yes || echo no') === 'no', 'nothing ran before the approval');
+    const waitingRun = page.url();
+    await page.goto(base + '/Automations');
+    expect(await page.locator('.mat-nav__badge--warn').count() > 0, 'the menu shows that a run waits');
+    await page.goto(waitingRun);
+    await Promise.all([page.waitForLoadState('networkidle'), page.click('button[formaction*="handler=Decide"][value="true"]')]);
+    expect(await runEnds(['Done', 'Failed']) === 'Done', 'after the approval the run goes on and ends');
+    expect(inSshd('test -e /tmp/e2e-auto && echo yes || echo no') === 'yes', 'the approved command ran on the server');
+    const automationRun = new URL(page.url()).pathname + new URL(page.url()).search;
+    agentPages.push('/Automations', `/Automations/Edit?id=${automationId}`, '/Automations/Edit?template=audit', '/Automations/Runs', automationRun);
     agentPages.push('/Agents', `/Agents/Edit?id=${agentId}`, '/Credentials', `/Credentials/Edit?id=${credentialId}`, '/Agents/Runs', runHref, `/Chat?c=${conversation}`);
   }
 
@@ -267,9 +329,11 @@ async function layoutOk(page, label) {
   await sweep(page);
   expect(!(await (await page.request.get(base + '/Profiles?q=' + tag)).text()).includes(`Local ${tag}`), 'everything it made is gone');
   if (sshd !== 'off') {
-    const left = (await (await page.request.get(base + '/Agents?q=' + tag)).text()) + (await (await page.request.get(base + '/Credentials?q=' + tag)).text());
+    const left = (await (await page.request.get(base + '/Agents?q=' + tag)).text()) + (await (await page.request.get(base + '/Credentials?q=' + tag)).text())
+      + (await (await page.request.get(base + '/Automations?q=' + tag)).text());
     const chats = await (await page.request.get(base + '/Chat')).text();
-    expect(!left.includes(`${tag}-ops`) && !left.includes(`${tag}-web`) && !chats.includes('run: uptime'), 'the agent, its credential and its conversation are gone');
+    expect(!left.includes(`${tag}-ops`) && !left.includes(`${tag}-web`) && !left.includes(`${tag}-check`) && !left.includes(`${tag}-change`) && !chats.includes('run: uptime'),
+      'the agent, its credential, the automations and the conversation are gone');
   }
 
   await browser.close();

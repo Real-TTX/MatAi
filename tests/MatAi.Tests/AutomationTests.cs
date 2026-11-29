@@ -213,6 +213,8 @@ public sealed class AutomationTests
         var added = await AiFactory.PostFormAsync(admin, $"/Agents/Edit?id={automation.AgentId}", new() { ["Input.Name"] = "x", ["Input.VirtualModel"] = "x", ["Input.AllowedCommands"] = "uptime" }, $"/Agents/Edit?id={automation.AgentId}&handler=AuditCommands");
         var form = await added.Content.ReadAsStringAsync();
         Assert.Contains("ss -tlnp", form, StringComparison.Ordinal);
+        // The form of the page it answers with posts to the page again, not to the handler (Save must save).
+        Assert.Contains($"action=\"/Agents/Edit?id={automation.AgentId}\"", form, StringComparison.Ordinal);
         Assert.Contains("uptime", form, StringComparison.Ordinal);
 
         // People who are not administrators do not see automations.

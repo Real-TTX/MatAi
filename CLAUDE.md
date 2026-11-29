@@ -12,7 +12,8 @@ refuse it (by app, tag, model; the first that matches decides), MatAi routes the
 **provides the capability `ai.openai`** of the Mat platform (contract 2), a binding is a client, and MatOS's broker binds every app that consumes it and hands it
 `MATAI_URL`, `MATAI_KEY`, `MATAI_MODEL` (docs/ARCHITECTURE.md "Bindings", "What MatOS needs"). **Agents** act in the chat with tools that run in MatAi (SSH,
 HTTP with a token, the tools of an MCP server such as MatOS's) and the credentials of a **vault** they are granted; what changes something waits for the person
-(docs/ARCHITECTURE.md "Agents"). Automations (agents on a schedule) come later (docs/ARCHITECTURE.md "Automations").
+(docs/ARCHITECTURE.md "Agents"). **Automations** run an agent with a task on a schedule, on a webhook or by hand; a call that needs an approval stops the run until
+an administrator decides on the run's page (docs/ARCHITECTURE.md "Automations"; the weekly security audit is a template).
 
 Stack (the same as MatIdentity): ASP.NET Core on **.NET 10**, C#, **Razor Pages** + TagHelper controls, EF Core + **SQLite**, plain JavaScript (no build step),
 Docker-first, runs as the unprivileged user `app`. Web port **2310** (chosen 2026-11-28: 2301, the first choice, is MatNote's; 2310/2311 were free in MatOS's catalog,
@@ -36,7 +37,9 @@ the only literal colour of that file: drop the line with the next `update-matui.
   `down`, `limited`, `bad`, `broken`, `agent`: a model that calls the tools it is offered, `api`: an API a token reaches): never a real provider, never a real key.
   The agents: `AgentRulesTests` (the rules: run, ask, refuse; chained commands, changes, the list, HTTP paths, MCP hints; the ed25519 keys), `AgentTests` (the
   vault encrypts and never shows a secret, grants, a turn runs / waits / is refused, approve and deny, only the person decides, a new question drops a waiting call,
-  HTTP and MCP, the steps, the log), `McpConnectorTests` (the real MCP client against an MCP server of the official SDK in the test: the hints, a call, a wrong token). In
+  HTTP and MCP, the steps, the log), `McpConnectorTests` (the real MCP client against an MCP server of the official SDK in the test: the hints, a call, a wrong token),
+  `AutomationScheduleTests` (intervals, daily and weekly in a time zone, the days the clocks change), `AutomationTests` (by hand, the schedule, the webhook and its token,
+  waiting and approve / deny on the run's page, the budget and the steps, one run at a time, stop, the restart, the pages). In
   the site SSH and MCP are `FakeSsh` and `FakeMcp` (`FakeTools.cs`, put in by `AiFactory`); the real SSH runs in the e2e.
 - **Run / test the app: always rebuild the container and redeploy the stack** (project rule): `./scripts/redeploy.ps1` (`-Fresh` wipes the volume, `-Port` / `-DbPort`
   change the host ports). Dev stack: `docker-compose.dev.yml` (app + `sqlite-web` on 2311, subnet `10.253.27.0/24` because the PC has its Docker address pools used up;
@@ -44,7 +47,7 @@ the only literal colour of that file: drop the line with the next `update-matui.
 - **Browser check:** `tests/e2e/run.js` (Playwright, installed Edge) against the dev stack with the fake OpenAI server `tests/e2e/stub` on its network as `ollama`
   (`docker run -d --name matai-dev-stub --network matai-dev_default --network-alias ollama -v <tests/e2e/stub>:/stub:ro node:22-alpine node /stub/server.js`, then
   `cd tests/e2e && npm install && node run.js`): the forms, `/v1` with a policy, a binding, the chat, an agent against a real SSH server, every page light, dark and
-  on a phone; it sweeps everything named `e2e…` before and after. The SSH server is a throwaway sshd on the dev network (alias `sshd`, user `deploy`; the command is
+  on a phone (the automations too: by hand, the webhook, a run that waits and is approved on its page); it sweeps everything named `e2e…` before and after. The SSH server is a throwaway sshd on the dev network (alias `sshd`, user `deploy`; the command is
   in the head of `run.js` and in the README; `MATAI_E2E_SSHD=off` leaves the agents out). Remove the stub and the sshd container afterwards.
 - **Release stack:** `docker-compose.yml`, image `ghcr.io/real-ttx/matai`, one service and one volume: keep it that simple.
 - **The volume and a non-root image:** the image has a placeholder file in `/data` so that Docker copies the folder's owner (`app`) into a new named volume. `sqlite-web`
@@ -61,10 +64,13 @@ the only literal colour of that file: drop the line with the next `update-matui.
 src/MatAi.Core             domain, no web types
   Entities/ Data/            User, UserSession, ActivityEntry, Profile, VirtualModel, ModelRoute, Client, ClientModelLimit, RoutingPolicy, UsageRecord, PromptLog, Price,
                              Conversation (AgentId), ChatMessage (ToolCalls, ToolCallId, ToolRunId), Assistant, AssistantTranscript, Credential, Agent, AgentCredential,
-                             ToolRun; DbContext (soft delete, except content and counts), migrations
+                             ToolRun, Automation, AutomationRun; DbContext (soft delete, except content and counts), migrations
   Agents/                    CredentialService (the vault: secrets encrypted, UnlockAsync only for a grant, host keys pinned), SshKeys (ed25519 made in OpenSSH's format,
                              imported keys read), AgentService (agents, grants, who may talk), ToolRules (run / ask / refuse, pure), AgentRunner (the turn: tool box,
-                             model, calls, approve and deny, the log), ToolRunners (SshNetRunner, HttpToolRunner, McpConnector), ToolRunService (the log, kept a year)
+                             model, calls, approve and deny, the log; TurnOptions for a turn without a person), ToolRunners (SshNetRunner, HttpToolRunner, McpConnector),
+                             ToolRunService (the log, kept a year)
+  Automations/               AutomationService (settings, start, the run on the agent runner, decide, stop, the schedule's tick, recover), AutomationSchedule (pure),
+                             AutomationQueue + AutomationWorker (one run at a time, the tick every 30 s), AutomationTemplates (the weekly security audit, its commands)
   Providers/                 IProviderAdapter: OpenAiAdapter (OpenAI, Mistral, Azure, compatible), AnthropicAdapter, GeminiAdapter (both translate to and from
                              OpenAI's shape, also the streams); ProviderHttp (SSE reader, errors, data URLs), ProviderRegistry
   Gateway/                   GatewayService (resolve, policies, limits, instructions, parameters, routes with fallback, streaming, embeddings, usage), LimitService, PolicyService (the routing policies: Decide, tags),
@@ -74,13 +80,13 @@ src/MatAi.Core             domain, no web types
   Users/ Activity/ Security/ UserService (passwords, lockout, TOTP, MatIdentity link), SessionService, ActivityService, ClientKeys, Totp, PBKDF2
   Configuration/ Maintenance/ AppPaths, JsonConfigStore, SystemConfig(+Service); MaintenanceWorker (prunes prompts, transcripts, usage, sessions, activity hourly)
 src/MatAi.Web              Razor Pages, controls, endpoints, Program.cs (cookie, rate limits, forwarded headers, security headers)
-  Api/                       OpenAiEndpoints (/v1), EngineApi (/api/v1), ChatEndpoints (/chat/api), AssistantEndpoints (/a/{slug}/api), Sse
+  Api/                       OpenAiEndpoints (/v1), EngineApi (/api/v1), ChatEndpoints (/chat/api), AssistantEndpoints (/a/{slug}/api), AutomationHooks (/hooks/automations/{id}), Sse
   Platform/                  AiPlatform (the MatApiDefinition and its values), AiIdentityUsers (sign-in and back-channel logout through MatIdentity)
   MatPlatform/               the copy of MatDesign's MatPlatform 2.4.0
   Platform/AiBindings        the bindings of ai.openai (a binding is a client: ClientService.BindClientAsync / UnbindClientAsync)
   Infrastructure/            Auth (claims, SignInFlow, SessionValidation), Guards (setup, password change), RateLimits, DbBootstrapper, SecurityHeaders, HealthCheck
   Pages/                     Index (overview), Chat/ (+ _ToolRun, _Approval), Profiles/, Models/, Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
-                             Agents/ (+ Runs, Run: the tool log), Credentials/ (the vault), Users/, Activity/, Connections/ (MatPlatform's <mat-connections />),
+                             Agents/ (+ Runs, Run: the tool log), Automations/ (+ Runs, Run: a run with its approval), Credentials/ (the vault), Users/, Activity/, Connections/ (MatPlatform's <mat-connections />),
                              Settings/, Account/ (Login, TwoFactor, Logout, Profile, Security), Public/Assistant (/a/{slug}), Setup, StatusCode, Error
   wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (chat, assistant, Markdown into elements), widget.js, img/, manifest
 tests/MatAi.Tests          unit tests + the site in memory + FakeProvider

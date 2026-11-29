@@ -9,7 +9,7 @@
     ViewData["Width"] = "narrow";
 }
 
-<form method="post" class="mat-form" novalidate>
+<form method="post" asp-page="/Agents/Edit" asp-route-id="@Model.Id" class="mat-form" novalidate>
     <partial name="_ValidationSummary" />
 
     <section class="mat-card">

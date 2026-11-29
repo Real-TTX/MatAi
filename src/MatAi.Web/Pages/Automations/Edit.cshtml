@@ -42,7 +42,7 @@
     </div>
 }
 
-<form method="post" class="mat-form @(Model.NewToken is null ? string.Empty : "ai-section")" novalidate>
+<form method="post" asp-page="/Automations/Edit" asp-route-id="@Model.Id" class="mat-form @(Model.NewToken is null ? string.Empty : "ai-section")" novalidate>
     <partial name="_ValidationSummary" />
 
     <section class="mat-card">

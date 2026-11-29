@@ -179,9 +179,10 @@ An agent is a name, a virtual model, its instructions and the credentials it **m
   again, until it answers without tools, a call waits, or the agent's **steps** are used up. The model is called without streaming in a turn; the page gets the
   steps as events (`text`, `tool`, `approval`, `notice`, `done`, `error`).
 - **The rules** (`ToolRules`, pure, unit-tested): a **read** runs (a file over SFTP, an HTTP `GET`/`HEAD`, an MCP tool whose server says `readOnlyHint`). A
-  **command** runs without asking only when it is one simple command (nothing chained, piped, redirected, backgrounded or substituted; quotes are respected) that
-  matches a pattern of the agent's **allowed commands** (`*` is any text); a command that **changes something** (`rm`, `sudo`, `systemctl restart`,
-  `docker rm`, `git push`, `find -delete` …) runs only when a line of the list names it **exactly**. An HTTP change runs when the list has `METHOD /path`;
+  **command** runs without asking only when it matches a pattern of the agent's **allowed commands** (`*` is any text); a command that **changes something**
+  (`rm`, `sudo`, `systemctl restart`, `docker rm`, `git push`, `find -delete`, `sort -o`, `journalctl --vacuum-time=`, `nc` …) runs only when a line of the
+  list names it **exactly**. A **pipe or chain** (`|`, `&&`, `||`, `;` outside quotes) runs when **every part** is on the list and none changes something (an
+  audit greps and counts); a redirection, a background job, a substitution or a second line always waits (`Segments`). An HTTP change runs when the list has `METHOD /path`;
   `DELETE` and a tool whose server says `destructiveHint` always wait. *Ask before every tool* makes everything wait. A path that leaves the token's base address
   (another host, `..`, an encoded slash) is **refused**; the HTTP client never follows a redirect (a header token must not travel).
 - **Approve or deny** (`DecideAsync`, `POST /chat/api/decide`): a waiting call is a `ToolRun` with the state *Waiting*; only the person of the conversation
@@ -200,17 +201,35 @@ An agent is a name, a virtual model, its instructions and the credentials it **m
   `confirm: true`) stays its own: MatAi does not know a particular server, so such a tool may be approved twice (MatAi's step, then the model's second call).
   MatOS's nodes keep their SSH keys in MatDock; MatAi's vault is for agents and knows nothing of MatOS.
 
-## Automations (later)
+## Automations
 
-Not built yet; they are agents without a person:
+An automation is an agent with a **task** and no person in the chat (`Core/Automations`, `Pages/Automations`). Built 2026-11-29; the owner's first wish was a
+**weekly security audit** of the servers whose SSH keys are in the vault.
 
-- An **automation** is an agent with a **trigger** (a schedule, a webhook, a message from another app) and a **budget per run**. With nobody to approve, a call
-  that would wait **stops the run** and lists it (a person can approve it later, or allow the command for the agent); a run that fails or hits its budget stops;
-  nothing retries for ever.
-- An agent outside MatAi (a bot framework such as **Hermes** or an **OpenClaw**-style assistant) is a **client** like an app: it is pointed at `MATAI_URL` with its
-  own key, speaks OpenAI with its own tools (tool calls pass through every adapter), and every limit, policy and the usage per client apply to it.
-- **Tools from the other Mat apps**: a capability `ai.tools` through which an app offers MCP tools to MatAi's agents without a credential typed by hand (MatOS's
-  broker would bind them, as it binds `ai.openai`).
+- **When it runs** (`AutomationSchedule`, pure, unit-tested): by hand (*Run now*), every so many minutes (at least 5), daily or weekly at a time of its **time zone**
+  (a time in the spring gap runs after it, a time that exists twice runs the first time), and on its **webhook**. An interval counts from the moment it ran: a
+  schedule missed while MatAi was down runs once, never as a backlog. `NextRunUtc` is planned on save and after each start.
+- **The webhook** (`AutomationHooks`, `POST /hooks/automations/{id}`): the automation's own token (`mah-…`, made on its page and shown once, kept as SHA-256),
+  as `Authorization: Bearer` or `X-MatAi-Token`; the body (text, or `{"input": "…"}`, at most 16,000 characters) is added below the task as the run's input.
+  `202` with the run's id, `401` for a wrong token, `404` without a webhook, `409` while a run is open; limited per address like the public assistants. This is
+  how another app sends a message (a monitor's alert, a script).
+- **A run** (`AutomationService.ExecuteAsync`, the `AutomationWorker`): one at a time, from a queue; an automation never has two open runs. The run is the agent's
+  turn (`AgentRunner.RunAsync` with `TurnOptions`) on a conversation of the **owner** (the administrator who made it) that the chat does not list
+  (`Conversation.AutomationId`), with the tags `automation` and `automation:<name>` (and the agent's), a preamble that says nobody reads along, and a
+  **token budget** for all its steps. It ends **Done** (the agent's last answer is the report), **Waiting**, **Out of tokens**, **Out of steps**, **Failed** or
+  **Stopped**; nothing retries by itself. After a restart a run that was running is *Stopped* (its open calls dropped) and a queued one is queued again.
+- **Nobody to approve**: a call that would wait **stops the run** (*Waits for approval*, a badge on *Automations* in the menu). An administrator approves or denies it
+  on the run's page (`DecideAsync`, recorded as theirs in the log, for the owner); the worker carries it out and the run goes on with the budget it has left.
+  *Stop* drops the waiting call. To let an audit run unattended, its agent gets the **read-only commands of an audit** on its list (`AutomationTemplates.AuditCommands`,
+  a button on the agent's page: exact lines for programs that could change something with other arguments, patterns for the ones that only read; `awk` is not
+  on it, it can run commands); anything else still stops the run.
+- **The template** *Weekly security audit* (`?template=audit`): Mondays at 06:00, a task that asks for updates, listening ports, the SSH settings, failed logins
+  and sudo use, login users, set-uid and world-writable files, disk space, containers and the firewall, read-only, with a report per server, most urgent first.
+- Runs are kept like the tool log (a year, `MaintenanceWorker`; a waiting one stays).
+
+Later: a run's report by **mail** (MatAi does not consume `mail.smtp` yet), an agent outside MatAi (Hermes, an OpenClaw-style bot) is a **client** like an app
+(`MATAI_URL` and its own key; every limit and policy apply), and a capability `ai.tools` through which MatOS binds the MCP tools of an app without a typed token.
+
 ## The platform contract and the engine API
 
 `AiPlatform` describes MatAi for MatOS on MatPlatform 2.4.0 (tiles, nine settings, a button; `provides: ai.openai`, `consumes: identity.oidc`, optional) and supplies the values from the services; the settings go through

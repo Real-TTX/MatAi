@@ -26,7 +26,8 @@ function agent(body) {
   }
   const user = [...messages].reverse().find(m => m.role === 'user');
   const text = typeof user?.content === 'string' ? user.content.trim() : '';
-  const m = /^(run|read):\s*(.+)$/s.exec(text);
+  // Like a model, it reads the instruction of the first line (an automation's webhook input follows below it).
+  const m = /^(run|read):\s*(.+)$/.exec(text.split('\n')[0].trim());
   const name = m && (m[1] === 'run' ? 'ssh_exec' : 'ssh_read_file');
   const tool = name && tools.find(t => t.function?.name === name);
   if (!tool) { return null; }
