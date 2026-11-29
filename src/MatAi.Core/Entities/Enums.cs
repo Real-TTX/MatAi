@@ -71,6 +71,9 @@ public enum UsageSource
     Api = 0,
     Chat = 1,
     Assistant = 2,
+
+    /// <summary>An agent of MatAi thinking in the chat (its tools run in MatAi).</summary>
+    Agent = 3,
 }
 
 /// <summary>How a request ended.</summary>
@@ -103,4 +106,6 @@ public enum ActivityKind
     LinkedWithIdentity = 15,
     PolicyChanged = 16,
     BindingChanged = 17,
+    CredentialChanged = 18,
+    AgentChanged = 19,
 }

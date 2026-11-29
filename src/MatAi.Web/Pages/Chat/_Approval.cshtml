@@ -1,0 +1,15 @@
+@model MatAi.Core.Entities.ToolRun
+@* A tool call that waits for the person of the conversation; js/matai.js draws the same markup for an approval event (keep both alike). *@
+<section class="ai-approval" data-run="@Model.Id" aria-labelledby="approval-@Model.Id">
+    <div class="ai-approval__head">
+        <icon name="shield" />
+        <h2 class="ai-approval__title" id="approval-@Model.Id">@Model.AgentName wants to use @Model.Tool@(Model.CredentialName is { } on ? " on " + on : string.Empty)</h2>
+    </div>
+    <pre class="ai-output mat-mono">@Model.Input</pre>
+    @if (Model.Target is { } target) { <div class="mat-hint mat-mono">@target</div> }
+    @if (Model.Reason is { } reason) { <p class="mat-hint">@reason</p> }
+    <div class="mat-btn-row mat-btn-row--plain">
+        <button type="button" class="mat-btn mat-btn--primary" data-decide="approve" data-run="@Model.Id"><icon name="check" /><span>Approve and run</span></button>
+        <button type="button" class="mat-btn mat-btn--secondary" data-decide="deny" data-run="@Model.Id"><icon name="x" /><span>Deny</span></button>
+    </div>
+</section>

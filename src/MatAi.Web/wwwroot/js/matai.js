@@ -4,7 +4,8 @@
 
    - data-meter="42"            the width of a .mat-meter__fill in percent (a bar in a table: a chart as a table)
    - data-routes                the routes of a virtual model: add, remove and move rows (a <template data-route-template> is the new row)
-   - data-chat                  the chat of a signed-in person (/Chat): send, stream, stop, regenerate, copy, images
+   - data-chat                  the chat of a signed-in person (/Chat): send, stream, stop, regenerate, copy, images; with an agent its tool calls and
+                                the approve / deny step (POST /chat/api/decide)
    - data-assistant-chat        the chat of a public assistant (/a/{slug}): the conversation stays in the visitor's tab only
    - data-markdown              text that is shown as Markdown; the Markdown becomes elements (never HTML from the text: no injection) */
 (function () {
@@ -332,6 +333,27 @@
       $$('[data-regenerate]', log).forEach(function (b) { b.remove(); });
     }
 
+    // A new conversation: its address, its title, its row at the top of the list at the side.
+    function started(ev) {
+      conversationId = String(ev.conversationId);
+      root.setAttribute('data-conversation', conversationId);
+      history.replaceState(null, '', '/Chat?c=' + conversationId);
+      if (title && ev.title) { title.textContent = ev.title; }
+      var list = root.querySelector('.ai-chat__list');
+      if (list) {
+        $$('.ai-chat__conv.is-active', list).forEach(function (a) { a.classList.remove('is-active'); a.removeAttribute('aria-current'); });
+        $$('li.mat-hint', list).forEach(function (li) { li.remove(); });
+        var item = el('li');
+        var link = el('a', 'ai-chat__conv is-active');
+        link.href = '/Chat?c=' + conversationId;
+        link.setAttribute('aria-current', 'page');
+        link.appendChild(el('span', 'ai-chat__conv-title', ev.title || ''));
+        link.appendChild(el('span', 'ai-chat__conv-when', 'just now'));
+        item.appendChild(link);
+        list.insertBefore(item, list.firstChild);
+      }
+    }
+
     function stream(url, payload, answer) {
       busy(true);
       controller = new AbortController();
@@ -354,26 +376,7 @@
         }
         return readEvents(response, function (ev) {
           if (ev.type === 'start') {
-            if (!conversationId) {
-              conversationId = String(ev.conversationId);
-              root.setAttribute('data-conversation', conversationId);
-              history.replaceState(null, '', '/Chat?c=' + conversationId);
-              if (title) { title.textContent = ev.title; }
-              // The new conversation goes to the top of the list at the side.
-              var list = root.querySelector('.ai-chat__list');
-              if (list) {
-                $$('.ai-chat__conv.is-active', list).forEach(function (a) { a.classList.remove('is-active'); a.removeAttribute('aria-current'); });
-                $$('li.mat-hint', list).forEach(function (li) { li.remove(); });
-                var item = el('li');
-                var link = el('a', 'ai-chat__conv is-active');
-                link.href = '/Chat?c=' + conversationId;
-                link.setAttribute('aria-current', 'page');
-                link.appendChild(el('span', 'ai-chat__conv-title', ev.title));
-                link.appendChild(el('span', 'ai-chat__conv-when', 'just now'));
-                item.appendChild(link);
-                list.insertBefore(item, list.firstChild);
-              }
-            }
+            if (!conversationId) { started(ev); }
           } else if (ev.type === 'delta') {
             text += ev.text;
             if (!frame) { frame = requestAnimationFrame(draw); }
@@ -401,6 +404,133 @@
       });
     }
 
+    // ---- an agent: its turn as events (text, tool, approval, notice), the tool calls drawn like Pages/Chat/_ToolRun and _Approval
+
+    var agentConversation = root.getAttribute('data-agent-conversation') === 'true';
+    var admin = root.getAttribute('data-admin') === 'true';
+
+    function chosenAgent() {
+      var value = model ? model.value : '';
+      return value.indexOf('agent:') === 0 ? Number(value.slice(6)) : null;
+    }
+
+    function pill(run) {
+      return el('span', 'mat-pill ' + (run.tone || 'mat-pill--plain') + ' ai-tool__state', run.label || run.status);
+    }
+
+    function drawRun(run) {
+      var box = el('details', 'ai-tool');
+      box.setAttribute('data-run', String(run.id));
+      var head = el('summary', 'ai-tool__head');
+      head.appendChild(icon(run.icon || 'wrench'));
+      head.appendChild(el('span', 'ai-tool__name mat-mono', run.tool));
+      if (run.credential) { head.appendChild(el('span', 'ai-tool__where mat-mono', run.credential)); }
+      head.appendChild(el('span', 'ai-tool__input mat-mono', run.input || ''));
+      head.appendChild(pill(run));
+      box.appendChild(head);
+      var body = el('div', 'ai-tool__body');
+      if (run.target) { body.appendChild(el('div', 'mat-hint mat-mono', run.target)); }
+      if (run.reason) { body.appendChild(el('div', 'mat-hint', run.reason)); }
+      if (run.output) { body.appendChild(el('pre', 'ai-output mat-mono', run.output)); }
+      if (run.truncated) { body.appendChild(el('div', 'mat-hint', 'Cut at the agent’s limit.')); }
+      if (admin) {
+        var link = el('a', 'mat-hint', 'In the tool log');
+        link.href = '/Agents/Run?id=' + run.id;
+        body.appendChild(link);
+      }
+      box.appendChild(body);
+      return box;
+    }
+
+    function drawApproval(run, agent) {
+      var card = el('section', 'ai-approval');
+      card.setAttribute('data-run', String(run.id));
+      card.setAttribute('aria-labelledby', 'approval-' + run.id);
+      var head = el('div', 'ai-approval__head');
+      head.appendChild(icon('shield'));
+      var title = el('h2', 'ai-approval__title', (agent || 'The agent') + ' wants to use ' + run.tool + (run.credential ? ' on ' + run.credential : ''));
+      title.id = 'approval-' + run.id;
+      head.appendChild(title);
+      card.appendChild(head);
+      card.appendChild(el('pre', 'ai-output mat-mono', run.input || ''));
+      if (run.target) { card.appendChild(el('div', 'mat-hint mat-mono', run.target)); }
+      if (run.reason) { card.appendChild(el('p', 'mat-hint', run.reason)); }
+      var row = el('div', 'mat-btn-row mat-btn-row--plain');
+      [['approve', 'mat-btn--primary', 'check', 'Approve and run'], ['deny', 'mat-btn--secondary', 'x', 'Deny']].forEach(function (b) {
+        var button = el('button', 'mat-btn ' + b[1]);
+        button.type = 'button';
+        button.setAttribute('data-decide', b[0]);
+        button.setAttribute('data-run', String(run.id));
+        button.appendChild(icon(b[2]));
+        button.appendChild(el('span', null, b[3]));
+        row.appendChild(button);
+      });
+      card.appendChild(row);
+      return card;
+    }
+
+    function agentStream(url, payload) {
+      busy(true);
+      controller = new AbortController();
+      var agent = null;
+      var thinking = el('div', 'ai-msg__note ai-typing', 'The agent is working …');
+      log.appendChild(thinking);
+      function place(node) { log.insertBefore(node, thinking); scrollDown(scroller); }
+      function swap(run, node) {
+        var old = log.querySelector('[data-run="' + run.id + '"]');
+        if (old) { old.replaceWith(node); } else { place(node); }
+      }
+      function note(text, error) { place(el('div', 'ai-msg__note' + (error ? ' ai-msg__note--error' : ''), text)); }
+      return fetch(url, {
+        method: 'POST', credentials: 'same-origin', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'RequestVerificationToken': antiforgery() },
+        body: JSON.stringify(payload)
+      }).then(function (response) {
+        if (!response.ok) {
+          return response.json().catch(function () { return {}; }).then(function (d) { note(d.error || ('The request failed (' + response.status + ').'), true); });
+        }
+        return readEvents(response, function (ev) {
+          if (ev.type === 'start') {
+            agent = ev.agent || agent;
+            if (!conversationId && ev.conversationId) { started(ev); }
+            if (!agentConversation) {
+              agentConversation = true;
+              root.setAttribute('data-agent-conversation', 'true');
+              if (model) { model.disabled = true; }
+            }
+          } else if (ev.type === 'text') {
+            var box = message(log, 'assistant', ev.text, agent || 'Agent');
+            place(box);
+            tools(box, false);
+          } else if (ev.type === 'tool') {
+            swap(ev.run, drawRun(ev.run));
+          } else if (ev.type === 'approval') {
+            swap(ev.run, drawApproval(ev.run, agent));
+          } else if (ev.type === 'notice') {
+            note(ev.text, false);
+          } else if (ev.type === 'error') {
+            note(ev.message, true);
+          }
+        });
+      }).catch(function (err) {
+        note(err && err.name === 'AbortError' ? 'Stopped. What ran is in the log.' : 'The connection broke off. Look at the conversation again.', !(err && err.name === 'AbortError'));
+      }).then(function () {
+        thinking.remove();
+        controller = null;
+        busy(false);
+        var waiting = log.querySelector('.ai-approval [data-decide="approve"]');
+        if (waiting) { waiting.focus(); } else { textarea.focus(); }
+      });
+    }
+
+    log.addEventListener('click', function (e) {
+      var button = e.target.closest('[data-decide]');
+      if (!button || controller) { return; }
+      var card = button.closest('.ai-approval');
+      $$('[data-decide]', card).forEach(function (b) { b.disabled = true; });
+      agentStream('/chat/api/decide', { runId: Number(button.getAttribute('data-run')), approve: button.getAttribute('data-decide') === 'approve' });
+    });
+
     function regenerate(box) {
       if (!conversationId || controller) { return; }
       clearRegenerate();
@@ -421,13 +551,19 @@
         images.forEach(function (src) { var img = el('img'); img.src = src; img.alt = 'Attached image'; strip.appendChild(img); });
         question.appendChild(strip);
       }
-      var payload = { conversationId: conversationId ? Number(conversationId) : null, model: model.value, content: content, images: images };
+      var agentId = agentConversation ? null : chosenAgent();
+      var payload = { conversationId: conversationId ? Number(conversationId) : null, model: agentConversation || agentId ? null : model.value, content: content, images: images };
+      if (agentId) { payload.agentId = agentId; }
       textarea.value = '';
       textarea.style.height = '';
       images = [];
       drawFiles();
-      var answer = message(log, 'assistant', '', model.value);
       scrollDown(scroller);
+      if (agentConversation || agentId) {
+        agentStream('/chat/api/send', payload);
+        return;
+      }
+      var answer = message(log, 'assistant', '', model.value);
       stream('/chat/api/send', payload, answer);
     });
 
@@ -452,7 +588,7 @@
     answers.forEach(function (box, n) {
       var md = box.querySelector('[data-markdown]');
       box._raw = md ? md._raw : '';
-      tools(box, n === answers.length - 1 && box === log.lastElementChild);
+      tools(box, !agentConversation && n === answers.length - 1 && box === log.lastElementChild);
     });
     autoGrow(textarea);
     updateAttach();

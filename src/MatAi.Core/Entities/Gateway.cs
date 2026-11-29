@@ -168,6 +168,9 @@ public class UsageRecord : AuditableEntity
 
     public long? AssistantId { get; set; }
 
+    /// <summary>The agent of a request of the source Agent.</summary>
+    public long? AgentId { get; set; }
+
     public string VirtualModel { get; set; } = string.Empty;
 
     public long? ProfileId { get; set; }

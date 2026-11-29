@@ -144,7 +144,7 @@ public sealed class GatewayService
         body.Remove("stream_options");
         body.Remove("stream");
         var global = (await _config.GetAsync(ct)).BaseInstructions;
-        body["messages"] = BuildMessages([global, model.BaseInstructions, caller.Client?.Instructions, caller.Assistant?.SystemPrompt], messages);
+        body["messages"] = BuildMessages([global, model.BaseInstructions, caller.Client?.Instructions, caller.Assistant?.SystemPrompt, caller.Agent?.Instructions], messages);
         ApplyParameters(body, model, LimitService.MaxOutputTokens(model, LimitService.PairOf(caller.Client, model.Name)));
 
         var call = new PreparedCall
@@ -477,6 +477,7 @@ public sealed class GatewayService
         ClientId = caller.Client?.Id,
         UserId = caller.UserId,
         AssistantId = caller.Assistant?.Id,
+        AgentId = caller.Agent?.Id,
         VirtualModel = model,
         ProfileId = route?.Profile.Id,
         ProviderModel = route?.Model,

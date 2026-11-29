@@ -1,0 +1,54 @@
+@page
+@model MatAi.Web.Pages.Agents.RunModel
+@using MatAi.Core.Agents
+@{
+    var r = Model.Current!;
+    ViewData["Title"] = $"{r.Tool} of {r.AgentName}";
+    ViewData["PageSub"] = $"{Format.DateTimeLocal(r.CreateDate)}, for {r.Username}.";
+    ViewData["Crumbs"] = Crumbs.Of(("Agents", "/Agents"), ("Tool log", "/Agents/Runs"), ("Call " + r.Id, null));
+    ViewData["Width"] = "narrow";
+    ViewData["ActiveHref"] = "/Agents/Runs";
+}
+
+<section class="mat-card">
+    <div class="mat-card__head">
+        <h2 class="mat-card__title">The call</h2>
+        <span class="mat-pill @RunsModel.Tone(r)">@AgentRunner.StatusLabel(r)</span>
+    </div>
+    <div class="mat-card__body mat-stack">
+        <div class="mat-kv">
+            <span>Agent</span><strong class="mat-mono">@r.AgentName</strong>
+            <span>Tool</span><strong class="mat-mono">@r.Tool</strong>
+            <span>Credential</span><strong class="mat-mono">@(r.CredentialName ?? "–")</strong>
+            <span>Where</span><strong class="mat-mono">@(r.Target ?? "–")</strong>
+            <span>Decided</span><strong>@(r.Automatic ? "Ran without asking (the agent's rules)" : r.DecidedUtc is { } when ? $"By {Model.DecidedBy ?? "a person"}, {Format.DateTimeLocal(when)}" : r.Status == MatAi.Core.Entities.ToolRunStatus.Waiting ? "Not yet" : "–")</strong>
+            @if (r.ExitCode is { } code) { <span>@(r.Tool == AgentRunner.HttpRequest ? "Status" : "Exit code")</span><strong>@code</strong> }
+            @if (r.DurationMs > 0) { <span>Took</span><strong>@Format.Duration(r.DurationMs)</strong> }
+            @if (r.ConversationId is { } c && Model.OwnConversation) { <span>Conversation</span><strong><a href="/Chat?c=@c">Open it</a></strong> }
+        </div>
+        @if (r.Reason is { } reason) { <p class="mat-hint">@reason</p> }
+        <pre class="ai-secret mat-mono">@r.Input</pre>
+        @if (r.Arguments is { Length: > 2 } args && r.Tool is AgentRunner.HttpRequest or AgentRunner.Mcp)
+        {
+            <details class="mat-collapse">
+                <summary>The arguments the model sent <icon name="chevron-down" class="mat-accordion__chev" /></summary>
+                <div class="mat-accordion__body"><pre class="ai-secret mat-mono">@args</pre></div>
+            </details>
+        }
+    </div>
+</section>
+
+@if (r.Output is { } output)
+{
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Output</h2></div>
+        <div class="mat-card__body mat-stack">
+            <pre class="ai-secret ai-output mat-mono">@output</pre>
+            @if (r.Truncated) { <p class="mat-hint">Cut at the agent's limit.</p> }
+        </div>
+    </section>
+}
+
+<div class="mat-btn-row mat-btn-row--plain ai-section">
+    <a href="/Agents/Runs" class="mat-btn mat-btn--secondary"><icon name="back" /><span>Back</span></a>
+</div>

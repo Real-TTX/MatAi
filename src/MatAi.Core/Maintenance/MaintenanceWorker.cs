@@ -53,5 +53,6 @@ public sealed class MaintenanceWorker : BackgroundService
         await provider.GetRequiredService<AssistantService>().PruneTranscriptsAsync(ct);
         await provider.GetRequiredService<SessionService>().PruneAsync(ct);
         await provider.GetRequiredService<ActivityService>().PruneAsync(ct);
+        await provider.GetRequiredService<MatAi.Core.Agents.ToolRunService>().PruneAsync(ct);
     }
 }

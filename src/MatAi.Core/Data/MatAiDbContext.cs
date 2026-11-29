@@ -35,6 +35,10 @@ public class MatAiDbContext : DbContext
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
     public DbSet<Assistant> Assistants => Set<Assistant>();
     public DbSet<AssistantTranscript> AssistantTranscripts => Set<AssistantTranscript>();
+    public DbSet<Credential> Credentials => Set<Credential>();
+    public DbSet<Agent> Agents => Set<Agent>();
+    public DbSet<AgentCredential> AgentCredentials => Set<AgentCredential>();
+    public DbSet<ToolRun> ToolRuns => Set<ToolRun>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -195,6 +199,7 @@ public class MatAiDbContext : DbContext
             e.Property(x => x.Title).HasMaxLength(200).IsRequired();
             e.Property(x => x.VirtualModel).HasMaxLength(64).IsRequired();
             e.HasIndex(x => new { x.UserId, x.LastMessageUtc });
+            e.HasIndex(x => x.AgentId);
         });
 
         modelBuilder.Entity<ChatMessage>(e =>
@@ -202,6 +207,7 @@ public class MatAiDbContext : DbContext
             e.ToTable("ChatMessage");
             e.Property(x => x.Role).HasMaxLength(16).IsRequired();
             e.Property(x => x.VirtualModel).HasMaxLength(64);
+            e.Property(x => x.ToolCallId).HasMaxLength(128);
             e.HasIndex(x => x.ConversationId);
             e.HasOne(x => x.Conversation).WithMany(c => c.Messages).HasForeignKey(x => x.ConversationId).OnDelete(DeleteBehavior.Cascade);
         });
@@ -225,6 +231,67 @@ public class MatAiDbContext : DbContext
             e.Property(x => x.Visitor).HasMaxLength(32).IsRequired();
             e.HasIndex(x => new { x.AssistantId, x.CreateDate });
         });
+
+        modelBuilder.Entity<Credential>(e =>
+        {
+            e.ToTable("Credential");
+            e.Property(x => x.Name).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Kind).HasConversion<int>();
+            e.Property(x => x.Host).HasMaxLength(255);
+            e.Property(x => x.Username).HasMaxLength(128);
+            e.Property(x => x.BaseUrl).HasMaxLength(500);
+            e.Property(x => x.HeaderName).HasMaxLength(100);
+            e.Property(x => x.Scheme).HasMaxLength(40);
+            e.Property(x => x.PublicKey).HasMaxLength(4000);
+            e.Property(x => x.Fingerprint).HasMaxLength(100);
+            e.Property(x => x.SecretProtected).HasMaxLength(20000);
+            e.Property(x => x.PassphraseProtected).HasMaxLength(2000);
+            e.Property(x => x.HostKey).HasMaxLength(200);
+            e.Property(x => x.Note).HasMaxLength(500);
+            e.HasIndex(x => x.Name).IsUnique().HasFilter("\"UpdateState\" <> 0");
+            e.HasQueryFilter(x => x.UpdateState != UpdateState.Deleted);
+        });
+
+        modelBuilder.Entity<Agent>(e =>
+        {
+            e.ToTable("Agent");
+            e.Property(x => x.Name).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(500);
+            e.Property(x => x.VirtualModel).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Instructions).HasMaxLength(20000);
+            e.Property(x => x.Access).HasConversion<int>();
+            e.Property(x => x.AllowedCommands).HasMaxLength(4000);
+            e.HasIndex(x => x.Name).IsUnique().HasFilter("\"UpdateState\" <> 0");
+            e.HasQueryFilter(x => x.UpdateState != UpdateState.Deleted);
+        });
+
+        modelBuilder.Entity<AgentCredential>(e =>
+        {
+            e.ToTable("AgentCredential");
+            e.HasIndex(x => new { x.AgentId, x.CredentialId }).IsUnique();
+            e.HasOne(x => x.Agent).WithMany(a => a.Credentials).HasForeignKey(x => x.AgentId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Credential).WithMany().HasForeignKey(x => x.CredentialId).OnDelete(DeleteBehavior.Cascade);
+            e.HasQueryFilter(x => x.Credential!.UpdateState != UpdateState.Deleted);
+        });
+
+        modelBuilder.Entity<ToolRun>(e =>
+        {
+            e.ToTable("ToolRun");
+            e.Property(x => x.AgentName).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Username).HasMaxLength(128).IsRequired();
+            e.Property(x => x.ToolCallId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.Tool).HasMaxLength(32).IsRequired();
+            e.Property(x => x.FunctionName).HasMaxLength(64).IsRequired();
+            e.Property(x => x.CredentialName).HasMaxLength(64);
+            e.Property(x => x.Target).HasMaxLength(600);
+            e.Property(x => x.Input).HasMaxLength(8000).IsRequired();
+            e.Property(x => x.Arguments).HasMaxLength(20000).IsRequired();
+            e.Property(x => x.Status).HasConversion<int>();
+            e.Property(x => x.Reason).HasMaxLength(500);
+            e.HasIndex(x => x.CreateDate);
+            e.HasIndex(x => new { x.ConversationId, x.Status });
+            e.HasIndex(x => new { x.AgentId, x.CreateDate });
+        });
     }
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
@@ -241,7 +308,7 @@ public class MatAiDbContext : DbContext
 
     /// <summary>The entities whose delete is real (content and counts, see the class summary).</summary>
     private static bool HardDelete(AuditableEntity entity)
-        => entity is UsageRecord or PromptLog or Conversation or ChatMessage or AssistantTranscript or UserSession or ModelRoute or ClientModelLimit;
+        => entity is UsageRecord or PromptLog or Conversation or ChatMessage or AssistantTranscript or UserSession or ModelRoute or ClientModelLimit or AgentCredential or ToolRun;
 
     /// <summary>Fills audit columns and turns deletes into soft deletes (except <see cref="HardDelete"/>).</summary>
     private void ApplyAudit()

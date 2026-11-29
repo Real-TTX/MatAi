@@ -1,0 +1,52 @@
+@page
+@model MatAi.Web.Pages.Agents.RunsModel
+@using MatAi.Core.Agents
+@{
+    ViewData["Title"] = "Tool log";
+    ViewData["PageSub"] = $"Every tool call of the agents: what ran, where, for whom, who decided, how it ended. Kept {ToolRunService.KeepDays} days.";
+    ViewData["Crumbs"] = Crumbs.Of(("Agents", "/Agents"), ("Tool log", null));
+    var list = Model.List;
+}
+
+<div class="mat-list">
+    <partial name="_Toolbar" model="list.Toolbar" />
+
+    @if (list.Items.Count == 0)
+    {
+        <div class="mat-empty">
+            <span class="mat-empty__icon"><icon name="terminal" /></span>
+            <div class="mat-empty__title">@(list.Filtered ? "Nothing matches" : "Nothing ran yet")</div>
+            <p>@(list.Filtered ? "No call matches. Change the search or the filter." : "When an agent uses a tool in the chat, the call is written down here.")</p>
+            @if (list.Filtered) { <a class="mat-btn mat-btn--secondary" href="/Agents/Runs">Reset the tools</a> }
+        </div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <caption class="mat-sr-only">Tool calls, the newest first</caption>
+                <thead>
+                    <tr><th scope="col">When</th><th scope="col">Agent</th><th scope="col">What</th><th scope="col" class="mat-hide-sm">Where</th><th scope="col">State</th><th scope="col" class="mat-hide-sm">For</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var r in list.Items)
+                    {
+                        <tr>
+                            <td data-label="When"><a href="/Agents/Run?id=@r.Id">@Format.Ago(r.CreateDate)</a></td>
+                            <td data-label="Agent" class="mat-mono">@r.AgentName</td>
+                            <td data-label="What">
+                                <div class="mat-hint mat-mono">@r.Tool</div>
+                                <div class="mat-mono ai-run-input">@r.Input</div>
+                            </td>
+                            <td data-label="Where" class="mat-hide-sm mat-mono">@(r.CredentialName ?? "–")</td>
+                            <td data-label="State"><span class="mat-pill @RunsModel.Tone(r)">@AgentRunner.StatusLabel(r)</span></td>
+                            <td data-label="For" class="mat-hide-sm">@r.Username</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <partial name="_Pager" model="list.Pager" />
+</div>

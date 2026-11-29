@@ -145,7 +145,7 @@ builder.Services.AddRazorPages(options =>
     options.Conventions.AllowAnonymousToPage("/Error");
     options.Conventions.AllowAnonymousToPage("/StatusCode");
     options.Conventions.AllowAnonymousToFolder("/Public");
-    foreach (var folder in new[] { "/Profiles", "/Models", "/Policies", "/Clients", "/Usage", "/Prices", "/Assistants", "/Users", "/Activity", "/Connections", "/Settings" })
+    foreach (var folder in new[] { "/Profiles", "/Models", "/Policies", "/Clients", "/Usage", "/Prices", "/Assistants", "/Agents", "/Credentials", "/Users", "/Activity", "/Connections", "/Settings" })
     {
         options.Conventions.AuthorizeFolder(folder, AuthConstants.AdminPolicy);
     }

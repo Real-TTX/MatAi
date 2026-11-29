@@ -16,6 +16,7 @@ public sealed record RecordedRequest(string Tag, string Mode, string Method, str
 /// Anthropic's Messages API and Gemini, with and without streaming. The first two segments of the path say who it plays:
 /// <c>/{tag}/{mode}/...</c>, where the tag keeps the requests of one test apart and the mode is
 /// <c>openai</c>, <c>anthropic</c>, <c>gemini</c> (they answer), <c>down</c> (500), <c>limited</c> (429), <c>bad</c> (400) or <c>broken</c> (a stream that stops with an error).
+/// <c>agent</c> plays a model that calls the tools it is offered (<see cref="AgentMessage"/>) and <c>api</c> an API an agent's token reaches (it answers what it got).
 /// </summary>
 public sealed class FakeProvider : IAsyncDisposable
 {
@@ -88,6 +89,17 @@ public sealed class FakeProvider : IAsyncDisposable
             case "gemini":
                 await GeminiAsync(http, path, body);
                 return;
+            case "api":
+                await Json(http, 200, new JsonObject { ["ok"] = true, ["method"] = http.Request.Method, ["path"] = path });
+                return;
+            case "agent":
+                await Json(http, 200, new JsonObject
+                {
+                    ["id"] = "chatcmpl-agent", ["object"] = "chat.completion", ["created"] = 1, ["model"] = (string?)body?["model"],
+                    ["choices"] = new JsonArray(new JsonObject { ["index"] = 0, ["message"] = AgentMessage(body), ["finish_reason"] = "stop" }),
+                    ["usage"] = new JsonObject { ["prompt_tokens"] = 20, ["completion_tokens"] = 5, ["total_tokens"] = 25 },
+                });
+                return;
             default:
                 await OpenAiAsync(http, mode, path, body);
                 return;
@@ -104,6 +116,103 @@ public sealed class FakeProvider : IAsyncDisposable
             JsonArray parts => string.Join(" ", parts.OfType<JsonObject>().Where(p => (string?)p["type"] == "text").Select(p => (string?)p["text"])),
             _ => string.Empty,
         };
+    }
+
+    // ------------------------------------------------------------------ an agent
+
+    /// <summary>
+    /// What the fake agent model says: after a tool result <c>done: </c> and the result's first line; for the person's last message a tool call when it asks for
+    /// one, else <c>echo: </c>. <c>run: cmd</c> calls <c>ssh_exec</c> on the first server it is offered (<c>run@web-9: cmd</c> names one), <c>read: path</c>
+    /// <c>ssh_read_file</c>, <c>http: METHOD /path</c> <c>http_request</c>, <c>mcp: tool</c> the offered function that ends with <c>__tool</c>, <c>loop</c> calls
+    /// <c>ssh_exec</c> again after every result. Two calls at once: <c>run: a && run: b</c> is not one, <c>both: a | b</c> is.
+    /// </summary>
+    private static JsonObject AgentMessage(JsonObject? body)
+    {
+        var messages = (body?["messages"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+        var tools = (body?["tools"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+        var last = messages.LastOrDefault();
+        var question = LastUser(body).Trim();
+        if ((string?)last?["role"] == "tool")
+        {
+            if (question == "loop")
+            {
+                return Calls(Call(tools, "ssh_exec", null, new JsonObject { ["command"] = "uptime" }));
+            }
+
+            var result = ((string?)last["content"] ?? string.Empty).Split('\n')[0];
+            return new JsonObject { ["role"] = "assistant", ["content"] = "done: " + result };
+        }
+
+        JsonObject? Ask(string text)
+        {
+            if (text == "loop")
+            {
+                return Call(tools, "ssh_exec", null, new JsonObject { ["command"] = "uptime" });
+            }
+
+            var colon = text.IndexOf(':');
+            if (colon < 0)
+            {
+                return null;
+            }
+
+            var verb = text[..colon];
+            var rest = text[(colon + 1)..].Trim();
+            string? server = null;
+            var at = verb.IndexOf('@');
+            if (at >= 0)
+            {
+                server = verb[(at + 1)..];
+                verb = verb[..at];
+            }
+
+            return verb switch
+            {
+                "run" => Call(tools, "ssh_exec", server, new JsonObject { ["command"] = rest }),
+                "read" => Call(tools, "ssh_read_file", server, new JsonObject { ["path"] = rest }),
+                "http" => Call(tools, "http_request", server, new JsonObject { ["method"] = rest.Split(' ', 2)[0], ["path"] = rest.Split(' ', 2).ElementAtOrDefault(1) ?? "/" }),
+                "mcp" => tools.Select(t => (string?)t["function"]?["name"]).FirstOrDefault(n => n?.EndsWith("__" + rest, StringComparison.Ordinal) == true) is { } fn
+                    ? new JsonObject { ["id"] = "call_" + fn, ["type"] = "function", ["function"] = new JsonObject { ["name"] = fn, ["arguments"] = "{\"name\":\"web\"}" } }
+                    : null,
+                _ => null,
+            };
+        }
+
+        if (question.StartsWith("both:", StringComparison.Ordinal))
+        {
+            var parts = question[5..].Split('|', StringSplitOptions.TrimEntries);
+            var calls = parts.Select((p, i) => Call(tools, "ssh_exec", null, new JsonObject { ["command"] = p }, "call_" + i)).OfType<JsonObject>().ToArray();
+            return Calls(calls);
+        }
+
+        return Ask(question) is { } one ? Calls(one) : new JsonObject { ["role"] = "assistant", ["content"] = "echo: " + question };
+    }
+
+    private static JsonObject Calls(params JsonObject?[] calls) => new()
+    {
+        ["role"] = "assistant",
+        ["content"] = null,
+        ["tool_calls"] = new JsonArray(calls.OfType<JsonObject>().Select(c => (JsonNode)c).ToArray()),
+    };
+
+    /// <summary>A call of <paramref name="function"/>, its first argument the server (or API) named, or the first the tool offers.</summary>
+    private static JsonObject? Call(List<JsonObject> tools, string function, string? server, JsonObject args, string? id = null)
+    {
+        var tool = tools.FirstOrDefault(t => (string?)t["function"]?["name"] == function);
+        if (tool is null)
+        {
+            return null;
+        }
+
+        var key = function == "http_request" ? "api" : "server";
+        var first = (string?)(tool["function"]?["parameters"]?["properties"]?[key]?["enum"] as JsonArray)?.FirstOrDefault();
+        var arguments = new JsonObject { [key] = server ?? first };
+        foreach (var (name, value) in args)
+        {
+            arguments[name] = value?.DeepClone();
+        }
+
+        return new JsonObject { ["id"] = id ?? "call_" + Guid.NewGuid().ToString("N")[..8], ["type"] = "function", ["function"] = new JsonObject { ["name"] = function, ["arguments"] = arguments.ToJsonString() } };
     }
 
     // ------------------------------------------------------------------ OpenAI

@@ -1,4 +1,5 @@
 using MatAi.Core.Activity;
+using MatAi.Core.Agents;
 using MatAi.Core.Assistants;
 using MatAi.Core.Chat;
 using MatAi.Core.Configuration;
@@ -35,6 +36,13 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<GeminiAdapter>();
         services.AddSingleton<ProviderRegistry>();
 
+        // The tools of the agents: a client that never follows a redirect (a token must not go to another address), SSH and MCP.
+        services.AddHttpClient(HttpToolRunner.ClientName, client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(() => new System.Net.Http.SocketsHttpHandler { AllowAutoRedirect = false });
+        services.TryAddSingleton<ISshRunner, SshNetRunner>();
+        services.TryAddSingleton<IMcpConnector, McpConnector>();
+        services.AddSingleton<HttpToolRunner>();
+
         services.AddScoped<DatabaseService>();
         services.AddScoped<UserService>();
         services.AddScoped<SessionService>();
@@ -48,6 +56,10 @@ public static class ServiceCollectionExtensions
         services.AddScoped<GatewayService>();
         services.AddScoped<ConversationService>();
         services.AddScoped<AssistantService>();
+        services.AddScoped<CredentialService>();
+        services.AddScoped<AgentService>();
+        services.AddScoped<AgentRunner>();
+        services.AddScoped<ToolRunService>();
         services.AddHostedService<MaintenanceWorker>();
         services.AddSingleton<UsageWriter>();
         services.AddHostedService(sp => sp.GetRequiredService<UsageWriter>());

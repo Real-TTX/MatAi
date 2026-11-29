@@ -76,6 +76,7 @@ public class IndexModel : PageModel
     {
         UsageSource.Api => record.ClientId is { } id && ClientNames.TryGetValue(id, out var name) ? name : "(deleted client)",
         UsageSource.Chat => "Chat",
+        UsageSource.Agent => "Agent",
         _ => "Assistant",
     };
 }

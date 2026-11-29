@@ -7,7 +7,8 @@
     ViewData["ActiveHref"] = "/Chat";
     ViewData["Crumbs"] = Crumbs.Of(("Chat", "/Chat"), (Model.Current?.Title ?? "New conversation", null));
     var current = Model.Current;
-    var vision = Model.Models.FirstOrDefault(m => m.Name == Model.SelectedModel)?.Vision == true;
+    var vision = !Model.IsAgentConversation && Model.AgentChoice is null && Model.Models.FirstOrDefault(m => m.Name == Model.SelectedModel)?.Vision == true;
+    var agentName = Model.Agent?.Name ?? "Agent";
 }
 
 @if (!Model.Enabled)
@@ -22,7 +23,7 @@
 }
 else
 {
-    <div class="ai-chat" data-chat data-conversation="@current?.Id">
+    <div class="ai-chat" data-chat data-conversation="@current?.Id" data-agent-conversation="@(Model.IsAgentConversation ? "true" : null)" data-admin="@(User.IsAdmin() ? "true" : null)">
         <aside class="ai-chat__side" aria-label="Conversations">
             <div class="ai-chat__side-head">
                 <a class="mat-btn mat-btn--primary mat-btn--block" href="/Chat"><icon name="plus" /><span>New conversation</span></a>
@@ -48,12 +49,36 @@ else
             <div class="ai-chat__bar">
                 <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon ai-chat__list-toggle" data-chat-list aria-label="Conversations"><icon name="list" /></button>
                 <h1 class="ai-chat__title">@(current?.Title ?? "New conversation")</h1>
-                @if (Model.Models.Count > 0)
+                @if (Model.IsAgentConversation)
                 {
-                    <select class="mat-select mat-select--sm" data-model aria-label="Model">
-                        @foreach (var m in Model.Models)
+                    <select class="mat-select mat-select--sm" data-model aria-label="Agent" disabled>
+                        <option value="agent:@current!.AgentId" selected>@(Model.Agent is null ? "Agent (deleted)" : "Agent " + Model.Agent.Name)</option>
+                    </select>
+                }
+                else if (Model.Models.Count > 0 || (current is null && Model.Agents.Count > 0))
+                {
+                    <select class="mat-select mat-select--sm" data-model aria-label="@(current is null && Model.Agents.Count > 0 ? "Model or agent" : "Model")">
+                        @if (current is null && Model.Agents.Count > 0)
                         {
-                            <option value="@m.Name" data-vision="@(m.Vision ? "true" : "false")" selected="@(m.Name == Model.SelectedModel)">@m.Name</option>
+                            <optgroup label="Models">
+                                @foreach (var m in Model.Models)
+                                {
+                                    <option value="@m.Name" data-vision="@(m.Vision ? "true" : "false")" selected="@(Model.AgentChoice is null && m.Name == Model.SelectedModel)">@m.Name</option>
+                                }
+                            </optgroup>
+                            <optgroup label="Agents">
+                                @foreach (var a in Model.Agents)
+                                {
+                                    <option value="agent:@a.Id" data-vision="false" selected="@(a.Id == Model.AgentChoice)">@a.Name</option>
+                                }
+                            </optgroup>
+                        }
+                        else
+                        {
+                            @foreach (var m in Model.Models)
+                            {
+                                <option value="@m.Name" data-vision="@(m.Vision ? "true" : "false")" selected="@(m.Name == Model.SelectedModel)">@m.Name</option>
+                            }
                         }
                     </select>
                 }
@@ -72,7 +97,11 @@ else
                     {
                         <div class="ai-chat__empty">
                             @Ui.Logo("lg")
-                            @if (Model.Models.Count == 0)
+                            @if (Model.IsAgentConversation || Model.AgentChoice is not null)
+                            {
+                                <p>Tell the agent what to do. Its tools run on real servers: what changes something waits here for you to approve it.</p>
+                            }
+                            else if (Model.Models.Count == 0)
                             {
                                 <p>There is no model for the chat yet. @(User.IsAdmin() ? "Give a virtual model a route under Virtual models." : "Ask an administrator.")</p>
                             }
@@ -100,14 +129,30 @@ else
                                     }
                                 </div>
                             }
+                            else if (m.Role == "tool")
+                            {
+                                if (m.ToolRunId is { } runId && Model.Runs.TryGetValue(runId, out var run))
+                                {
+                                    <partial name="_ToolRun" model="run" />
+                                }
+                            }
+                            else if (m.ToolCalls is not null && string.IsNullOrEmpty(m.Content))
+                            {
+                                // The model only called tools: the calls are drawn by their results.
+                            }
                             else
                             {
                                 <div class="ai-msg ai-msg--assistant">
-                                    <div class="ai-msg__who">@(m.VirtualModel ?? "Answer")</div>
+                                    <div class="ai-msg__who">@(Model.IsAgentConversation ? agentName : m.VirtualModel ?? "Answer")</div>
                                     <div class="ai-msg__body" data-markdown>@m.Content</div>
                                     @if (m.Incomplete) { <div class="ai-msg__note">Stopped before the end.</div> }
                                 </div>
                             }
+                        }
+
+                        if (Model.Waiting is { } waiting)
+                        {
+                            <partial name="_Approval" model="waiting" />
                         }
                     }
                 </div>

@@ -1,0 +1,109 @@
+@page
+@model MatAi.Web.Pages.Agents.EditModel
+@using MatAi.Core.Agents
+@{
+    var title = Model.IsEdit ? Model.Current?.Name ?? "Agent" : "Add an agent";
+    ViewData["Title"] = title;
+    ViewData["PageSub"] = "What the agent thinks with, what it may use and what it may do without asking. Everything it runs is in the tool log.";
+    ViewData["Crumbs"] = Crumbs.Of(("Agents", null), ("Agents", "/Agents"), (title, null));
+    ViewData["Width"] = "narrow";
+}
+
+<form method="post" class="mat-form" novalidate>
+    <partial name="_ValidationSummary" />
+
+    <section class="mat-card">
+        <div class="mat-card__head"><h2 class="mat-card__title">Agent</h2></div>
+        <div class="mat-card__body mat-stack">
+            <mat-field label="Name" asp-for="Input.Name" required="true" hint="Its requests carry the tags agent and agent:name, for the routing policies.">
+                <input asp-for="Input.Name" class="mat-input mat-mono" required maxlength="64" pattern="[a-z0-9][a-z0-9\-]{0,63}" autocomplete="off" data-msg-required="Please enter a name." data-msg-pattern="Use small letters, digits and -." />
+            </mat-field>
+            <mat-field label="What it does" asp-for="Input.Description" hint="One line; the agent reads it as who it is.">
+                <input asp-for="Input.Description" class="mat-input" maxlength="500" placeholder="Looks after the web servers" />
+            </mat-field>
+            <mat-field label="Virtual model" asp-for="Input.VirtualModel" required="true" hint="A model that can call tools (most of OpenAI's, Anthropic's, Gemini's, recent ones of Ollama).">
+                <select asp-for="Input.VirtualModel" class="mat-select" required data-msg-required="Please choose a model.">
+                    <option value="">Choose …</option>
+                    @foreach (var name in Model.ModelNames)
+                    {
+                        <option value="@name" selected="@(name == Model.Input.VirtualModel)">@name</option>
+                    }
+                </select>
+            </mat-field>
+            <mat-field label="Instructions" asp-for="Input.Instructions" hint="After the global instructions and the model's.">
+                <textarea asp-for="Input.Instructions" class="mat-input" rows="5" maxlength="20000" placeholder="You look after web-1 and web-2. Check before you change; restart a service only when its status says it failed."></textarea>
+            </mat-field>
+            <mat-field label="Who may talk to it" asp-for="Input.Access">
+                <select asp-for="Input.Access" class="mat-select">
+                    <option value="Admins" selected="@(Model.Input.Access == ChatAccess.Admins)">Administrators</option>
+                    <option value="Everyone" selected="@(Model.Input.Access == ChatAccess.Everyone)">Everyone who may chat</option>
+                </select>
+            </mat-field>
+            <label class="mat-check"><input asp-for="Input.Enabled" type="checkbox" /><span class="mat-check__text">On (off: it is not offered in the chat)</span></label>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">May use</h2></div>
+        <div class="mat-card__body mat-stack">
+            @if (Model.Credentials.Count == 0)
+            {
+                <p class="mat-muted">The vault is empty. <a href="/Credentials/Edit">Add a credential</a> for a server, an API or an MCP server first.</p>
+            }
+            else
+            {
+                <fieldset class="mat-field mat-fieldset">
+                    <legend class="mat-legend">Credentials</legend>
+                    <div class="mat-checks">
+                        @foreach (var c in Model.Credentials)
+                        {
+                            <label class="mat-check">
+                                <input type="checkbox" name="Input.CredentialIds" value="@c.Id" checked="@Model.Input.CredentialIds.Contains(c.Id)" />
+                                <span class="mat-check__text"><span class="mat-mono">@c.Name</span> <span class="mat-muted">@CredentialService.KindLabel(c.Kind), @CredentialService.TargetOf(c)</span></span>
+                            </label>
+                        }
+                    </div>
+                    <span class="mat-hint">SSH gives it ssh_exec and ssh_read_file on that server, an API token http_request below its address, an MCP server that server's tools.</span>
+                </fieldset>
+            }
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Without asking</h2></div>
+        <div class="mat-card__body mat-stack">
+            <p class="mat-hint">Reads run without asking: a file, an HTTP GET, an MCP tool that says it only reads. Everything else waits in the chat until the person approves or denies it.</p>
+            <mat-field label="Allowed commands" asp-for="Input.AllowedCommands" hint="One per line; * matches anything: uptime, df -h, docker ps*, systemctl status *. A command that changes something runs only when a line names it exactly (systemctl restart nginx); a chained or piped one always asks. An HTTP change: POST /v1/deploy. An MCP tool: its name.">
+                <textarea asp-for="Input.AllowedCommands" class="mat-input mat-mono" rows="5" maxlength="4000" spellcheck="false"></textarea>
+            </mat-field>
+            <label class="mat-check"><input asp-for="Input.AskAlways" type="checkbox" /><span class="mat-check__text">Ask before every tool, also before reads</span></label>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Limits</h2></div>
+        <div class="mat-card__body mat-stack">
+            <div class="mat-grid mat-grid--2">
+                <mat-field label="Steps per turn" asp-for="Input.MaxSteps" hint="@($"Model calls of one answer, 1 to {AgentService.MaxStepsLimit}.")">
+                    <input asp-for="Input.MaxSteps" type="number" class="mat-input" min="1" max="@AgentService.MaxStepsLimit" inputmode="numeric" />
+                </mat-field>
+                <mat-field label="Timeout of a tool" asp-for="Input.TimeoutSeconds" hint="Seconds; a longer command is stopped.">
+                    <input asp-for="Input.TimeoutSeconds" type="number" class="mat-input" min="5" max="@AgentService.MaxTimeoutSeconds" inputmode="numeric" />
+                </mat-field>
+            </div>
+            <mat-field label="Output kept" asp-for="Input.OutputLimit" hint="Characters of a tool's output that the log keeps and the model reads.">
+                <input asp-for="Input.OutputLimit" type="number" class="mat-input" min="1000" max="@AgentService.MaxOutputLimit" step="1000" inputmode="numeric" />
+            </mat-field>
+        </div>
+    </section>
+
+    <div class="mat-btn-row">
+        <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+        <a href="/Agents" class="mat-btn mat-btn--secondary"><icon name="back" /><span>Back</span></a>
+        @if (Model.IsEdit)
+        {
+            <span class="mat-btn-row__spacer"></span>
+            <button type="submit" class="mat-btn mat-btn--danger mat-btn--end" asp-page-handler="Delete" asp-route-id="@Model.Id" formnovalidate data-confirm="Delete the agent @Model.Current?.Name? Its conversations stay; the log keeps what it ran." data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
+        }
+    </div>
+</form>

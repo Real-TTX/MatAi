@@ -108,6 +108,7 @@ public sealed class UsageService
         {
             u.ClientId,
             u.AssistantId,
+            u.AgentId,
             u.Source,
             u.VirtualModel,
             Day = u.CreateDate.Date,
@@ -121,17 +122,21 @@ public sealed class UsageService
         var clients = await _db.Clients.IgnoreQueryFilters().AsNoTracking().Select(x => new { x.Id, x.DisplayName }).ToDictionaryAsync(x => x.Id, x => x.DisplayName, ct);
         var assistants = await _db.Assistants.IgnoreQueryFilters().AsNoTracking().Select(x => new { x.Id, x.Name }).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
 
-        string KeyOf(UsageSource source, long? client, long? assistant) => source switch
+        var agents = await _db.Agents.IgnoreQueryFilters().AsNoTracking().Select(x => new { x.Id, x.Name }).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+
+        string KeyOf(UsageSource source, long? client, long? assistant, long? agent) => source switch
         {
             UsageSource.Api => "client:" + client,
             UsageSource.Chat => "chat",
+            UsageSource.Agent => "agent:" + agent,
             _ => "assistant:" + assistant,
         };
 
-        string LabelOf(UsageSource source, long? client, long? assistant) => source switch
+        string LabelOf(UsageSource source, long? client, long? assistant, long? agent) => source switch
         {
             UsageSource.Api => client is { } id && clients.TryGetValue(id, out var n) ? n : "(deleted client)",
             UsageSource.Chat => "Chat (people)",
+            UsageSource.Agent => agent is { } g && agents.TryGetValue(g, out var name) ? "Agent: " + name : "(deleted agent)",
             _ => assistant is { } id && assistants.TryGetValue(id, out var a) ? "Assistant: " + a : "(deleted assistant)",
         };
 
@@ -139,7 +144,7 @@ public sealed class UsageService
         {
             "model" => rows.GroupBy(r => (Key: r.VirtualModel, Label: r.VirtualModel)),
             "day" => rows.GroupBy(r => (Key: r.Day.ToString("yyyy-MM-dd"), Label: r.Day.ToString("yyyy-MM-dd"))),
-            _ => rows.GroupBy(r => (Key: KeyOf(r.Source, r.ClientId, r.AssistantId), Label: LabelOf(r.Source, r.ClientId, r.AssistantId))),
+            _ => rows.GroupBy(r => (Key: KeyOf(r.Source, r.ClientId, r.AssistantId, r.AgentId), Label: LabelOf(r.Source, r.ClientId, r.AssistantId, r.AgentId))),
         };
 
         var result = grouped.Select(g => new UsageRow(

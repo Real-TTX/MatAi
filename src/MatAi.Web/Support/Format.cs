@@ -21,6 +21,14 @@ public static class Format
 
     public static string DateTimeLocal(DateTime utc) => utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
 
+    /// <summary>A duration in milliseconds as people read it: 840 ms, 2.4 s, 1 min 5 s.</summary>
+    public static string Duration(int ms) => ms switch
+    {
+        < 1000 => ms.ToString(System.Globalization.CultureInfo.InvariantCulture) + " ms",
+        < 60_000 => (ms / 1000d).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s",
+        _ => $"{ms / 60_000} min {ms % 60_000 / 1000} s",
+    };
+
     /// <summary>A short description of a browser from its user agent ("Edge on Windows"), for the list of sessions.</summary>
     public static string Browser(string? userAgent)
     {

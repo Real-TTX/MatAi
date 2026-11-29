@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -74,6 +75,12 @@ public class AiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(Environment);
+        // The tools of the agents reach no server: SSH and MCP are fakes that record what they were asked.
+        builder.ConfigureTestServices(services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Agents.ISshRunner>(FakeSsh.Instance));
+            services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Agents.IMcpConnector>(FakeMcp.Instance));
+        });
         if (Authority is not { } authority)
         {
             return;

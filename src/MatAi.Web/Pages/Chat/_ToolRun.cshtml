@@ -1,0 +1,19 @@
+@model MatAi.Core.Entities.ToolRun
+@using MatAi.Core.Agents
+@* A tool call of an agent in the chat; js/matai.js draws the same markup for the events of a turn (keep both alike). *@
+<details class="ai-tool" data-run="@Model.Id">
+    <summary class="ai-tool__head">
+        <icon name="@RunView.Icon(Model.Tool)" />
+        <span class="ai-tool__name mat-mono">@Model.Tool</span>
+        @if (Model.CredentialName is { } on) { <span class="ai-tool__where mat-mono">@on</span> }
+        <span class="ai-tool__input mat-mono">@Model.Input</span>
+        <span class="mat-pill @RunView.Tone(Model) ai-tool__state">@AgentRunner.StatusLabel(Model)</span>
+    </summary>
+    <div class="ai-tool__body">
+        @if (Model.Target is { } target) { <div class="mat-hint mat-mono">@target</div> }
+        @if (Model.Reason is { } reason) { <div class="mat-hint">@reason</div> }
+        @if (Model.Output is { Length: > 0 } output) { <pre class="ai-output mat-mono">@output</pre> }
+        @if (Model.Truncated) { <div class="mat-hint">Cut at the agent's limit.</div> }
+        @if (User.IsAdmin()) { <a class="mat-hint" href="/Agents/Run?id=@Model.Id">In the tool log</a> }
+    </div>
+</details>

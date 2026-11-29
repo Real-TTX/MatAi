@@ -41,6 +41,10 @@ public class IndexModel : PageModel
         ActivityKind.TwoFactorChanged => "Second step",
         ActivityKind.PasswordChanged => "Password",
         ActivityKind.LinkedWithIdentity => "MatIdentity link",
+        ActivityKind.PolicyChanged => "Routing policy",
+        ActivityKind.BindingChanged => "Binding",
+        ActivityKind.CredentialChanged => "Credential",
+        ActivityKind.AgentChanged => "Agent",
         _ => kind.ToString(),
     };
 

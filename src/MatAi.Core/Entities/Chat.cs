@@ -9,6 +9,9 @@ public class Conversation : AuditableEntity
 
     public string VirtualModel { get; set; } = string.Empty;
 
+    /// <summary>The agent the person talks to in this conversation (its tools, its instructions, its model); null for a plain chat.</summary>
+    public long? AgentId { get; set; }
+
     public DateTime LastMessageUtc { get; set; }
 
     public List<ChatMessage> Messages { get; set; } = [];
@@ -21,7 +24,7 @@ public class ChatMessage : AuditableEntity
 
     public Conversation? Conversation { get; set; }
 
-    /// <summary>user or assistant.</summary>
+    /// <summary>user, assistant or tool (the result of a tool call of an agent).</summary>
     public string Role { get; set; } = "user";
 
     public string Content { get; set; } = string.Empty;
@@ -34,6 +37,15 @@ public class ChatMessage : AuditableEntity
 
     /// <summary>The answer was stopped or failed part-way.</summary>
     public bool Incomplete { get; set; }
+
+    /// <summary>An answer of an agent that calls tools: OpenAI's <c>tool_calls</c> as JSON.</summary>
+    public string? ToolCalls { get; set; }
+
+    /// <summary>A tool result: the id of the call it answers.</summary>
+    public string? ToolCallId { get; set; }
+
+    /// <summary>A tool result: the run in the log (<see cref="ToolRun"/>).</summary>
+    public long? ToolRunId { get; set; }
 }
 
 /// <summary>

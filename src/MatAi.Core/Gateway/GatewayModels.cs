@@ -20,7 +20,7 @@ public static partial class ModelNames
 /// Who calls the gateway: an app with its key (<see cref="Client"/>), a person in the chat (<see cref="UserId"/>) or a visitor of a public assistant
 /// (<see cref="Assistant"/>). The limits of the client apply only to a client; the limits of the virtual model to everyone.
 /// </summary>
-public sealed record GatewayCaller(UsageSource Source, Client? Client = null, long? UserId = null, Assistant? Assistant = null)
+public sealed record GatewayCaller(UsageSource Source, Client? Client = null, long? UserId = null, Assistant? Assistant = null, Agent? Agent = null)
 {
     /// <summary>The tags of the request (the header <c>X-MatAi-Tags</c>); a routing policy matches them and the tags of the client.</summary>
     public IReadOnlyList<string> Tags { get; init; } = [];
@@ -33,6 +33,9 @@ public sealed record GatewayCaller(UsageSource Source, Client? Client = null, lo
     public static GatewayCaller ForUser(long userId) => new(UsageSource.Chat, UserId: userId);
 
     public static GatewayCaller ForAssistant(Assistant assistant) => new(UsageSource.Assistant, Assistant: assistant);
+
+    /// <summary>An agent thinking for a person in the chat: its usage is the agent's, its requests carry the tags <c>agent</c> and <c>agent:&lt;name&gt;</c> for the routing policies.</summary>
+    public static GatewayCaller ForAgent(Agent agent, long userId) => new(UsageSource.Agent, UserId: userId, Agent: agent) { Tags = ["agent", "agent:" + agent.Name] };
 
     /// <summary>Whether the caller may use the virtual model at all (a client only the ones of its list, when it has a list).</summary>
     public bool MayUse(string model)

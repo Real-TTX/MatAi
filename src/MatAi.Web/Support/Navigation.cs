@@ -32,7 +32,7 @@ public static class Navigation
 {
     /// <summary>
     /// What the signed-in person sees: the chat (when it is on); an administrator also the gateway (overview, profiles, virtual models, clients, usage, prices),
-    /// the public assistants and the administration (people, activity, settings). A badge warns about failing profiles.
+    /// the agents (agents, credentials, the tool log), the public assistants and the administration (people, activity, settings). A badge warns about failing profiles.
     /// </summary>
     public static IReadOnlyList<NavGroup> For(bool isAdmin, bool chatEnabled, int failingProfiles)
     {
@@ -58,6 +58,11 @@ public static class Navigation
                 new("Clients", "/Clients", "key"),
                 new("Usage", "/Usage", "bar-chart"),
                 new("Prices", "/Prices", "dollar"),
+            ]));
+            groups.Add(new("Agents", [
+                new("Agents", "/Agents", "wrench"),
+                new("Credentials", "/Credentials", "lock"),
+                new("Tool log", "/Agents/Runs", "terminal"),
             ]));
             groups.Add(new("Public", [new("Assistants", "/Assistants", "sparkles")]));
             groups.Add(new("Administration", [

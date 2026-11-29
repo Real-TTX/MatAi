@@ -37,9 +37,9 @@ public sealed class ConversationService
     public Task<Conversation?> GetAsync(long userId, long id, CancellationToken ct = default)
         => _db.Conversations.AsNoTracking().Include(c => c.Messages.OrderBy(m => m.Id)).FirstOrDefaultAsync(c => c.Id == id && c.UserId == userId, ct);
 
-    public async Task<Conversation> CreateAsync(long userId, string model, string firstQuestion, CancellationToken ct = default)
+    public async Task<Conversation> CreateAsync(long userId, string model, string firstQuestion, CancellationToken ct = default, long? agentId = null)
     {
-        var conversation = new Conversation { UserId = userId, VirtualModel = model, Title = TitleOf(firstQuestion), LastMessageUtc = DateTime.UtcNow };
+        var conversation = new Conversation { UserId = userId, VirtualModel = model, Title = TitleOf(firstQuestion), LastMessageUtc = DateTime.UtcNow, AgentId = agentId };
         _db.Conversations.Add(conversation);
         await _db.SaveChangesAsync(ct);
         return conversation;
@@ -83,7 +83,7 @@ public sealed class ConversationService
         return true;
     }
 
-    public async Task<ChatMessage> AddMessageAsync(long conversationId, string role, string content, IReadOnlyList<string>? images = null, string? model = null, bool incomplete = false)
+    public async Task<ChatMessage> AddMessageAsync(long conversationId, string role, string content, IReadOnlyList<string>? images = null, string? model = null, bool incomplete = false, string? toolCalls = null, string? toolCallId = null, long? toolRunId = null)
     {
         var message = new ChatMessage
         {
@@ -93,6 +93,9 @@ public sealed class ConversationService
             Images = images is { Count: > 0 } ? JsonSerializer.Serialize(images) : null,
             VirtualModel = model,
             Incomplete = incomplete,
+            ToolCalls = toolCalls,
+            ToolCallId = toolCallId,
+            ToolRunId = toolRunId,
         };
         _db.ChatMessages.Add(message);
         await _db.Conversations.Where(c => c.Id == conversationId).ExecuteUpdateAsync(s => s.SetProperty(c => c.LastMessageUtc, DateTime.UtcNow), CancellationToken.None);
@@ -129,8 +132,27 @@ public sealed class ConversationService
     public static JsonObject RequestOf(Conversation conversation, string model)
     {
         var messages = new JsonArray();
-        foreach (var message in conversation.Messages.OrderBy(m => m.Id).TakeLast(MaxHistory))
+        var recent = conversation.Messages.OrderBy(m => m.Id).TakeLast(MaxHistory).ToList();
+        // The cut never starts in the middle of an agent's step (a tool result without the call it answers).
+        while (recent.Count > 0 && recent[0].Role != "user")
         {
+            recent.RemoveAt(0);
+        }
+
+        foreach (var message in recent)
+        {
+            if (message.Role == "tool")
+            {
+                messages.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = message.ToolCallId, ["content"] = message.Content });
+                continue;
+            }
+
+            if (message.Role == "assistant" && message.ToolCalls is { } calls)
+            {
+                messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = message.Content.Length > 0 ? message.Content : null, ["tool_calls"] = JsonNode.Parse(calls) });
+                continue;
+            }
+
             var images = ImagesOf(message);
             if (message.Role == "user" && images.Count > 0)
             {

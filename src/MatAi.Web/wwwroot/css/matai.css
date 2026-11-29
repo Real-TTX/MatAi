@@ -137,3 +137,29 @@
 
 /* A routing policy: where it sends a request (an arrow and the virtual model). */
 .ai-policy-target { display: inline-flex; gap: var(--mat-space-1); align-items: center; }
+
+/* =====================================================================
+   Agents: a tool call in the chat (a disclosure with its state), the step that waits for the person, the output of a tool.
+   ===================================================================== */
+.ai-tags { display: inline-flex; flex-wrap: wrap; gap: var(--mat-space-1); }
+.ai-run-input { max-width: 28rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--mat-fs-sm); }
+.ai-output { margin: 0; max-height: 24rem; overflow: auto; padding: var(--mat-space-3); background: var(--mat-surface-2); border: 1px solid var(--mat-border); border-radius: var(--mat-radius); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--mat-fs-sm); }
+.ai-tool { border: 1px solid var(--mat-border); border-radius: var(--mat-radius-lg); background: var(--mat-surface); }
+.ai-tool__head { display: flex; align-items: center; gap: var(--mat-space-2); min-height: 2.75rem; padding: var(--mat-space-2) var(--mat-space-3); cursor: pointer; list-style: none; font-size: var(--mat-fs-sm); }
+.ai-tool__head::-webkit-details-marker { display: none; }
+.ai-tool__head > .mat-icon { flex: none; color: var(--mat-text-muted); }
+.ai-tool__name { flex: none; font-weight: 600; }
+.ai-tool__where { flex: none; color: var(--mat-text-muted); }
+.ai-tool__input { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-tool__state { flex: none; margin-left: auto; }
+.ai-tool[open] > .ai-tool__head { border-bottom: 1px solid var(--mat-border); }
+.ai-tool__body { display: flex; flex-direction: column; gap: var(--mat-space-2); padding: var(--mat-space-3); }
+.ai-approval { display: flex; flex-direction: column; gap: var(--mat-space-3); padding: var(--mat-space-4); background: var(--mat-warning-bg); border: 1px solid var(--mat-warning); border-radius: var(--mat-radius-lg); }
+.ai-approval__head { display: flex; align-items: center; gap: var(--mat-space-2); color: var(--mat-warning-text); }
+.ai-approval__title { margin: 0; font-size: var(--mat-fs-md); font-weight: 600; color: var(--mat-text); }
+.ai-msg__note--error { color: var(--mat-danger-text); }
+@media (max-width: 600px) {
+  .ai-tool__head { flex-wrap: wrap; }
+  .ai-tool__input { flex-basis: 100%; order: 5; }
+  .ai-run-input { max-width: 14rem; }
+}

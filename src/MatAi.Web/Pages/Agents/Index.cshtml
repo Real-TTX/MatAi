@@ -1,0 +1,94 @@
+@page
+@model MatAi.Web.Pages.Agents.IndexModel
+@{
+    ViewData["Title"] = "Agents";
+    ViewData["PageSub"] = "An agent thinks with a virtual model and acts with tools: commands over SSH, requests to an API, the tools of an MCP server such as MatOS. It may use only the credentials granted to it; what changes something waits for a person.";
+    ViewData["Crumbs"] = Crumbs.Of(("Agents", null), ("Agents", null));
+    var list = Model.List;
+}
+
+<div class="mat-list">
+    <partial name="_Toolbar" model="list.Toolbar" />
+
+    @if (list.Items.Count == 0)
+    {
+        <div class="mat-empty @(list.Filtered ? string.Empty : "mat-empty--first")">
+            <span class="mat-empty__icon"><icon name="wrench" /></span>
+            @if (list.Filtered)
+            {
+                <div class="mat-empty__title">Nothing matches</div>
+                <p>No agent matches. Change the search or the filter.</p>
+                <a class="mat-btn mat-btn--secondary" href="/Agents">Reset the tools</a>
+            }
+            else
+            {
+                <div class="mat-empty__title">No agent yet</div>
+                <p>Add a credential for a server first (Credentials), then an agent that may use it. You talk to it in the chat.</p>
+                <a class="mat-btn mat-btn--primary" href="/Agents/Edit"><icon name="plus" /><span>Add an agent</span></a>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <caption class="mat-sr-only">Agents</caption>
+                <thead>
+                    <tr><th scope="col">Name</th><th scope="col">Model</th><th scope="col">May use</th><th scope="col" class="mat-hide-sm">Without asking</th><th scope="col"><span class="mat-sr-only">Actions</span></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var a in list.Items)
+                    {
+                        <tr>
+                            <td data-label="Name">
+                                <div class="mat-table__name"><a class="mat-mono" href="/Agents/Edit?id=@a.Id">@a.Name</a></div>
+                                @if (!a.Enabled) { <span class="mat-pill mat-pill--plain">Off</span> }
+                                @if (a.Description is { } d) { <div class="mat-hint">@d</div> }
+                            </td>
+                            <td data-label="Model" class="mat-mono">@a.VirtualModel</td>
+                            <td data-label="May use">
+                                @if (a.Credentials.Count == 0)
+                                {
+                                    <span class="mat-muted">No tools</span>
+                                }
+                                else
+                                {
+                                    <span class="ai-tags">
+                                        @foreach (var g in a.Credentials.OrderBy(g => g.Credential?.Name))
+                                        {
+                                            <span class="mat-tag">@g.Credential?.Name</span>
+                                        }
+                                    </span>
+                                }
+                            </td>
+                            <td data-label="Without asking" class="mat-hide-sm">
+                                @if (a.AskAlways)
+                                {
+                                    <span class="mat-muted">Nothing: asks always</span>
+                                }
+                                else
+                                {
+                                    <span>Reads@(a.AllowedList.Count > 0 ? $", {a.AllowedList.Count} allowed {(a.AllowedList.Count == 1 ? "command" : "commands")}" : string.Empty)</span>
+                                }
+                            </td>
+                            <td class="mat-table__cell-actions">
+                                <div class="mat-table__actions">
+                                    <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Chat?agent=@a.Id" aria-label="Talk to @a.Name" data-tip="Chat"><icon name="message-square" /></a>
+                                    <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Agents/Runs?agent=@a.Id" aria-label="The log of @a.Name" data-tip="Log"><icon name="list" /></a>
+                                    <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Agents/Edit?id=@a.Id" aria-label="Edit @a.Name" data-tip="Edit"><icon name="edit" /></a>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <partial name="_Pager" model="list.Pager" />
+
+    <div class="mat-actions">
+        <a href="/Agents/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Add an agent</span></a>
+        <a href="/Agents/Runs" class="mat-btn mat-btn--secondary"><icon name="list" /><span>Tool log</span></a>
+    </div>
+</div>
