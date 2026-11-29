@@ -36,7 +36,8 @@ the only literal colour of that file: drop the line with the next `update-matui.
   `down`, `limited`, `bad`, `broken`, `agent`: a model that calls the tools it is offered, `api`: an API a token reaches): never a real provider, never a real key.
   The agents: `AgentRulesTests` (the rules: run, ask, refuse; chained commands, changes, the list, HTTP paths, MCP hints; the ed25519 keys), `AgentTests` (the
   vault encrypts and never shows a secret, grants, a turn runs / waits / is refused, approve and deny, only the person decides, a new question drops a waiting call,
-  HTTP and MCP, the steps, the log). SSH and MCP are `FakeSsh` and `FakeMcp` (`FakeTools.cs`, put in by `AiFactory`); the real SSH runs in the e2e.
+  HTTP and MCP, the steps, the log), `McpConnectorTests` (the real MCP client against an MCP server of the official SDK in the test: the hints, a call, a wrong token). In
+  the site SSH and MCP are `FakeSsh` and `FakeMcp` (`FakeTools.cs`, put in by `AiFactory`); the real SSH runs in the e2e.
 - **Run / test the app: always rebuild the container and redeploy the stack** (project rule): `./scripts/redeploy.ps1` (`-Fresh` wipes the volume, `-Port` / `-DbPort`
   change the host ports). Dev stack: `docker-compose.dev.yml` (app + `sqlite-web` on 2311, subnet `10.253.27.0/24` because the PC has its Docker address pools used up;
   `MATAI_DEV_SUBNET` overrides). In `Development` the account `admin@example.com` / `Start12345` exists and `MATAI_API_KEY` is `dev-key`.
