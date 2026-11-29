@@ -432,7 +432,7 @@
       if (run.target) { body.appendChild(el('div', 'mat-hint mat-mono', run.target)); }
       if (run.reason) { body.appendChild(el('div', 'mat-hint', run.reason)); }
       if (run.output) { body.appendChild(el('pre', 'ai-output mat-mono', run.output)); }
-      if (run.truncated) { body.appendChild(el('div', 'mat-hint', 'Cut at the agent’s limit.')); }
+      if (run.truncated) { body.appendChild(el('div', 'mat-hint', 'Cut at the agent\'s limit.')); }
       if (admin) {
         var link = el('a', 'mat-hint', 'In the tool log');
         link.href = '/Agents/Run?id=' + run.id;

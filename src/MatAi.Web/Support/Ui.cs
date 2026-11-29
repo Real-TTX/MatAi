@@ -64,14 +64,14 @@ public static partial class Ui
     /// <summary>The share of a part in percent for a meter (0 to 100, whole numbers).</summary>
     public static int Percent(long part, long whole) => whole <= 0 ? 0 : (int)Math.Clamp(Math.Round(part * 100d / whole), 0, 100);
 
-    /// <summary>How the toolkit's registry would know MatAi (MatAi is not in MatDesign's registry yet: its accent is in <c>css/matai.css</c>).</summary>
+    /// <summary>How MatDesign's registry knows MatAi (its accent is also in <c>css/matai.css</c> until the copy of the toolkit has it).</summary>
     public static class App
     {
         public const string Id = "matai";
         public const string Name = "MatAi";
         public const string Tagline = "The AI engine of the Mat family";
 
-        /// <summary>The accent: a deep orchid that no other app of the family has; white text on it is 6.3:1. A unit test compares it with <c>matai.css</c>.</summary>
+        /// <summary>The accent: a deep orchid (in MatDesign's registry since 2026-11-29); white text on it is 6.3:1. A unit test compares it with <c>matai.css</c>.</summary>
         public const string Accent = "#a21caf";
     }
 }

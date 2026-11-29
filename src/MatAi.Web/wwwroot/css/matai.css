@@ -4,8 +4,8 @@
    The classes here start with ai-, the colours are tokens of the toolkit (rules CODE-02, CODE-04, COLOR-01).
    ===================================================================== */
 
-/* The accent of MatAi (IDENT-01): MatAi is not in MatDesign's registry yet, so the one colour it chooses is set here. A deep orchid no other app has;
-   white text on it is 6.3:1, and the toolkit derives the lighter accent of the dark theme (dark text on it, 5.3:1). The only literal colour of this file. */
+/* The accent of MatAi (IDENT-01): MatDesign's registry has it since 2026-11-29 (Real-TTX/MatDesign#3), this copy of the toolkit not yet, so it is set here until
+   the next update-matui.ps1. A deep orchid (close to MatDrive's purple, kept on purpose); white text on it is 6.3:1, and the toolkit derives the lighter accent of the dark theme (dark text on it, 5.3:1). The only literal colour of this file. */
 [data-app="matai"] { --mat-app-accent: #a21caf; }
 
 /* The logo is a picture of its own with rounded corners: the tile of the toolkit shows no colour behind it. */

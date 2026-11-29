@@ -10,16 +10,18 @@ ask for **virtual models** (`default`, `fast`, `smart`, `vision`, `embed`, custo
 refuse it (by app, tag, model; the first that matches decides), MatAi routes the model to a profile and a real model with fallbacks, puts the instructions in front
 (global, the model's, the app's), applies the limits (client, model, pair: the tightest wins) and records the usage. It is to AI what MatSMTP is to mail: it
 **provides the capability `ai.openai`** of the Mat platform (contract 2), a binding is a client, and MatOS's broker binds every app that consumes it and hands it
-`MATAI_URL`, `MATAI_KEY`, `MATAI_MODEL` (docs/ARCHITECTURE.md "Bindings", "What MatOS needs"). Agents and automations come later on the same clients
-(docs/ARCHITECTURE.md "Agents and automations").
+`MATAI_URL`, `MATAI_KEY`, `MATAI_MODEL` (docs/ARCHITECTURE.md "Bindings", "What MatOS needs"). **Agents** act in the chat with tools that run in MatAi (SSH,
+HTTP with a token, the tools of an MCP server such as MatOS's) and the credentials of a **vault** they are granted; what changes something waits for the person
+(docs/ARCHITECTURE.md "Agents"). Automations (agents on a schedule) come later (docs/ARCHITECTURE.md "Automations").
 
 Stack (the same as MatIdentity): ASP.NET Core on **.NET 10**, C#, **Razor Pages** + TagHelper controls, EF Core + **SQLite**, plain JavaScript (no build step),
 Docker-first, runs as the unprivileged user `app`. Web port **2310** (chosen 2026-11-28: 2301, the first choice, is MatNote's; 2310/2311 were free in MatOS's catalog,
 MatDesign's AppRegistry, the compose files of the repositories and `docker ps`).
 
 The look and the controls are **MatUi**, the toolkit of [MatDesign](https://github.com/Real-TTX/MatDesign) (a copy in `wwwroot/matui`, rule CODE-03). The accent is
-`#a21caf` (a deep orchid no other app has; white text 6.3:1, the dark theme's dark text 5.3:1). MatAi is **not in MatDesign's `AppRegistry` yet**, so the accent is set in
-`css/matai.css` (`[data-app="matai"]`), the only literal colour of that file; add MatAi to the registry and `matui.apps.css` in MatDesign and the line can go.
+`#a21caf` (a deep orchid; white text 6.3:1, the dark theme's dark text 5.3:1; close to MatDrive's purple, kept on purpose). MatAi is in MatDesign's `AppRegistry` and
+`matui.apps.css` since 2026-11-29 (Real-TTX/MatDesign#3); until this copy of the toolkit has it, the accent is also set in `css/matai.css` (`[data-app="matai"]`),
+the only literal colour of that file: drop the line with the next `update-matui.ps1`.
 
 ## Build / run / test
 
@@ -31,14 +33,18 @@ The look and the controls are **MatUi**, the toolkit of [MatDesign](https://gith
   `PlatformApiTests`, `PagesTests`, `ChatTests`, `AssistantTests`, `RoutingRulesTests` + `RoutingApiTests` (policies, tags, the order of the instructions, the bindings of
   `ai.openai`), `IdentityTests` (`IdentityFactory`: a fixed OpenID configuration, logout tokens signed by the test).
   **The providers are `FakeProvider`**, a local Kestrel server that plays OpenAI, Anthropic and Gemini (`/{tag}/{mode}/…`, modes `openai`, `anthropic`, `gemini`,
-  `down`, `limited`, `bad`, `broken`): never a real provider, never a real key.
+  `down`, `limited`, `bad`, `broken`, `agent`: a model that calls the tools it is offered, `api`: an API a token reaches): never a real provider, never a real key.
+  The agents: `AgentRulesTests` (the rules: run, ask, refuse; chained commands, changes, the list, HTTP paths, MCP hints; the ed25519 keys), `AgentTests` (the
+  vault encrypts and never shows a secret, grants, a turn runs / waits / is refused, approve and deny, only the person decides, a new question drops a waiting call,
+  HTTP and MCP, the steps, the log). SSH and MCP are `FakeSsh` and `FakeMcp` (`FakeTools.cs`, put in by `AiFactory`); the real SSH runs in the e2e.
 - **Run / test the app: always rebuild the container and redeploy the stack** (project rule): `./scripts/redeploy.ps1` (`-Fresh` wipes the volume, `-Port` / `-DbPort`
   change the host ports). Dev stack: `docker-compose.dev.yml` (app + `sqlite-web` on 2311, subnet `10.253.27.0/24` because the PC has its Docker address pools used up;
   `MATAI_DEV_SUBNET` overrides). In `Development` the account `admin@example.com` / `Start12345` exists and `MATAI_API_KEY` is `dev-key`.
 - **Browser check:** `tests/e2e/run.js` (Playwright, installed Edge) against the dev stack with the fake OpenAI server `tests/e2e/stub` on its network as `ollama`
   (`docker run -d --name matai-dev-stub --network matai-dev_default --network-alias ollama -v <tests/e2e/stub>:/stub:ro node:22-alpine node /stub/server.js`, then
-  `cd tests/e2e && npm install && node run.js`): the forms, `/v1` with a policy, a binding, the chat, every page light, dark and on a phone; it sweeps everything
-  named `e2e…` before and after. Remove the stub container afterwards.
+  `cd tests/e2e && npm install && node run.js`): the forms, `/v1` with a policy, a binding, the chat, an agent against a real SSH server, every page light, dark and
+  on a phone; it sweeps everything named `e2e…` before and after. The SSH server is a throwaway sshd on the dev network (alias `sshd`, user `deploy`; the command is
+  in the head of `run.js` and in the README; `MATAI_E2E_SSHD=off` leaves the agents out). Remove the stub and the sshd container afterwards.
 - **Release stack:** `docker-compose.yml`, image `ghcr.io/real-ttx/matai`, one service and one volume: keep it that simple.
 - **The volume and a non-root image:** the image has a placeholder file in `/data` so that Docker copies the folder's owner (`app`) into a new named volume. `sqlite-web`
   (root) starts only when MatAi is healthy. The database runs in WAL mode.
@@ -53,7 +59,11 @@ The look and the controls are **MatUi**, the toolkit of [MatDesign](https://gith
 ```
 src/MatAi.Core             domain, no web types
   Entities/ Data/            User, UserSession, ActivityEntry, Profile, VirtualModel, ModelRoute, Client, ClientModelLimit, RoutingPolicy, UsageRecord, PromptLog, Price,
-                             Conversation, ChatMessage, Assistant, AssistantTranscript; DbContext (soft delete, except content and counts), migrations
+                             Conversation (AgentId), ChatMessage (ToolCalls, ToolCallId, ToolRunId), Assistant, AssistantTranscript, Credential, Agent, AgentCredential,
+                             ToolRun; DbContext (soft delete, except content and counts), migrations
+  Agents/                    CredentialService (the vault: secrets encrypted, UnlockAsync only for a grant, host keys pinned), SshKeys (ed25519 made in OpenSSH's format,
+                             imported keys read), AgentService (agents, grants, who may talk), ToolRules (run / ask / refuse, pure), AgentRunner (the turn: tool box,
+                             model, calls, approve and deny, the log), ToolRunners (SshNetRunner, HttpToolRunner, McpConnector), ToolRunService (the log, kept a year)
   Providers/                 IProviderAdapter: OpenAiAdapter (OpenAI, Mistral, Azure, compatible), AnthropicAdapter, GeminiAdapter (both translate to and from
                              OpenAI's shape, also the streams); ProviderHttp (SSE reader, errors, data URLs), ProviderRegistry
   Gateway/                   GatewayService (resolve, policies, limits, instructions, parameters, routes with fallback, streaming, embeddings, usage), LimitService, PolicyService (the routing policies: Decide, tags),
@@ -68,7 +78,8 @@ src/MatAi.Web              Razor Pages, controls, endpoints, Program.cs (cookie,
   MatPlatform/               the copy of MatDesign's MatPlatform 2.4.0
   Platform/AiBindings        the bindings of ai.openai (a binding is a client: ClientService.BindClientAsync / UnbindClientAsync)
   Infrastructure/            Auth (claims, SignInFlow, SessionValidation), Guards (setup, password change), RateLimits, DbBootstrapper, SecurityHeaders, HealthCheck
-  Pages/                     Index (overview), Chat/, Profiles/, Models/, Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts), Users/, Activity/, Connections/ (MatPlatform's <mat-connections />),
+  Pages/                     Index (overview), Chat/ (+ _ToolRun, _Approval), Profiles/, Models/, Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
+                             Agents/ (+ Runs, Run: the tool log), Credentials/ (the vault), Users/, Activity/, Connections/ (MatPlatform's <mat-connections />),
                              Settings/, Account/ (Login, TwoFactor, Logout, Profile, Security), Public/Assistant (/a/{slug}), Setup, StatusCode, Error
   wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (chat, assistant, Markdown into elements), widget.js, img/, manifest
 tests/MatAi.Tests          unit tests + the site in memory + FakeProvider
@@ -79,8 +90,10 @@ tests/e2e                  run.js (the browser check against the dev stack), stu
 
 **Code**
 - Microsoft C# guidelines, file-scoped namespaces, `.editorconfig`.
-- A secret is never written in plain text: provider keys encrypted (Data Protection), client keys hashed (SHA-256, shown once on the page of the POST), never in a
-  cookie, TempData, the activity list or a log (Gemini's key goes in `x-goog-api-key`, never in the address).
+- A secret is never written in plain text: provider keys and the secrets of the vault encrypted (Data Protection), client keys hashed (SHA-256, shown once on the page
+  of the POST), never in a cookie, TempData, the activity list, the tool log or a page (Gemini's key goes in `x-goog-api-key`, never in the address).
+- An agent's tools are decided in one pure place (`ToolRules`) and only use what is granted (`CredentialService.UnlockAsync`); a tool that changes something waits
+  for the person unless the agent's list allows it; the tool HTTP client never follows a redirect.
 - No DbContext, no EF Core and no SQL in MatAi.Web (`WebUiTests` checks; only Program.cs registers the context).
 - The page and the API share their rules (`SystemConfigService`, `ClientService`, `VirtualModelService.Validate`, `AssistantService.Validate`).
 - The gateway's errors are OpenAI's (`GatewayError`); the order of the instructions is base instructions, assistant prompt, the caller's messages (tests hold it).

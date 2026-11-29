@@ -5,12 +5,20 @@
 // It signs in with the test account, makes a profile (Ollama), two virtual models, a client, a routing policy and a binding of ai.openai through the real forms
 // and the platform API, calls /v1 with the client's key (the policy decides, X-MatAi-Policy says so), chats in the chat (a streamed answer), opens every page
 // light, dark and on a phone (no script error, nothing wider than the screen) and removes everything it made. MATAI_E2E_KEY is the platform key (default dev-key).
+// The agents: an SSH key made in the vault, its public key put into a throwaway sshd on the dev network (alias "sshd", user deploy), an agent granted it; in the
+// chat an allowed command runs by itself, a change waits and runs once approved, a denied one never runs; the host key is pinned, the tool log has every call:
+//   docker run -d --name matai-e2e-sshd --network matai-dev_default --network-alias sshd node:22-alpine sh -c "apk add --no-cache openssh >/dev/null && ssh-keygen -A
+//     && adduser -D -s /bin/sh deploy && sed -i 's/^deploy:!/deploy:*/' /etc/shadow && exec /usr/sbin/sshd -D -e"
+// MATAI_E2E_SSHD names that container (default matai-e2e-sshd); "off" leaves the agents out. Remove the container afterwards.
 const { chromium } = require('playwright-core');
+const { execFileSync } = require('child_process');
 
 const base = (process.argv[2] || 'http://localhost:2310').replace(/\/$/, '');
 const platformKey = process.env.MATAI_E2E_KEY || 'dev-key';
 const EMAIL = 'admin@example.com', PASS = 'Start12345'; // the test account of every Mat app (Development only)
 const tag = 'e2e' + Date.now().toString(36);
+const sshd = process.env.MATAI_E2E_SSHD || 'matai-e2e-sshd';
+const inSshd = command => execFileSync('docker', ['exec', sshd, 'sh', '-c', command], { encoding: 'utf8' }).trim();
 const problems = [];
 let checks = 0;
 
@@ -42,12 +50,12 @@ async function idOf(page, list, text) {
 async function sweep(page) {
   for (;;) {
     await page.goto(base + '/Chat');
-    const link = page.locator('a[href*="/Chat?c="]', { hasText: 'Hello from the browser check' }).first();
+    const link = page.locator('a[href*="/Chat?c="]', { hasText: /Hello from the browser check|run: uptime/ }).first();
     if (!(await link.count())) { break; }
     await page.goto(new URL(await link.getAttribute('href'), base).href);
     await confirmed(page, 'form[action*="handler=Delete"] button');
   }
-  for (const list of ['Policies', 'Clients', 'Models', 'Profiles']) {
+  for (const list of ['Agents', 'Credentials', 'Policies', 'Clients', 'Models', 'Profiles']) {
     for (let i = 0; i < 20; i++) {
       await page.goto(`${base}/${list}?q=e2e`);
       const edit = page.locator(`a[href*="/${list}/Edit?id="]`).first();
@@ -161,8 +169,82 @@ async function layoutOk(page, label) {
   expect(strong, 'the answer is drawn from Markdown once it is complete');
   await page.waitForLoadState('networkidle');
 
+  const agentPages = [];
+  if (sshd !== 'off') {
+    console.log('the vault: an SSH key pair made in MatAi, its public key into the sshd');
+    await page.goto(base + '/Credentials/Edit');
+    await page.fill('[name="Input.Name"]', `${tag}-web`);
+    await page.fill('[name="Input.Host"]', 'sshd');
+    await page.fill('[name="Input.Username"]', 'deploy');
+    await page.fill('[name="Input.Note"]', 'The throwaway server of the browser check');
+    await submit(page);
+    const publicKey = (await page.locator('#public-key').innerText()).trim();
+    expect(publicKey.startsWith('ssh-ed25519 '), 'the new key pair shows its public key, and only that');
+    expect(!(await page.content()).includes('PRIVATE KEY'), 'the private key is never in the page');
+    const credentialId = Number(new URL(page.url()).searchParams.get('id'));
+    inSshd(`mkdir -p /home/deploy/.ssh && echo '${publicKey}' > /home/deploy/.ssh/authorized_keys && chown -R deploy /home/deploy/.ssh && chmod 700 /home/deploy/.ssh && chmod 600 /home/deploy/.ssh/authorized_keys && rm -f /tmp/e2e-approved`);
+
+    console.log('an agent that may use it, uptime allowed');
+    await page.goto(base + '/Agents/Edit');
+    await page.fill('[name="Input.Name"]', `${tag}-ops`);
+    await page.fill('[name="Input.Description"]', 'Looks after the test server');
+    await page.selectOption('[name="Input.VirtualModel"]', `${tag}-chat`);
+    await page.check(`input[name="Input.CredentialIds"][value="${credentialId}"]`);
+    await page.fill('[name="Input.AllowedCommands"]', 'uptime\ncat /etc/hostname');
+    await submit(page);
+    const agentId = await idOf(page, 'Agents', tag);
+    expect(agentId, 'the agent is saved');
+    expect((await page.locator('main').innerText()).includes(`${tag}-web`), 'the list says what the agent may use');
+
+    console.log('the chat with the agent: an allowed command runs by itself');
+    await page.goto(`${base}/Chat?agent=${agentId}`);
+    await page.fill('.ai-composer textarea', 'run: uptime');
+    await page.click('[data-send]');
+    const ran = await page.locator('.ai-tool .ai-tool__state', { hasText: /^Ran$/ }).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+    expect(ran, 'uptime ran over SSH without asking');
+    const said = await page.locator('.ai-msg--assistant .ai-msg__body', { hasText: 'load average' }).last().waitFor({ timeout: 15000 }).then(() => true, () => false);
+    expect(said, 'the agent answers with what the server said');
+    await page.waitForLoadState('networkidle');
+    const conversation = new URL(page.url()).searchParams.get('c');
+    expect(conversation, 'the conversation has its address');
+
+    console.log('a change waits for approval, then runs once');
+    await page.fill('.ai-composer textarea', 'run: touch /tmp/e2e-approved');
+    await page.click('[data-send]');
+    await page.locator('.ai-approval [data-decide="approve"]').waitFor({ timeout: 15000 });
+    expect(inSshd('test -e /tmp/e2e-approved && echo yes || echo no') === 'no', 'nothing ran before the approval');
+    await page.click('.ai-approval [data-decide="approve"]');
+    const approved = await page.locator('.ai-tool .ai-tool__state', { hasText: 'Approved and ran' }).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+    expect(approved, 'the approved command ran');
+    expect(inSshd('test -e /tmp/e2e-approved && echo yes || echo no') === 'yes', 'the file exists on the server');
+    await page.waitForLoadState('networkidle');
+
+    console.log('a denied change never runs');
+    await page.fill('.ai-composer textarea', 'run: rm -f /tmp/e2e-approved');
+    await page.click('[data-send]');
+    await page.locator('.ai-approval [data-decide="deny"]').waitFor({ timeout: 15000 });
+    await page.click('.ai-approval [data-decide="deny"]');
+    const denied = await page.locator('.ai-tool .ai-tool__state', { hasText: 'Denied' }).first().waitFor({ timeout: 15000 }).then(() => true, () => false);
+    expect(denied, 'the denial is shown');
+    await page.waitForLoadState('networkidle');
+    expect(inSshd('test -e /tmp/e2e-approved && echo yes || echo no') === 'yes', 'the denied command did not run');
+
+    console.log('the conversation, the host key, the log');
+    await page.goto(`${base}/Chat?c=${conversation}`);
+    expect(await page.locator('.ai-tool').count() === 3, 'the conversation shows its three tool calls');
+    expect(await page.locator('.ai-approval').count() === 0, 'nothing waits any more');
+    await page.goto(`${base}/Credentials/Edit?id=${credentialId}`);
+    const pinned = await page.locator('.mat-kv strong', { hasText: 'SHA256:' }).allInnerTexts();
+    expect(pinned.some(t => /^ssh-ed25519 SHA256:/.test(t)), 'the host key of the sshd is pinned');
+    await page.goto(`${base}/Agents/Runs?agent=${agentId}`);
+    const log = await page.locator('main').innerText();
+    expect(log.includes('uptime') && log.includes('touch /tmp/e2e-approved') && log.includes('rm -f /tmp/e2e-approved'), 'the tool log has every call');
+    const runHref = await page.locator('a[href*="/Agents/Run?id="]').first().getAttribute('href');
+    agentPages.push('/Agents', `/Agents/Edit?id=${agentId}`, '/Credentials', `/Credentials/Edit?id=${credentialId}`, '/Agents/Runs', runHref, `/Chat?c=${conversation}`);
+  }
+
   console.log('every page: light, dark, phone');
-  const pages = ['/', '/Chat', '/Profiles', `/Profiles/Edit?id=${profileId}`, '/Models', `/Models/Edit?id=${localModelId}`, '/Policies', policyHref, '/Clients', '/Clients/Edit',
+  const pages = [...agentPages, '/', '/Chat', '/Profiles', `/Profiles/Edit?id=${profileId}`, '/Models', `/Models/Edit?id=${localModelId}`, '/Policies', policyHref, '/Clients', '/Clients/Edit',
     '/Usage', '/Usage?by=model', '/Prices', '/Assistants', '/Users', '/Activity', '/Connections', '/Settings', '/Account/Profile', '/Account/Security'];
   for (const [label, options] of [['light', { viewport: { width: 1360, height: 900 }, colorScheme: 'light' }], ['dark', { viewport: { width: 1360, height: 900 }, colorScheme: 'dark' }],
     ['phone', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }]]) {
@@ -184,6 +266,11 @@ async function layoutOk(page, label) {
   expect(unbound.status() === 204, 'the binding is removed by the broker that made it');
   await sweep(page);
   expect(!(await (await page.request.get(base + '/Profiles?q=' + tag)).text()).includes(`Local ${tag}`), 'everything it made is gone');
+  if (sshd !== 'off') {
+    const left = (await (await page.request.get(base + '/Agents?q=' + tag)).text()) + (await (await page.request.get(base + '/Credentials?q=' + tag)).text());
+    const chats = await (await page.request.get(base + '/Chat')).text();
+    expect(!left.includes(`${tag}-ops`) && !left.includes(`${tag}-web`) && !chats.includes('run: uptime'), 'the agent, its credential and its conversation are gone');
+  }
 
   await browser.close();
   console.log(`\n${checks} checks, ${problems.length} problem(s)`);

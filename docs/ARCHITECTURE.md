@@ -159,24 +159,58 @@ MatOS's broker (`BindingBroker`) is generic, so no MatAi code is needed there; w
    the engines gives it its sign-in and its address; from then on the broker binds every app that consumes `ai.openai` to it. On MatOS's branch `feature/matai-ai-openai`.
 5. **Adoption**: apps that an earlier Mattiverse connected through the engine API keep their client (`managedBy: mattiverse` is taken as MatOS's own).
 
-## Agents and automations (later)
+## Agents
 
-Not built yet; the gateway is shaped so that they need no second way to the providers:
+An agent is a name, a virtual model, its instructions and the credentials it **may use**; a person talks to it in the chat (`Pages/Agents`, `Core/Agents`). Built
+2026-11-29 on the owner's request ("keys stored, so it can manage the servers over SSH, as part of an agent").
 
-- **An agent is a caller like an app**: it gets a **client** (its key, its allowed models, its budget and rate, its tags, its instructions), so every limit, policy,
-  fallback and the usage per client apply to it unchanged. A bot framework such as **Hermes** or an **OpenClaw**-style assistant is pointed at `MATAI_URL` with its own
-  key: it already speaks OpenAI, tools included (tool calls pass through every adapter today).
-- **Agents inside MatAi** (planned entities `Agent`, `AgentRun`, `AgentStep`): a name, a virtual model, its instructions, a set of **tools**, a **trigger** (by hand, a
-  schedule, a webhook, a message from another app) and a budget per run. A run is a loop *model → tool calls → results → model* through `GatewayService` with the
-  agent's client, so its tokens land in the usage like any other; each step is kept (what was asked, which tool, what it returned) for the page of the run.
-- **Tools** come from the other Mat apps, never from code that knows an app: a capability `ai.tools` (a key capability of the contract) through which an app offers
-  tools as **MCP** (MatOS already has an MCP endpoint, `/mcp`, with personal access tokens), so an agent of MatAi can read a calendar of one app and file a ticket in
-  another. A tool that changes something needs a **confirm** step (the same rule as MatOS's MCP tools) unless the administrator allows it for that agent.
-- **Policies for agents**: the tag `agent` (and `agent:<name>`) is set on every request of a run, so the routing policies can give agents their own models without
-  touching the apps.
-- **Automations** are agents with a schedule and no person: a run that fails or hits its budget stops and is listed; nothing retries for ever. The **chat** is the
-  agent's manual mode: a person in a conversation, the same tools offered when the virtual model may use them.
+- **The vault** (`Credential`, `CredentialService`): an **SSH key** (made in MatAi as **ed25519** with BouncyCastle and written in OpenSSH's own format,
+  `SshKeys`, or a pasted OpenSSH/PEM/PuTTY key with its passphrase), an **SSH password**, an **API token** (a base address, the header, the scheme) and an
+  **MCP server** (its endpoint, an optional bearer token). The secret is encrypted with Data Protection (`ISecretProtector`) on save and decrypted only by a tool
+  that runs (`UnlockAsync`, which also checks the grant); a page never gets it back, an empty field keeps it. The public key of an SSH key is shown. The first host
+  key a server shows is **pinned** (`HostKey`); a server that shows another one is refused until a person forgets the pinned key. Deleting a credential ends every
+  grant at once and wipes the secret; the row stays for the log. A generic secret that a tool could not use without the model seeing it is not offered.
+- **Grants** (`AgentCredential`): least privilege. The tools of an agent are built from its grants only (`AgentRunner.ToolBoxAsync`): SSH credentials give
+  `ssh_exec` and `ssh_read_file` (the servers as an enum of names, with their notes), API tokens `http_request` (the APIs as an enum), an MCP server the tools it
+  lists (`<server>__<tool>`, with their own schemas). A call that names something not granted is **refused**; the grant is checked again when the tool runs.
+- **A turn** (`AgentRunner.RunAsync`): the conversation with a preamble (who the agent is, how its tools behave) → the gateway as `GatewayCaller.ForAgent` (the
+  tags `agent`, `agent:<name>`, the agent's instructions after the global and the model's ones, every limit and policy, the usage with `UsageSource.Agent` and the
+  agent's id) → the model's tool calls, saved as an answer with `ToolCalls` → each call decided and run in order → the results as `tool` messages → the model
+  again, until it answers without tools, a call waits, or the agent's **steps** are used up. The model is called without streaming in a turn; the page gets the
+  steps as events (`text`, `tool`, `approval`, `notice`, `done`, `error`).
+- **The rules** (`ToolRules`, pure, unit-tested): a **read** runs (a file over SFTP, an HTTP `GET`/`HEAD`, an MCP tool whose server says `readOnlyHint`). A
+  **command** runs without asking only when it is one simple command (nothing chained, piped, redirected, backgrounded or substituted; quotes are respected) that
+  matches a pattern of the agent's **allowed commands** (`*` is any text); a command that **changes something** (`rm`, `sudo`, `systemctl restart`,
+  `docker rm`, `git push`, `find -delete` …) runs only when a line of the list names it **exactly**. An HTTP change runs when the list has `METHOD /path`;
+  `DELETE` and a tool whose server says `destructiveHint` always wait. *Ask before every tool* makes everything wait. A path that leaves the token's base address
+  (another host, `..`, an encoded slash) is **refused**; the HTTP client never follows a redirect (a header token must not travel).
+- **Approve or deny** (`DecideAsync`, `POST /chat/api/decide`): a waiting call is a `ToolRun` with the state *Waiting*; only the person of the conversation
+  decides, once (the claim is one conditional update). Approved, it runs and the turn goes on; denied, the model reads that a person said no. A new question while
+  a call waits **drops** it (it never runs, and the model's calls are all answered, so the conversation stays valid). Regenerate is off for an agent's
+  conversation: its tools may have changed things.
+- **Running a tool**: SSH through SSH.NET (`SshNetRunner`: key or password, a timeout for the whole call, stdout and stderr read as they come and cut at the
+  agent's **output limit**, a command that writes more is stopped), a file over SFTP, HTTP with the token in its header (`HttpToolRunner`), MCP through the
+  official C# SDK over Streamable HTTP (`McpConnector`, a connection per call). A tool that started runs to its end or its timeout even when the person leaves
+  the page. Every call is in the **tool log** (`ToolRun`: agent, person, conversation, tool, credential, target, input, arguments, state, reason, who decided and
+  when, exit code, output, duration), kept 365 days (`MaintenanceWorker`), and counts a use on its credential.
+- **Who may talk to an agent**: administrators (the default) or everyone who may chat (`Agent.Access`); the pages of the vault, the agents and the log are the
+  administrators'. A person sees the outputs of their own conversation.
+- **MatOS as a tool source**: MatOS's MCP endpoint (`/mcp`, 21 tools over apps, backups, updates, with personal access tokens) is an MCP server credential with
+  the person's token: an agent gets MatOS's read tools without asking and its changes behind the approval. MatOS's own rule (a destructive tool wants
+  `confirm: true`) stays its own: MatAi does not know a particular server, so such a tool may be approved twice (MatAi's step, then the model's second call).
+  MatOS's nodes keep their SSH keys in MatDock; MatAi's vault is for agents and knows nothing of MatOS.
 
+## Automations (later)
+
+Not built yet; they are agents without a person:
+
+- An **automation** is an agent with a **trigger** (a schedule, a webhook, a message from another app) and a **budget per run**. With nobody to approve, a call
+  that would wait **stops the run** and lists it (a person can approve it later, or allow the command for the agent); a run that fails or hits its budget stops;
+  nothing retries for ever.
+- An agent outside MatAi (a bot framework such as **Hermes** or an **OpenClaw**-style assistant) is a **client** like an app: it is pointed at `MATAI_URL` with its
+  own key, speaks OpenAI with its own tools (tool calls pass through every adapter), and every limit, policy and the usage per client apply to it.
+- **Tools from the other Mat apps**: a capability `ai.tools` through which an app offers MCP tools to MatAi's agents without a credential typed by hand (MatOS's
+  broker would bind them, as it binds `ai.openai`).
 ## The platform contract and the engine API
 
 `AiPlatform` describes MatAi for MatOS on MatPlatform 2.4.0 (tiles, nine settings, a button; `provides: ai.openai`, `consumes: identity.oidc`, optional) and supplies the values from the services; the settings go through

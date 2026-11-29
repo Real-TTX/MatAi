@@ -5,7 +5,7 @@
     var title = Model.IsEdit ? Model.Current?.Name ?? "Agent" : "Add an agent";
     ViewData["Title"] = title;
     ViewData["PageSub"] = "What the agent thinks with, what it may use and what it may do without asking. Everything it runs is in the tool log.";
-    ViewData["Crumbs"] = Crumbs.Of(("Agents", null), ("Agents", "/Agents"), (title, null));
+    ViewData["Crumbs"] = Crumbs.Of(("Agents", "/Agents"), (title, null));
     ViewData["Width"] = "narrow";
 }
 

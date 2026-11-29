@@ -25,7 +25,8 @@ provider key, its own model names and its own idea of what is allowed. MatAi is 
   `Authorization: Bearer <key of the app>`. Any OpenAI SDK works: point its base URL at MatAi.
 - **Apps ask for virtual models**, not for providers: `default`, `fast`, `smart`, `vision`, `embed` or one of your own (`support-de`). You decide
   where each one goes and what it may cost; change the provider and no app notices.
-- **People chat** in MatAi itself, with the models their role may use.
+- **People chat** in MatAi itself, with the models their role may use, or with an **agent** that acts: it runs commands on your servers over SSH, calls an
+  API with a stored token or uses the tools of an MCP server such as MatOS's – with keys it never sees, and what changes something waits for your approval.
 - **Visitors of your websites** ask a public assistant, on its own page or in a small widget, without an account and within the budget you set.
 
 With [MatOS](https://github.com/Real-TTX/MatOS) you do not even hand out the keys: MatAi **provides the capability `ai.openai`** of the Mat platform, and
@@ -59,6 +60,20 @@ gives every app its own relay user.
 - The answer **streams** in and is shown as **Markdown that cannot inject HTML** (the text becomes elements, never markup)
 - The person picks one of the virtual models **their role may use** (everyone, administrators, nobody); **images** for a model that reads them
 
+**Agents and the vault**
+- **Credentials** (*Agents, Credentials*): an **SSH key** (MatAi makes an **ed25519** pair and shows the public key for `authorized_keys`, or you paste one), an
+  **SSH password**, an **API token** for one base address (its header and scheme), an **MCP server** (Streamable HTTP, an optional bearer token). The secret is
+  **encrypted** (Data Protection) and **never shown again**; the first host key a server shows is **pinned**, a server that shows another is refused
+- **Agents**: a name, a virtual model, instructions, who may talk to it, and the credentials it **may use** – a credential that is not granted does not exist
+  for it. Its requests carry the tags `agent` and `agent:<name>`, so the routing policies give agents their own models; its usage is its own
+- **Tools that run in MatAi**: `ssh_exec` (a command on a granted server), `ssh_read_file` (over SFTP, never through a shell), `http_request` (below the token's
+  address; the token only in its header, no redirects), and the **tools of an MCP server** – so MatOS's MCP endpoint (apps, backups, updates) is a tool source
+  with a personal access token in the vault. A **timeout** and an **output cap** per agent
+- **Confirm before a change**: a read runs (a file, an HTTP GET, an MCP tool that says it only reads); a command runs without asking only when it is one simple
+  command on the agent's **list of allowed commands** (`uptime`, `docker ps*`, `systemctl status *`), and one that changes something only when the list names it
+  exactly; a chained, piped or redirected command, a `DELETE`, a destructive MCP tool **always wait** – in the chat, **Approve and run** or **Deny**
+- The **tool log**: every call, what ran where, for whom, who decided, the exit code, the output; kept a year
+
 **Public assistants**
 - An assistant is a name, a prompt (after the base instructions of its model), a virtual model, a welcome text, a **monthly budget**, **limits per visitor**
   (per minute and per day, counted for the address and for the browser), the longest question, how many messages go along, and the sites that may embed it
@@ -85,6 +100,14 @@ gives every app its own relay user.
 | A new conversation: the answer streams in, Stop ends it, copy and answer again below it | Dark |
 |---|---|
 | ![An answer streaming in](docs/images/chat-streaming.png) | ![The chat, dark](docs/images/chat-dark.png) |
+
+### Agents
+
+![An agent in the chat: uptime and df -h ran by themselves, systemctl restart waits for Approve and run or Deny](docs/images/agent-chat.png)
+
+| An SSH key made in MatAi: only the public key is shown | An agent: its model, the credentials it may use, the commands that run without asking | On a phone |
+|---|---|---|
+| ![The public key of a new SSH key](docs/images/credential-key.png) | ![The editor of an agent](docs/images/agent-edit.png) | ![The approval on a phone](docs/images/mobile-agent.png) |
 
 ### Profiles and virtual models
 
@@ -294,9 +317,9 @@ password.
 ```
 /data
 ├─ matai.db               SQLite: people, sessions, profiles (keys encrypted), virtual models and routes, clients (keys hashed), usage, prompt logs,
-│                         prices, conversations, assistants, transcripts, activity
+│                         prices, conversations, assistants, transcripts, credentials (secrets encrypted), agents and their grants, the tool log, activity
 ├─ config/system.json     JSON: the settings
-└─ dataprotection-keys/   the keys of Data Protection: cookies, the provider keys of the profiles, TOTP secrets
+└─ dataprotection-keys/   the keys of Data Protection: cookies, the provider keys of the profiles, the secrets of the vault, TOTP secrets
 ```
 
 - A request: the key of the client → the virtual model (on its list?) → the limits of client, model and pair → the base instructions, the parameters, the cap
@@ -316,12 +339,15 @@ dotnet test                           # unit tests and the whole site in memory 
 ```
 
 The dev stack is the app plus a SQLite web viewer on `http://localhost:2311`. The browser check (`tests/e2e`, Playwright with the installed Edge) runs against
-it with a fake OpenAI-compatible server on its network (`tests/e2e/stub`, alias `ollama`): the forms, the API with a routing policy, a binding, the chat, every page
+it with a fake OpenAI-compatible server on its network (`tests/e2e/stub`, alias `ollama`, which also plays a model that calls tools) and a throwaway SSH server
+(alias `sshd`): the forms, the API with a routing policy, a binding, the chat, an agent that runs, waits for approval and is denied on a real sshd, every page
 light, dark and on a phone; it removes what it makes.
 
 ```bash
 docker run -d --name matai-dev-stub --network matai-dev_default --network-alias ollama -v "$PWD/tests/e2e/stub:/stub:ro" node:22-alpine node /stub/server.js
+docker run -d --name matai-e2e-sshd --network matai-dev_default --network-alias sshd node:22-alpine sh -c "apk add --no-cache openssh >/dev/null && ssh-keygen -A && adduser -D -s /bin/sh deploy && sed -i 's/^deploy:!/deploy:*/' /etc/shadow && exec /usr/sbin/sshd -D -e"
 cd tests/e2e && npm install && node run.js http://localhost:2310
+docker rm -f matai-dev-stub matai-e2e-sshd
 ``` In `Development` the account **`admin@example.com` / `Start12345`** exists and the
 engine key is `dev-key`.
 
@@ -345,7 +371,8 @@ engine key is `dev-key`.
 | Public assistants: page, widget, limits per visitor, budget, question, transcripts by choice | ✅ |
 | Platform contract 2: `ai.openai` bindings, the Connections page; the engine API; sign-in through MatIdentity with back-channel logout | ✅ |
 | Routing policies (app, tag, model; send elsewhere or refuse), global, model and app instructions, client tags | ✅ |
-| Agents and automations (Hermes- or OpenClaw-style bots with tools and schedules) | Planned: the design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#agents-and-automations-later) |
+| Agents in the chat: a vault (SSH keys, passwords, API tokens, MCP servers), grants, SSH / HTTP / MCP tools, approve or deny, the tool log | ✅ (tested against a fake model and a real sshd) |
+| Automations (agents on a schedule, a webhook, a message of another app) | Planned: the design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#automations-later) |
 | Signing in with a ChatGPT subscription | ✗ not built: there is no documented, permitted way for a server to use a ChatGPT subscription; use an API key |
 
 ## License
