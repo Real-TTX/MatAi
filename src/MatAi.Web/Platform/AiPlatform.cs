@@ -86,6 +86,8 @@ public sealed class AiPlatform(
         o.Role("user", T("Benutzer (Chat)", "User (chat)"));
         // Contract 2: the OpenAI-compatible gateway of the other apps (a binding is a client: AiBindings), the sign-in through MatIdentity, the mail through MatSMTP.
         o.Provides(MatCapabilities.AiOpenAi, label: T("KI für", "AI for"));
+        // The MCP tools of an app for the agents (a binding is an MCP server credential of the vault: AiToolBindings); MatOS binds its own /mcp this way.
+        o.Provides(AiToolBindings.Capability, label: T("Werkzeuge für die Agenten von", "Tools for the agents from"));
         o.Consumes(MatCapabilities.IdentityOidc, optional: true);
         // The reports of the automations by mail (MATSMTP_*): without it they are only on the run's page.
         o.Consumes(MatCapabilities.MailSmtp, optional: true);

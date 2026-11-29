@@ -90,6 +90,7 @@ src/MatAi.Web              Razor Pages, controls, endpoints, Program.cs (cookie,
   Platform/                  AiPlatform (the MatApiDefinition and its values), AiIdentityUsers (sign-in and back-channel logout through MatIdentity)
   MatPlatform/               the copy of MatDesign's MatPlatform 2.4.0
   Platform/AiBindings        the bindings of ai.openai (a binding is a client: ClientService.BindClientAsync / UnbindClientAsync)
+  Platform/AiToolBindings    the bindings of ai.tools (a binding is an MCP server credential of the vault, fixed while it lasts: CredentialService.BindToolsAsync / UnbindToolsAsync)
   Infrastructure/            Auth (claims, SignInFlow, SessionValidation), Guards (setup, password change), RateLimits, DbBootstrapper, SecurityHeaders, HealthCheck
   Pages/                     Index (overview), Chat/ (+ _ToolRun, _Approval), Profiles/, Models/, Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
                              Agents/ (+ Runs, Run: the tool log), Automations/ (+ Runs, Run: a run with its approval), Credentials/ (the vault), Users/, Activity/, Connections/ (MatPlatform's <mat-connections />),

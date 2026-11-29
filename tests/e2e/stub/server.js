@@ -1,6 +1,6 @@
 // A fake OpenAI-compatible server for the browser checks and the screenshots: it answers /v1/models, /v1/chat/completions (also as a stream) and /v1/embeddings
 // with made-up text, so no real provider and no real key is ever used. Offered tools (an agent of MatAi), it calls them: "run: <command>" calls ssh_exec on the
-// first server, "read: <path>" ssh_read_file; after a tool result it answers with the result's last line. It also stands in for MatSMTP (an SMTP server on
+// first server, "read: <path>" ssh_read_file, "tool: <name> <json>" any tool it is offered; after a tool result it answers with the result's last line. It also stands in for MatSMTP (an SMTP server on
 // 2025 that keeps the mail, GET /mail lists it; see the end). Run on MatAi's dev network with the alias "ollama":
 //   docker run -d --name matai-dev-stub --network matai-dev_default --network-alias ollama -v <this folder>:/stub:ro node:22-alpine node /stub/server.js
 const http = require('http');
@@ -28,7 +28,14 @@ function agent(body) {
   const user = [...messages].reverse().find(m => m.role === 'user');
   const text = typeof user?.content === 'string' ? user.content.trim() : '';
   // Like a model, it reads the instruction of the first line (an automation's webhook input follows below it).
-  const m = /^(run|read):\s*(.+)$/.exec(text.split('\n')[0].trim());
+  const first = text.split('\n')[0].trim();
+  // "tool: <name> <json>": any tool it is offered, with those arguments (an MCP tool such as matos__list_apps).
+  const named = /^tool:\s*(\S+)\s*(\{.*\})?$/.exec(first);
+  if (named) {
+    if (!tools.some(t => t.function?.name === named[1])) { return null; }
+    return { role: 'assistant', content: null, tool_calls: [{ id: 'call_' + Date.now().toString(36), type: 'function', function: { name: named[1], arguments: named[2] || '{}' } }] };
+  }
+  const m = /^(run|read):\s*(.+)$/.exec(first);
   const name = m && (m[1] === 'run' ? 'ssh_exec' : 'ssh_read_file');
   const tool = name && tools.find(t => t.function?.name === name);
   if (!tool) { return null; }

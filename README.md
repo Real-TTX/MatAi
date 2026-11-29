@@ -393,7 +393,8 @@ engine key is `dev-key`.
 | Agents in the chat: a vault (SSH keys, passwords, API tokens, MCP servers), grants, SSH / HTTP / MCP tools, approve or deny, the tool log | ✅ (tested against a fake model and a real sshd) |
 | Automations: schedules (interval, daily, weekly in a time zone), webhook with a token, a budget per run, approval on the run's page, the weekly security audit | ✅ (tested against a fake model and a real sshd) |
 | A run's report by mail through MatSMTP (every run or only problems, the waiting call, the link; *Mail it again*) | ✅ (tested against an SMTP server of the browser check) |
-| Agents outside MatAi as clients, `ai.tools` from MatOS | Planned: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#automations) |
+| `ai.tools`: MatOS (or any app with an MCP server) reaches the vault by itself, a key MatAi makes, fixed while the binding lasts, granted to agents by an administrator | ✅ (tested through MatOS: installed, bound, an agent reads MatOS and an approved destructive tool runs without a second confirm) |
+| Agents outside MatAi as clients | Planned: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#automations) |
 | Signing in with a ChatGPT subscription | ✗ not built: there is no documented, permitted way for a server to use a ChatGPT subscription; use an API key |
 
 ## License

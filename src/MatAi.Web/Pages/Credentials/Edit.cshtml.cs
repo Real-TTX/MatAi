@@ -181,7 +181,13 @@ public class EditModel : PageModel
             return NotFound();
         }
 
-        await _credentials.DeleteAsync(Current.Id, HttpContext.RequestAborted);
+        if (!await _credentials.DeleteAsync(Current.Id, HttpContext.RequestAborted))
+        {
+            TempData["StatusMessage"] = $"{Current.Name} belongs to a binding: it goes when the binding is removed (in the Connections area or by {Current.ManagedBy}).";
+            TempData["IsError"] = true;
+            return RedirectToPage("/Credentials/Edit", new { id = Current.Id });
+        }
+
         await _activity.WriteAsync(ActivityKind.CredentialChanged, User.GetUsername(), $"Credential {Current.Name} deleted", ct: HttpContext.RequestAborted);
         TempData["StatusMessage"] = $"{Current.Name} deleted.";
         return RedirectToPage("/Credentials/Index");

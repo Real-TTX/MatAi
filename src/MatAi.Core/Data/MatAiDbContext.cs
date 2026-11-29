@@ -251,6 +251,8 @@ public class MatAiDbContext : DbContext
             e.Property(x => x.PassphraseProtected).HasMaxLength(2000);
             e.Property(x => x.HostKey).HasMaxLength(200);
             e.Property(x => x.Note).HasMaxLength(500);
+            e.Property(x => x.BoundTo).HasMaxLength(64);
+            e.Property(x => x.ManagedBy).HasMaxLength(64);
             e.HasIndex(x => x.Name).IsUnique().HasFilter("\"UpdateState\" <> 0");
             e.HasQueryFilter(x => x.UpdateState != UpdateState.Deleted);
         });

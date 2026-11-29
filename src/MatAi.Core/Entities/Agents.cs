@@ -67,6 +67,15 @@ public class Credential : AuditableEntity
 
     public int UseCount { get; set; }
 
+    /// <summary>
+    /// MCP server: the consumer of an <c>ai.tools</c> binding that made it (<c>matos</c>), or null for one entered by a person. A bound credential's name, address and
+    /// token are the binding's and stay fixed; it goes when the binding is removed.
+    /// </summary>
+    public string? BoundTo { get; set; }
+
+    /// <summary>Who made the binding (<c>matos</c>, <c>manual</c>), with <see cref="BoundTo"/>.</summary>
+    public string? ManagedBy { get; set; }
+
     public bool IsSsh => Kind is CredentialKind.SshKey or CredentialKind.SshPassword;
 }
 

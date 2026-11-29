@@ -148,7 +148,7 @@ MatOS's broker (`BindingBroker`) is generic, so no MatAi code is needed there; w
 
 1. **The catalog entry `matai.yml`**: web port **2310** (`ui.port`, `hostPort`; 2301 is MatNote's), the variables as now (`MATAI_API_KEY`, `MATAI_ADMIN_PASSWORD`,
    `MAT_API_KEY`, the `MATIDENTITY_*` of `identity.oidc`, the `MATSMTP_*` of `mail.smtp` for the reports of the automations, `MAT_PUBLIC_URL` for their links), `state` from `preview` to `beta` once the image `ghcr.io/real-ttx/matai` is published. MatAi's own
-   `/api` says `provides: ai.openai`, so the broker finds it without a word in the entry.
+   `/api` says `provides: ai.openai, ai.tools`, so the broker finds it without a word in the entry.
 2. **Consumers**: an app that wants AI names `consumes: - capability: ai.openai` (optional: true, `params: { model: fast }` when it wants another virtual model)
    in its catalog entry or its `/api`; it reads `MATAI_URL`, `MATAI_KEY`, `MATAI_MODEL` and works without them.
 3. **`Capabilities.AiOpenAi = "ai.openai"`** next to the others in `CatalogModels.cs` (only for code and tests that name it). The old branch `feature/matai` (MatAi
@@ -196,10 +196,28 @@ An agent is a name, a virtual model, its instructions and the credentials it **m
   when, exit code, output, duration), kept 365 days (`MaintenanceWorker`), and counts a use on its credential.
 - **Who may talk to an agent**: administrators (the default) or everyone who may chat (`Agent.Access`); the pages of the vault, the agents and the log are the
   administrators'. A person sees the outputs of their own conversation.
-- **MatOS as a tool source**: MatOS's MCP endpoint (`/mcp`, 21 tools over apps, backups, updates, with personal access tokens) is an MCP server credential with
-  the person's token: an agent gets MatOS's read tools without asking and its changes behind the approval. MatOS's own rule (a destructive tool wants
-  `confirm: true`) stays its own: MatAi does not know a particular server, so such a tool may be approved twice (MatAi's step, then the model's second call).
-  MatOS's nodes keep their SSH keys in MatDock; MatAi's vault is for agents and knows nothing of MatOS.
+- **MatOS as a tool source**: MatOS's MCP endpoint (`/mcp`, its tools over apps, backups, updates) reaches the vault by itself through **`ai.tools`** (below):
+  an agent it is granted to gets MatOS's read tools without asking and its changes behind the approval. It can still be entered by hand with a personal access
+  token of MatOS; then MatOS's own rule (a destructive tool wants `confirm: true`) stays, and such a tool may be approved twice (MatAi's step, then the model's
+  second call). MatOS's nodes keep their SSH keys in MatDock; MatAi's vault is for agents and knows nothing of MatOS.
+
+## ai.tools
+
+The capability through which an app's **MCP server** reaches the vault without a typed token (MatDesign docs/PLATFORM.md "ai.tools", built 2026-11-29). MatAi
+**provides** it; the consumer is the app with the tools (MatOS binds its own `/mcp`, an app names `consumes: - capability: ai.tools`).
+
+- **A binding is a credential** *MCP server* (`Platform/AiToolBindings`, `CredentialService.BindToolsAsync`): its name is the consumer id (`matos`, so its tools
+  are `matos__<tool>`), its address the consumer's internal address with the parameter `path` (default `/mcp`; a plain path, no `..`, no query), `BoundTo` and
+  `ManagedBy` say whose it is. MatAi makes the token (`mat-tools-` and 43 random characters, encrypted like every secret) when the binding is new or renewed and
+  answers it once as `MAT_AI_TOOLS_KEY` (with `MAT_AI_TOOLS_URL` and `_INTERNAL_URL`, MatAi's addresses; a key capability, so MatPlatform needed no change);
+  the consumer's MCP server accepts it as the bearer token. A rebind keeps the key and follows a new address.
+- **Fixed while the binding lasts**: a person changes only the note; the name, the address and the token stay the binding's, and *Delete* is not offered (the
+  credential goes when the broker or the Connections area removes the binding, with every grant). A credential of the same name that a person made, or another
+  broker's, is not taken over (`409`, the message says what to do).
+- **Least privilege stays**: a binding gives no agent anything. An administrator grants `matos` to the agents that may use MatOS (*Agents*), and the rules of
+  the tools stay as they are: a `readOnlyHint` tool runs, every `destructiveHint` tool waits for a person (the agent's allowed list cannot change that). This is
+  the promise the consumer relies on: MatOS takes MatAi's approval as the person's and asks no `confirm: true` of it. MatOS treats the key as an administrator
+  that is no person; who asked is in MatAi's tool log.
 
 ## Automations
 
@@ -234,11 +252,11 @@ An automation is an agent with a **task** and no person in the chat (`Core/Autom
   report* / *Mail it again*. Without MatSMTP the form says so and the report stays on the run's page.
 
 Later: an agent outside MatAi (Hermes, an OpenClaw-style bot) is a **client** like an app
-(`MATAI_URL` and its own key; every limit and policy apply), and a capability `ai.tools` through which MatOS binds the MCP tools of an app without a typed token.
+(`MATAI_URL` and its own key; every limit and policy apply).
 
 ## The platform contract and the engine API
 
-`AiPlatform` describes MatAi for MatOS on MatPlatform 2.4.0 (tiles, nine settings, a button; `provides: ai.openai`, `consumes: identity.oidc`, optional) and supplies the values from the services; the settings go through
+`AiPlatform` describes MatAi for MatOS on MatPlatform 2.4.0 (tiles, nine settings, a button; `provides: ai.openai, ai.tools`, `consumes: identity.oidc, mail.smtp`, optional) and supplies the values from the services; the settings go through
 `SystemConfigService` like the Settings page. The engine API (`/api/v1`) is MatOS's dialect for engines: status, clients (upsert with `managedBy`, a key only when
 made now), settings (`setupCompleted`). `MATAI_ADMIN_PASSWORD` seeds `admin` for a headless install.
 

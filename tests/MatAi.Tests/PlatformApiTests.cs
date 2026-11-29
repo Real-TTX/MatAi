@@ -30,6 +30,7 @@ public sealed class PlatformApiTests
         Assert.Empty(MatPlatformValidator.Validate(definition, sprite));
         Assert.Equal("matai", definition.App.Id);
         Assert.Equal(["identity.oidc", "mail.smtp"], definition.Consumes.Select(c => c.Capability).ToList());
+        Assert.Equal(["ai.openai", "ai.tools"], definition.Provides.Select(c => c.Capability).ToList());
         Assert.True(definition.Configure.Count <= 10);
         Assert.Equal(["requests24h", "tokensMonth", "costMonth", "failingProfiles", "clients", "conversations", "assistants"], definition.State.Select(s => s.Key).ToList());
     }

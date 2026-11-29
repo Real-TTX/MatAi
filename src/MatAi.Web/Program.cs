@@ -85,7 +85,7 @@ if (string.IsNullOrWhiteSpace(builder.Configuration[MatPlatformSettings.ApiKeyVa
     builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { [MatPlatformSettings.ApiKeyVariable] = engineKey });
 }
 
-// Contract 2: MatAi provides ai.openai (a binding is a client of the gateway, AiBindings) and consumes identity.oidc; the bindings MatAi consumes by hand live in the
+// Contract 2: MatAi provides ai.openai (a binding is a client of the gateway, AiBindings) and ai.tools (an MCP server of the vault, AiToolBindings) and consumes identity.oidc; the bindings MatAi consumes by hand live in the
 // data folder. The Connections area (/Connections) is for the administrators; MatAi's pages are English, so is MatPlatform's part of them.
 var platform = builder.AddMatPlatform<AiPlatform>(AiPlatform.Describe, o =>
 {
@@ -94,6 +94,7 @@ var platform = builder.AddMatPlatform<AiPlatform>(AiPlatform.Describe, o =>
     o.UiLanguage = _ => "en";
 });
 builder.Services.AddScoped<IMatBindingHandler, AiBindings>();
+builder.Services.AddScoped<IMatBindingHandler, AiToolBindings>();
 
 builder.Services.AddAuthentication(AuthConstants.CookieScheme)
     .AddCookie(AuthConstants.CookieScheme, options =>

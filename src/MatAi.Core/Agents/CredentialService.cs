@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using MatAi.Core.Data;
 using MatAi.Core.Entities;
@@ -20,6 +21,9 @@ public sealed record CredentialInput(
     string? Passphrase = null,
     bool Generate = false,
     string? Note = null);
+
+/// <summary>What an <c>ai.tools</c> binding did to the vault: the credential, the key when it was made now, whether the credential is new.</summary>
+public sealed record ToolBinding(Credential Credential, string? Key, bool Created);
 
 /// <summary>A credential with its secret in plain text, for a tool that is about to use it; never leaves MatAi.Core's tools.</summary>
 public sealed record UnlockedCredential(Credential Credential, string? Secret, string? Passphrase);
@@ -68,6 +72,11 @@ public sealed partial class CredentialService
         if (current is not null && current.Kind != input.Kind)
         {
             errors.Add(("Kind", "The kind of a credential cannot change. Add a new one."));
+        }
+
+        if (current?.BoundTo is { } consumer && (name != current.Name || (input.BaseUrl?.Trim() ?? current.BaseUrl) != current.BaseUrl || !string.IsNullOrWhiteSpace(input.Secret)))
+        {
+            errors.Add((string.Empty, $"The binding of {consumer} keeps the name, the address and the token of this credential. Only the note can change here."));
         }
 
         var creating = current is null;
@@ -218,21 +227,86 @@ public sealed partial class CredentialService
     public async Task<bool> ForgetHostKeyAsync(long id, CancellationToken ct = default)
         => await _db.Credentials.Where(c => c.Id == id).ExecuteUpdateAsync(s => s.SetProperty(c => c.HostKey, (string?)null).SetProperty(c => c.UpdateDate, DateTime.UtcNow), ct) > 0;
 
-    /// <summary>Deletes a credential: every grant ends at once, the row stays for the log (its secret is wiped).</summary>
+    /// <summary>
+    /// Deletes a credential: every grant ends at once, the row stays for the log (its secret is wiped). A credential of a binding goes only with the binding
+    /// (<see cref="UnbindToolsAsync"/>): false for it here.
+    /// </summary>
     public async Task<bool> DeleteAsync(long id, CancellationToken ct = default)
     {
         var credential = await _db.Credentials.FirstOrDefaultAsync(c => c.Id == id, ct);
-        if (credential is null)
+        if (credential is null || credential.BoundTo is not null)
         {
             return false;
         }
 
+        await WipeAsync(credential, ct);
+        return true;
+    }
+
+    // ------------------------------------------------------------------ ai.tools
+
+    /// <summary>The prefix of the keys MatAi makes for <c>ai.tools</c>: the consumer's MCP server sees it as the bearer token.</summary>
+    public const string ToolKeyPrefix = "mat-tools-";
+
+    /// <summary>The credentials of the <c>ai.tools</c> bindings.</summary>
+    public Task<List<Credential>> ListBoundAsync(CancellationToken ct = default)
+        => _db.Credentials.AsNoTracking().Where(c => c.BoundTo != null).OrderBy(c => c.Name).ToListAsync(ct);
+
+    /// <summary>
+    /// Makes or updates the MCP server credential of an <c>ai.tools</c> binding (docs/ARCHITECTURE.md "ai.tools"): its name is the consumer id, its address the
+    /// consumer's MCP endpoint, its token a key MatAi makes when the credential is new or <paramref name="renew"/> asks for one. Null with the reason when a
+    /// credential of that name was entered by a person or belongs to another broker: it is not taken over. The grants stay as an administrator set them.
+    /// </summary>
+    public async Task<(ToolBinding? Binding, string? Error)> BindToolsAsync(string consumer, string endpoint, string managedBy, bool renew, string? note, CancellationToken ct = default)
+    {
+        var credential = await _db.Credentials.FirstOrDefaultAsync(c => c.Name == consumer, ct);
+        if (credential is not null && (credential.BoundTo != consumer || credential.ManagedBy != managedBy))
+        {
+            return (null, credential.BoundTo is null
+                ? $"A credential named {consumer} was made by hand in MatAi. Rename or delete it, then connect again."
+                : $"The credential {consumer} belongs to a binding of {credential.ManagedBy}.");
+        }
+
+        var created = credential is null;
+        credential ??= new Credential { Name = consumer, Kind = CredentialKind.McpServer, BoundTo = consumer, ManagedBy = managedBy, Note = note };
+        credential.BaseUrl = endpoint;
+        string? key = null;
+        if (created || renew || credential.SecretProtected is null)
+        {
+            key = ToolKeyPrefix + RandomNumberGenerator.GetString("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", 43);
+            credential.SecretProtected = _protector.Protect(key);
+        }
+
+        if (created)
+        {
+            _db.Credentials.Add(credential);
+        }
+
+        await _db.SaveChangesAsync(ct);
+        return (new ToolBinding(credential, key, created), null);
+    }
+
+    /// <summary>Removes the credential of an <c>ai.tools</c> binding (only one made by <paramref name="managedBy"/>, any when null): every agent loses it at once.</summary>
+    public async Task<Credential?> UnbindToolsAsync(string consumer, string? managedBy, CancellationToken ct = default)
+    {
+        var credential = await _db.Credentials.FirstOrDefaultAsync(c => c.BoundTo == consumer && (managedBy == null || c.ManagedBy == managedBy), ct);
+        if (credential is null)
+        {
+            return null;
+        }
+
+        await WipeAsync(credential, ct);
+        return credential;
+    }
+
+    private async Task WipeAsync(Credential credential, CancellationToken ct)
+    {
+        var id = credential.Id;
         await _db.AgentCredentials.IgnoreQueryFilters().Where(g => g.CredentialId == id).ExecuteDeleteAsync(ct);
         credential.SecretProtected = null;
         credential.PassphraseProtected = null;
         _db.Credentials.Remove(credential);
         await _db.SaveChangesAsync(ct);
-        return true;
     }
 
     // ------------------------------------------------------------------ for the tools
