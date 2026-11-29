@@ -1,0 +1,147 @@
+@page
+@model MatAi.Web.Pages.Automations.EditModel
+@using MatAi.Core.Automations
+@{
+    var current = Model.Current;
+    var title = Model.IsEdit ? current?.Name ?? "Automation" : "Add an automation";
+    ViewData["Title"] = title;
+    ViewData["PageSub"] = "What the agent does, when it runs and how much it may use. It acts for you: its requests and its tool calls are in your name in the usage and the tool log.";
+    ViewData["Crumbs"] = Crumbs.Of(("Agents", "/Agents"), ("Automations", "/Automations"), (title, null));
+    ViewData["Width"] = "narrow";
+    var hook = current is null ? null : $"{Model.PublicBase}/hooks/automations/{current.Id}";
+}
+
+@if (Model.NewToken is { } token && hook is not null)
+{
+    <div class="mat-alert mat-alert--warning" role="alert">
+        <icon name="key" />
+        <div class="mat-alert__body">
+            <strong>The webhook's token, shown only now.</strong>
+            MatAi keeps only a hash of it; if it is lost, make a new one.
+        </div>
+    </div>
+    <section class="mat-card">
+        <div class="mat-card__head"><h2 class="mat-card__title">Call it</h2></div>
+        <div class="mat-card__body mat-stack">
+            <pre class="ai-secret mat-mono" id="hook-curl">curl -X POST @hook \
+  -H "Authorization: Bearer @token" \
+  -H "Content-Type: application/json" \
+  -d '{"input": "What the run should know"}'</pre>
+            <div class="mat-btn-row mat-btn-row--plain">
+                <button type="button" class="mat-btn mat-btn--primary" data-copy="#hook-curl"><icon name="copy" /><span>Copy the call</span></button>
+            </div>
+        </div>
+    </section>
+}
+
+@if (Model.AgentOptions.Count == 0)
+{
+    <div class="mat-alert mat-alert--info" role="status">
+        <icon name="info" />
+        <div class="mat-alert__body">An automation needs an agent. <a href="/Agents/Edit">Add an agent</a> with the credentials of your servers first.</div>
+    </div>
+}
+
+<form method="post" class="mat-form @(Model.NewToken is null ? string.Empty : "ai-section")" novalidate>
+    <partial name="_ValidationSummary" />
+
+    <section class="mat-card">
+        <div class="mat-card__head"><h2 class="mat-card__title">Automation</h2></div>
+        <div class="mat-card__body mat-stack">
+            <mat-field label="Name" asp-for="Input.Name" required="true" hint="Its requests carry the tags automation and automation:name.">
+                <input asp-for="Input.Name" class="mat-input mat-mono" required maxlength="64" pattern="[a-z0-9][a-z0-9\-]{0,63}" autocomplete="off" data-msg-required="Please enter a name." data-msg-pattern="Use small letters, digits and -." />
+            </mat-field>
+            <mat-field label="Agent" asp-for="Input.AgentId" required="true" hint="Its model, its instructions, the credentials it may use, its list of allowed commands.">
+                <select asp-for="Input.AgentId" class="mat-select" required data-msg-required="Please choose an agent.">
+                    <option value="">Choose …</option>
+                    @foreach (var a in Model.AgentOptions)
+                    {
+                        <option value="@a.Id" selected="@(a.Id == Model.Input.AgentId)">@a.Name</option>
+                    }
+                </select>
+            </mat-field>
+            <mat-field label="Task" asp-for="Input.Task" required="true" hint="What the agent is told each time. A webhook's input is added below it.">
+                <textarea asp-for="Input.Task" class="mat-input" rows="7" required maxlength="20000" data-msg-required="Please write the task."></textarea>
+            </mat-field>
+            <label class="mat-check"><input asp-for="Input.Enabled" type="checkbox" /><span class="mat-check__text">On (off: no schedule and no webhook; Run now still works)</span></label>
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">When</h2></div>
+        <div class="mat-card__body mat-stack">
+            <mat-field label="Runs" asp-for="Input.Trigger">
+                <select asp-for="Input.Trigger" class="mat-select">
+                    <option value="Manual" selected="@(Model.Input.Trigger == AutomationTrigger.Manual)">Only by hand (or its webhook)</option>
+                    <option value="Interval" selected="@(Model.Input.Trigger == AutomationTrigger.Interval)">Every so many minutes</option>
+                    <option value="Daily" selected="@(Model.Input.Trigger == AutomationTrigger.Daily)">Every day</option>
+                    <option value="Weekly" selected="@(Model.Input.Trigger == AutomationTrigger.Weekly)">Every week</option>
+                </select>
+            </mat-field>
+            <div data-show-if="#Input_Trigger" data-show-value="Interval">
+                <mat-field label="Every (minutes)" asp-for="Input.EveryMinutes" required="true" hint="@($"At least {AutomationSchedule.MinEveryMinutes}; 60 is every hour, 1440 every day.")">
+                    <input asp-for="Input.EveryMinutes" type="number" class="mat-input" min="@AutomationSchedule.MinEveryMinutes" max="@AutomationSchedule.MaxEveryMinutes" inputmode="numeric" required data-msg-required="Please enter the minutes." />
+                </mat-field>
+            </div>
+            <div class="mat-grid mat-grid--2" data-show-if="#Input_Trigger" data-show-value="Daily,Weekly">
+                <mat-field label="At" asp-for="Input.AtTime" required="true">
+                    <input asp-for="Input.AtTime" type="time" class="mat-input" required data-msg-required="Please enter a time." />
+                </mat-field>
+                <div data-show-if="#Input_Trigger" data-show-value="Weekly">
+                    <mat-field label="On" asp-for="Input.OnDay">
+                        <select asp-for="Input.OnDay" class="mat-select">
+                            @foreach (var day in new[] { DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday })
+                            {
+                                <option value="@day" selected="@(Model.Input.OnDay == day)">@day</option>
+                            }
+                        </select>
+                    </mat-field>
+                </div>
+            </div>
+            <div data-show-if="#Input_Trigger" data-show-value="Daily,Weekly">
+                <mat-field label="Time zone" asp-for="Input.TimeZone">
+                    <select asp-for="Input.TimeZone" class="mat-select">
+                        @foreach (var zone in Model.Zones)
+                        {
+                            <option value="@zone" selected="@(zone == Model.Input.TimeZone)">@zone</option>
+                        }
+                    </select>
+                </mat-field>
+            </div>
+            <label class="mat-check"><input asp-for="Input.WebhookEnabled" type="checkbox" /><span class="mat-check__text">Its webhook may start it (another app, a monitor, a script)</span></label>
+            @if (current is { WebhookEnabled: true } && hook is not null)
+            {
+                <div class="mat-kv">
+                    <span>Address</span><strong class="mat-mono">POST @hook</strong>
+                    <span>Token</span><strong class="mat-mono">@(current.WebhookTokenHint ?? "none yet")</strong>
+                </div>
+                <div class="mat-btn-row mat-btn-row--plain">
+                    <button type="submit" class="mat-btn mat-btn--secondary" asp-page-handler="NewToken" asp-route-id="@current.Id" formnovalidate data-confirm="@(current.WebhookTokenHash is null ? "Make the token of the webhook?" : "Make a new token? The old one stops working at once.")" data-confirm-ok="Make it"><icon name="key" /><span>@(current.WebhookTokenHash is null ? "Make the token" : "Make a new token")</span></button>
+                </div>
+            }
+            else if (Model.IsEdit)
+            {
+                <span class="mat-hint">Save with the webhook on, then make its token here.</span>
+            }
+        </div>
+    </section>
+
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Limits</h2></div>
+        <div class="mat-card__body mat-stack">
+            <mat-field label="Tokens per run" asp-for="Input.TokenBudget" hint="@($"In and out, all steps together; the run stops when they are used. The agent's steps and its timeout apply too.")">
+                <input asp-for="Input.TokenBudget" type="number" class="mat-input" min="@AutomationService.MinBudget" max="@AutomationService.MaxBudget" step="1000" inputmode="numeric" />
+            </mat-field>
+        </div>
+    </section>
+
+    <div class="mat-btn-row">
+        <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+        <a href="/Automations" class="mat-btn mat-btn--secondary"><icon name="back" /><span>Back</span></a>
+        @if (Model.IsEdit)
+        {
+            <span class="mat-btn-row__spacer"></span>
+            <button type="submit" class="mat-btn mat-btn--danger mat-btn--end" asp-page-handler="Delete" asp-route-id="@Model.Id" formnovalidate data-confirm="Delete the automation @current?.Name? A run that waits is stopped; the runs and the log stay." data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
+        }
+    </div>
+</form>

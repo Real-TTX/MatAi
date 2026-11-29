@@ -1,0 +1,120 @@
+@page
+@model MatAi.Web.Pages.Automations.RunModel
+@using MatAi.Core.Agents
+@using MatAi.Core.Automations
+@{
+    var r = Model.Current!;
+    ViewData["Title"] = $"{r.AutomationName}, run {r.Id}";
+    ViewData["PageSub"] = $"{RunsModel.StartLabel(r.Start)}, {Format.DateTimeLocal(r.CreateDate)}.";
+    ViewData["Crumbs"] = Crumbs.Of(("Agents", "/Agents"), ("Automations", "/Automations"), ("Runs", "/Automations/Runs?automation=" + r.AutomationId), ("Run " + r.Id, null));
+    ViewData["ActiveHref"] = "/Automations";
+    ViewData["Width"] = "narrow";
+}
+
+@if (r.IsOpen && r.Status != MatAi.Core.Entities.AutomationRunStatus.Waiting)
+{
+    <div class="ai-reload" data-reload="4" hidden></div>
+}
+
+<section class="mat-card">
+    <div class="mat-card__head">
+        <h2 class="mat-card__title">The run</h2>
+        <span class="mat-pill @RunTone.Of(r.Status)">@AutomationService.StatusLabel(r.Status)</span>
+    </div>
+    <div class="mat-card__body mat-stack">
+        <div class="mat-kv">
+            <span>Automation</span><strong><a class="mat-mono" href="/Automations/Edit?id=@r.AutomationId">@r.AutomationName</a></strong>
+            <span>Started</span><strong>@(r.StartedUtc is { } s ? Format.DateTimeLocal(s) : "Not yet")</strong>
+            @if (r.EndedUtc is { } e) { <span>Ended</span><strong>@Format.DateTimeLocal(e)</strong> }
+            <span>Tokens</span><strong>@r.Tokens.ToString("N0")</strong>
+            <span>Tool calls</span><strong>@Model.Runs.Count</strong>
+        </div>
+        @if (r.Error is { } error) { <div class="mat-alert mat-alert--danger" role="alert"><icon name="alert" /><div class="mat-alert__body">@error</div></div> }
+        @if (r.Input is { } input)
+        {
+            <details class="mat-collapse">
+                <summary>What the webhook sent <icon name="chevron-down" class="mat-accordion__chev" /></summary>
+                <div class="mat-accordion__body"><pre class="ai-output mat-mono">@input</pre></div>
+            </details>
+        }
+    </div>
+</section>
+
+@if (Model.Waiting is { } waiting)
+{
+    <section class="ai-approval ai-section" aria-labelledby="approval-@waiting.Id">
+        <div class="ai-approval__head">
+            <icon name="shield" />
+            <h2 class="ai-approval__title" id="approval-@waiting.Id">@waiting.AgentName wants to use @waiting.Tool@(waiting.CredentialName is { } on ? " on " + on : string.Empty)</h2>
+        </div>
+        <pre class="ai-output mat-mono">@waiting.Input</pre>
+        @if (waiting.Target is { } target) { <div class="mat-hint mat-mono">@target</div> }
+        @if (waiting.Reason is { } reason) { <p class="mat-hint">@reason</p> }
+        <form method="post" class="mat-btn-row mat-btn-row--plain">
+            <input type="hidden" name="toolRunId" value="@waiting.Id" />
+            <button type="submit" class="mat-btn mat-btn--primary" asp-page-handler="Decide" asp-route-id="@r.Id" name="approve" value="true"><icon name="check" /><span>Approve and run</span></button>
+            <button type="submit" class="mat-btn mat-btn--secondary" asp-page-handler="Decide" asp-route-id="@r.Id" name="approve" value="false"><icon name="x" /><span>Deny</span></button>
+        </form>
+        <p class="mat-hint">Approved, the call runs and the run goes on. To let the agent do this without asking next time, put the command on its <a href="/Agents/Edit?id=@waiting.AgentId">list of allowed commands</a>.</p>
+    </section>
+}
+
+@if (r.Result is { } result && r.Status != MatAi.Core.Entities.AutomationRunStatus.Waiting)
+{
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Report</h2></div>
+        <div class="mat-card__body">
+            <div class="ai-msg__body" data-markdown>@result</div>
+        </div>
+    </section>
+}
+
+@if (Model.Conversation is { } conversation)
+{
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Steps</h2></div>
+        <div class="mat-card__body ai-steps">
+            @foreach (var m in conversation.Messages)
+            {
+                if (m.Role == "user")
+                {
+                    <details class="mat-collapse">
+                        <summary>The task <icon name="chevron-down" class="mat-accordion__chev" /></summary>
+                        <div class="mat-accordion__body"><pre class="ai-output">@m.Content</pre></div>
+                    </details>
+                }
+                else if (m.Role == "tool")
+                {
+                    if (m.ToolRunId is { } runId && Model.Runs.TryGetValue(runId, out var run))
+                    {
+                        <partial name="/Pages/Chat/_ToolRun.cshtml" model="run" />
+                    }
+                }
+                else if (!string.IsNullOrEmpty(m.Content))
+                {
+                    <div class="ai-msg ai-msg--assistant">
+                        <div class="ai-msg__who">@r.AutomationName</div>
+                        <div class="ai-msg__body" data-markdown>@m.Content</div>
+                    </div>
+                }
+            }
+        </div>
+    </section>
+}
+
+<div class="mat-btn-row ai-section">
+    <a href="/Automations/Runs?automation=@r.AutomationId" class="mat-btn mat-btn--secondary"><icon name="back" /><span>Back</span></a>
+    @if (!r.IsOpen)
+    {
+        <form method="post">
+            <button type="submit" class="mat-btn mat-btn--secondary" asp-page-handler="Again" asp-route-id="@r.Id"><icon name="refresh" /><span>Run again</span></button>
+        </form>
+    }
+    @if (r.Status is MatAi.Core.Entities.AutomationRunStatus.Waiting or MatAi.Core.Entities.AutomationRunStatus.Queued)
+    {
+        <span class="mat-btn-row__spacer"></span>
+        <form method="post" data-confirm="Stop this run? A call that waits never runs." data-confirm-ok="Stop" data-confirm-danger>
+            <button type="submit" class="mat-btn mat-btn--danger mat-btn--end" asp-page-handler="Stop" asp-route-id="@r.Id"><icon name="stop" /><span>Stop</span></button>
+        </form>
+    }
+</div>

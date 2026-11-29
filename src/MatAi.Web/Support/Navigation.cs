@@ -32,9 +32,9 @@ public static class Navigation
 {
     /// <summary>
     /// What the signed-in person sees: the chat (when it is on); an administrator also the gateway (overview, profiles, virtual models, clients, usage, prices),
-    /// the agents (agents, credentials, the tool log), the public assistants and the administration (people, activity, settings). A badge warns about failing profiles.
+    /// the agents (agents, automations with a badge for the runs that wait for an approval, credentials, the tool log), the public assistants and the administration (people, activity, settings). A badge warns about failing profiles.
     /// </summary>
-    public static IReadOnlyList<NavGroup> For(bool isAdmin, bool chatEnabled, int failingProfiles)
+    public static IReadOnlyList<NavGroup> For(bool isAdmin, bool chatEnabled, int failingProfiles, int waitingRuns = 0)
     {
         var groups = new List<NavGroup>();
         var top = new List<NavItem>();
@@ -61,6 +61,7 @@ public static class Navigation
             ]));
             groups.Add(new("Agents", [
                 new("Agents", "/Agents", "wrench"),
+                new("Automations", "/Automations", "clock", waitingRuns > 0 ? NavBadge.Count(waitingRuns, "warn", waitingRuns == 1 ? "run waits for approval" : "runs wait for approval") : null),
                 new("Credentials", "/Credentials", "lock"),
                 new("Tool log", "/Agents/Runs", "terminal"),
             ]));

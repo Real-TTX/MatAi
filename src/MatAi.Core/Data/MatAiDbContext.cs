@@ -39,6 +39,8 @@ public class MatAiDbContext : DbContext
     public DbSet<Agent> Agents => Set<Agent>();
     public DbSet<AgentCredential> AgentCredentials => Set<AgentCredential>();
     public DbSet<ToolRun> ToolRuns => Set<ToolRun>();
+    public DbSet<Automation> Automations => Set<Automation>();
+    public DbSet<AutomationRun> AutomationRuns => Set<AutomationRun>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -200,6 +202,7 @@ public class MatAiDbContext : DbContext
             e.Property(x => x.VirtualModel).HasMaxLength(64).IsRequired();
             e.HasIndex(x => new { x.UserId, x.LastMessageUtc });
             e.HasIndex(x => x.AgentId);
+            e.HasIndex(x => x.AutomationId);
         });
 
         modelBuilder.Entity<ChatMessage>(e =>
@@ -292,6 +295,35 @@ public class MatAiDbContext : DbContext
             e.HasIndex(x => new { x.ConversationId, x.Status });
             e.HasIndex(x => new { x.AgentId, x.CreateDate });
         });
+
+        modelBuilder.Entity<Automation>(e =>
+        {
+            e.ToTable("Automation");
+            e.Property(x => x.Name).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Task).HasMaxLength(20000).IsRequired();
+            e.Property(x => x.Trigger).HasConversion<int>();
+            e.Property(x => x.OnDay).HasConversion<int?>();
+            e.Property(x => x.TimeZone).HasMaxLength(100).IsRequired();
+            e.Property(x => x.WebhookTokenHash).HasMaxLength(128);
+            e.Property(x => x.WebhookTokenHint).HasMaxLength(32);
+            e.HasIndex(x => x.Name).IsUnique().HasFilter("\"UpdateState\" <> 0");
+            e.HasIndex(x => x.NextRunUtc);
+            e.HasOne(x => x.Agent).WithMany().HasForeignKey(x => x.AgentId).OnDelete(DeleteBehavior.Restrict);
+            e.HasQueryFilter(x => x.UpdateState != UpdateState.Deleted);
+        });
+
+        modelBuilder.Entity<AutomationRun>(e =>
+        {
+            e.ToTable("AutomationRun");
+            e.Property(x => x.AutomationName).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Start).HasConversion<int>();
+            e.Property(x => x.Status).HasConversion<int>();
+            e.Property(x => x.Input).HasMaxLength(16000);
+            e.Property(x => x.Result).HasMaxLength(20000);
+            e.Property(x => x.Error).HasMaxLength(1000);
+            e.HasIndex(x => new { x.AutomationId, x.CreateDate });
+            e.HasIndex(x => x.Status);
+        });
     }
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
@@ -308,7 +340,7 @@ public class MatAiDbContext : DbContext
 
     /// <summary>The entities whose delete is real (content and counts, see the class summary).</summary>
     private static bool HardDelete(AuditableEntity entity)
-        => entity is UsageRecord or PromptLog or Conversation or ChatMessage or AssistantTranscript or UserSession or ModelRoute or ClientModelLimit or AgentCredential or ToolRun;
+        => entity is UsageRecord or PromptLog or Conversation or ChatMessage or AssistantTranscript or UserSession or ModelRoute or ClientModelLimit or AgentCredential or ToolRun or AutomationRun;
 
     /// <summary>Fills audit columns and turns deletes into soft deletes (except <see cref="HardDelete"/>).</summary>
     private void ApplyAudit()

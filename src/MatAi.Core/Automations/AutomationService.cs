@@ -1,0 +1,533 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using System.Threading.Channels;
+using MatAi.Core.Agents;
+using MatAi.Core.Chat;
+using MatAi.Core.Data;
+using MatAi.Core.Entities;
+using MatAi.Core.Security;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace MatAi.Core.Automations;
+
+/// <summary>What a person enters for an automation.</summary>
+public sealed record AutomationInput(
+    string Name,
+    long AgentId,
+    string Task,
+    bool Enabled,
+    AutomationTrigger Trigger,
+    int? EveryMinutes,
+    int? AtMinute,
+    DayOfWeek? OnDay,
+    string? TimeZone,
+    bool WebhookEnabled,
+    int TokenBudget);
+
+/// <summary>Work for the worker: a run to start, or a decision about the call a run waits for.</summary>
+public sealed record AutomationWork(long RunId, long? ToolRunId = null, bool Approve = false, long? DecidedBy = null);
+
+/// <summary>The runs that wait for the worker (one at a time, in order).</summary>
+public sealed class AutomationQueue
+{
+    private readonly Channel<AutomationWork> _channel = Channel.CreateUnbounded<AutomationWork>(new UnboundedChannelOptions { SingleReader = true });
+
+    public ChannelReader<AutomationWork> Reader => _channel.Reader;
+
+    public void Enqueue(AutomationWork work) => _channel.Writer.TryWrite(work);
+}
+
+/// <summary>
+/// The automations: an agent with a task that runs by itself (<see cref="AutomationSchedule"/>), on its webhook, or by hand. A run is the agent's turn
+/// (<see cref="AgentRunner"/>) on a conversation of the owner that the chat does not list, with the tags <c>automation</c> and <c>automation:&lt;name&gt;</c> and a
+/// token budget. Nobody sits in the chat, so a tool call that waits for an approval stops the run (<see cref="AutomationRunStatus.Waiting"/>) until an
+/// administrator decides on the run's page; a run that fails, runs out of steps or of tokens stops. Nothing retries by itself, and an automation never has two
+/// open runs.
+/// </summary>
+public sealed partial class AutomationService
+{
+    public const int MaxInput = 16_000;
+    public const int MinBudget = 1_000;
+    public const int MaxBudget = 2_000_000;
+
+    private readonly MatAiDbContext _db;
+    private readonly ConversationService _conversations;
+    private readonly AgentRunner _runner;
+    private readonly AutomationQueue _queue;
+    private readonly ILogger<AutomationService> _logger;
+
+    public AutomationService(MatAiDbContext db, ConversationService conversations, AgentRunner runner, AutomationQueue queue, ILogger<AutomationService> logger)
+    {
+        _db = db;
+        _conversations = conversations;
+        _runner = runner;
+        _queue = queue;
+        _logger = logger;
+    }
+
+    public Task<List<Automation>> ListAsync(CancellationToken ct = default)
+        => _db.Automations.AsNoTracking().Include(a => a.Agent).OrderBy(a => a.Name).ToListAsync(ct);
+
+    public Task<Automation?> FindAsync(long id, CancellationToken ct = default)
+        => _db.Automations.AsNoTracking().Include(a => a.Agent).FirstOrDefaultAsync(a => a.Id == id, ct);
+
+    /// <summary>The runs, the newest first; of one automation or of all.</summary>
+    public Task<List<AutomationRun>> RunsAsync(long? automationId = null, int max = 500, CancellationToken ct = default)
+        => _db.AutomationRuns.AsNoTracking().Where(r => automationId == null || r.AutomationId == automationId).OrderByDescending(r => r.Id).Take(max).ToListAsync(ct);
+
+    public Task<AutomationRun?> RunAsync(long id, CancellationToken ct = default)
+        => _db.AutomationRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct);
+
+    /// <summary>The transcript of a run: its conversation with every message (an administrator reads it on the run's page).</summary>
+    public async Task<Conversation?> TranscriptAsync(AutomationRun run, CancellationToken ct = default)
+        => run.ConversationId is { } id
+            ? await _db.Conversations.AsNoTracking().Include(c => c.Messages.OrderBy(m => m.Id)).FirstOrDefaultAsync(c => c.Id == id && c.AutomationId == run.AutomationId, ct)
+            : null;
+
+    /// <summary>The last run of each automation, by its id.</summary>
+    public async Task<Dictionary<long, AutomationRun>> LastRunsAsync(CancellationToken ct = default)
+        => (await _db.AutomationRuns.AsNoTracking().GroupBy(r => r.AutomationId).Select(g => g.OrderByDescending(r => r.Id).First()).ToListAsync(ct)).ToDictionary(r => r.AutomationId);
+
+    /// <summary>How many runs wait for an approval (the badge of the menu).</summary>
+    public Task<int> WaitingCountAsync(CancellationToken ct = default) => _db.AutomationRuns.CountAsync(r => r.Status == AutomationRunStatus.Waiting, ct);
+
+    // ------------------------------------------------------------------ settings
+
+    public async Task<List<(string Field, string Message)>> ValidateAsync(long? id, AutomationInput input, CancellationToken ct = default)
+    {
+        var errors = new List<(string, string)>();
+        var name = input.Name?.Trim() ?? string.Empty;
+        if (!NamePattern().IsMatch(name))
+        {
+            errors.Add(("Name", "Use 1 to 64 small letters, digits and -, starting with a letter or digit."));
+        }
+        else if (await _db.Automations.AnyAsync(a => a.Name == name && a.Id != (id ?? 0), ct))
+        {
+            errors.Add(("Name", "Another automation has this name."));
+        }
+
+        if (!await _db.Agents.AnyAsync(a => a.Id == input.AgentId, ct))
+        {
+            errors.Add(("AgentId", "Choose an agent."));
+        }
+
+        if (string.IsNullOrWhiteSpace(input.Task))
+        {
+            errors.Add(("Task", "Write what the agent should do."));
+        }
+        else if (input.Task.Length > 20_000)
+        {
+            errors.Add(("Task", "Keep the task to 20,000 characters."));
+        }
+
+        switch (input.Trigger)
+        {
+            case AutomationTrigger.Interval when input.EveryMinutes is not (>= AutomationSchedule.MinEveryMinutes and <= AutomationSchedule.MaxEveryMinutes):
+                errors.Add(("EveryMinutes", $"From {AutomationSchedule.MinEveryMinutes} minutes to 31 days."));
+                break;
+            case AutomationTrigger.Daily or AutomationTrigger.Weekly when input.AtMinute is not (>= 0 and < 1440):
+                errors.Add(("AtTime", "Enter a time of day."));
+                break;
+        }
+
+        if (input.Trigger == AutomationTrigger.Weekly && input.OnDay is null)
+        {
+            errors.Add(("OnDay", "Choose a day."));
+        }
+
+        if (input.Trigger is AutomationTrigger.Daily or AutomationTrigger.Weekly
+            && (string.IsNullOrWhiteSpace(input.TimeZone) || !TimeZoneInfo.TryFindSystemTimeZoneById(input.TimeZone, out _)))
+        {
+            errors.Add(("TimeZone", "Choose a time zone."));
+        }
+
+        if (input.TokenBudget is < MinBudget or > MaxBudget)
+        {
+            errors.Add(("TokenBudget", $"From {MinBudget:N0} to {MaxBudget:N0} tokens."));
+        }
+
+        return errors;
+    }
+
+    /// <summary>Saves an automation and plans its next run; a new one acts for <paramref name="ownerUserId"/>.</summary>
+    public async Task<(Automation? Automation, List<(string Field, string Message)> Errors)> SaveAsync(long? id, AutomationInput input, long ownerUserId, CancellationToken ct = default)
+    {
+        var automation = id is null ? null : await _db.Automations.FirstOrDefaultAsync(a => a.Id == id, ct);
+        if (id is not null && automation is null)
+        {
+            return (null, [(string.Empty, "The automation no longer exists.")]);
+        }
+
+        var errors = await ValidateAsync(id, input, ct);
+        if (errors.Count > 0)
+        {
+            return (null, errors);
+        }
+
+        var creating = automation is null;
+        automation ??= new Automation { OwnerUserId = ownerUserId };
+        var scheduleChanged = creating || automation.Trigger != input.Trigger || automation.EveryMinutes != input.EveryMinutes || automation.AtMinute != input.AtMinute
+                              || automation.OnDay != input.OnDay || automation.TimeZone != (input.TimeZone ?? "UTC") || automation.Enabled != input.Enabled;
+        automation.Name = input.Name.Trim();
+        automation.AgentId = input.AgentId;
+        automation.Task = input.Task.Trim();
+        automation.Enabled = input.Enabled;
+        automation.Trigger = input.Trigger;
+        automation.EveryMinutes = input.Trigger == AutomationTrigger.Interval ? input.EveryMinutes : null;
+        automation.AtMinute = input.Trigger is AutomationTrigger.Daily or AutomationTrigger.Weekly ? input.AtMinute : null;
+        automation.OnDay = input.Trigger == AutomationTrigger.Weekly ? input.OnDay : null;
+        automation.TimeZone = string.IsNullOrWhiteSpace(input.TimeZone) ? "UTC" : input.TimeZone.Trim();
+        automation.WebhookEnabled = input.WebhookEnabled;
+        automation.TokenBudget = input.TokenBudget;
+        if (scheduleChanged)
+        {
+            automation.NextRunUtc = AutomationSchedule.Next(automation, DateTime.UtcNow);
+        }
+
+        if (creating)
+        {
+            _db.Automations.Add(automation);
+        }
+
+        await _db.SaveChangesAsync(ct);
+        return (automation, []);
+    }
+
+    /// <summary>A new token for the webhook (the old one stops working); only its hash is kept, the token is returned once.</summary>
+    public async Task<string?> NewWebhookTokenAsync(long id, CancellationToken ct = default)
+    {
+        var token = "mah-" + System.Security.Cryptography.RandomNumberGenerator.GetString("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", 40);
+        var updated = await _db.Automations.Where(a => a.Id == id).ExecuteUpdateAsync(s => s
+            .SetProperty(a => a.WebhookTokenHash, ClientKeys.Hash(token))
+            .SetProperty(a => a.WebhookTokenHint, ClientKeys.Hint(token))
+            .SetProperty(a => a.UpdateDate, DateTime.UtcNow), ct);
+        return updated > 0 ? token : null;
+    }
+
+    /// <summary>Deletes an automation; a run that waits is stopped, the runs and the log stay.</summary>
+    public async Task<bool> DeleteAsync(long id, long byUserId, CancellationToken ct = default)
+    {
+        var automation = await _db.Automations.FirstOrDefaultAsync(a => a.Id == id, ct);
+        if (automation is null)
+        {
+            return false;
+        }
+
+        foreach (var open in await _db.AutomationRuns.Where(r => r.AutomationId == id && (r.Status == AutomationRunStatus.Waiting || r.Status == AutomationRunStatus.Queued)).Select(r => r.Id).ToListAsync(ct))
+        {
+            await StopAsync(open, byUserId, ct);
+        }
+
+        automation.WebhookTokenHash = null;
+        automation.NextRunUtc = null;
+        _db.Automations.Remove(automation);
+        await _db.SaveChangesAsync(ct);
+        return true;
+    }
+
+    // ------------------------------------------------------------------ starting and running
+
+    /// <summary>
+    /// Starts a run (it is queued for the worker). A schedule and a webhook start only a switched-on automation; nothing starts while a run of the automation is
+    /// open (queued, running or waiting for an approval).
+    /// </summary>
+    public async Task<(AutomationRun? Run, string? Error)> StartAsync(long automationId, AutomationStart start, string? input = null, long? byUserId = null, CancellationToken ct = default)
+    {
+        var automation = await _db.Automations.AsNoTracking().FirstOrDefaultAsync(a => a.Id == automationId, ct);
+        if (automation is null)
+        {
+            return (null, "The automation does not exist.");
+        }
+
+        if (start != AutomationStart.Manual && !automation.Enabled)
+        {
+            return (null, "The automation is switched off.");
+        }
+
+        if (await _db.AutomationRuns.AnyAsync(r => r.AutomationId == automationId && (r.Status == AutomationRunStatus.Queued || r.Status == AutomationRunStatus.Running || r.Status == AutomationRunStatus.Waiting), ct))
+        {
+            return (null, "A run of this automation is still open.");
+        }
+
+        var run = new AutomationRun
+        {
+            AutomationId = automation.Id,
+            AutomationName = automation.Name,
+            Start = start,
+            Status = AutomationRunStatus.Queued,
+            Input = input is null ? null : input.Length <= MaxInput ? input : input[..MaxInput],
+            ByUserId = byUserId,
+        };
+        _db.AutomationRuns.Add(run);
+        await _db.SaveChangesAsync(ct);
+        _queue.Enqueue(new AutomationWork(run.Id));
+        return (run, null);
+    }
+
+    /// <summary>
+    /// A decision about the call a run waits for (an administrator's, for the owner): it goes to the worker, which runs the call (or not) and the rest of the run.
+    /// </summary>
+    public async Task<string?> DecideAsync(long runId, long toolRunId, bool approve, long byUserId, CancellationToken ct = default)
+    {
+        var run = await _db.AutomationRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == runId, ct);
+        if (run is not { Status: AutomationRunStatus.Waiting } || run.ConversationId is null)
+        {
+            return "This run does not wait for a decision.";
+        }
+
+        if (!await _db.ToolRuns.AnyAsync(t => t.Id == toolRunId && t.ConversationId == run.ConversationId && t.Status == ToolRunStatus.Waiting && t.DecidedUtc == null, ct))
+        {
+            return "This step was decided already.";
+        }
+
+        var claimed = await _db.AutomationRuns.Where(r => r.Id == runId && r.Status == AutomationRunStatus.Waiting)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, AutomationRunStatus.Queued), ct);
+        if (claimed == 0)
+        {
+            return "This run does not wait for a decision.";
+        }
+
+        _queue.Enqueue(new AutomationWork(runId, toolRunId, approve, byUserId));
+        return null;
+    }
+
+    /// <summary>Stops a run that is queued or waits: a waiting call is dropped (it never runs).</summary>
+    public async Task<bool> StopAsync(long runId, long byUserId, CancellationToken ct = default)
+    {
+        var run = await _db.AutomationRuns.FirstOrDefaultAsync(r => r.Id == runId, ct);
+        if (run is null || run.Status is not (AutomationRunStatus.Queued or AutomationRunStatus.Waiting))
+        {
+            return false;
+        }
+
+        if (run.ConversationId is { } conversation)
+        {
+            await _runner.DropOpenCallsAsync(conversation, ct);
+        }
+
+        run.Status = AutomationRunStatus.Stopped;
+        run.Error = "Stopped by a person.";
+        run.ByUserId = byUserId;
+        run.EndedUtc = DateTime.UtcNow;
+        await _db.SaveChangesAsync(ct);
+        return true;
+    }
+
+    /// <summary>What the worker does with a piece of work: starts the run, or carries out a decision and goes on.</summary>
+    public async Task ExecuteAsync(AutomationWork work, CancellationToken ct = default)
+    {
+        var run = await _db.AutomationRuns.FirstOrDefaultAsync(r => r.Id == work.RunId, ct);
+        if (run is null || run.Status != AutomationRunStatus.Queued)
+        {
+            return;
+        }
+
+        var automation = await _db.Automations.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(a => a.Id == run.AutomationId, ct);
+        var agent = automation is null ? null : await _db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Id == automation.AgentId, ct);
+        if (automation is null || automation.UpdateState == UpdateState.Deleted || agent is null)
+        {
+            await EndAsync(run, AutomationRunStatus.Failed, null, automation is null || automation.UpdateState == UpdateState.Deleted ? "The automation was deleted." : "Its agent was deleted.");
+            return;
+        }
+
+        var owner = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == automation.OwnerUserId, ct);
+        if (owner is null)
+        {
+            await EndAsync(run, AutomationRunStatus.Failed, null, "The administrator it acts for no longer exists.");
+            return;
+        }
+
+        var person = new AgentPerson(owner.Id, "automation:" + automation.Name);
+        var options = new TurnOptions
+        {
+            Context = $"You run unattended as the automation \"{automation.Name}\": nobody reads along. A call that waits for approval stops the run until an "
+                      + "administrator decides. End with a short report of what you found and did.",
+            Tags = ["automation", "automation:" + automation.Name],
+            TokenBudget = automation.TokenBudget,
+            Used = run.Tokens,
+        };
+
+        run.Status = AutomationRunStatus.Running;
+        run.StartedUtc ??= DateTime.UtcNow;
+        if (run.ConversationId is null)
+        {
+            var title = $"{automation.Name} · {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC";
+            var conversation = await _conversations.CreateAsync(owner.Id, agent.VirtualModel, title, ct, agent.Id);
+            await _db.Conversations.Where(c => c.Id == conversation.Id).ExecuteUpdateAsync(s => s.SetProperty(c => c.AutomationId, automation.Id).SetProperty(c => c.Title, title), ct);
+            run.ConversationId = conversation.Id;
+            var task = run.Input is { Length: > 0 } input ? automation.Task + "\n\nInput (from the webhook):\n" + input : automation.Task;
+            await _conversations.AddMessageAsync(conversation.Id, "user", task);
+        }
+
+        await _db.SaveChangesAsync(CancellationToken.None);
+        await _db.Automations.Where(a => a.Id == automation.Id).ExecuteUpdateAsync(s => s.SetProperty(a => a.LastRunUtc, DateTime.UtcNow), CancellationToken.None);
+
+        var outcome = new Outcome();
+        try
+        {
+            if (work.ToolRunId is { } toolRunId)
+            {
+                var toolRun = await _db.ToolRuns.AsNoTracking().FirstOrDefaultAsync(t => t.Id == toolRunId, ct);
+                if (toolRun is null)
+                {
+                    await EndAsync(run, AutomationRunStatus.Failed, null, "The step to decide is gone.", options.Used);
+                    return;
+                }
+
+                var (ok, error) = await _runner.DecideAsync(agent, person, toolRun, work.Approve, outcome.Collect, ct, work.DecidedBy, options);
+                if (!ok)
+                {
+                    outcome.Error ??= error;
+                }
+            }
+            else
+            {
+                await _runner.RunAsync(agent, person, run.ConversationId!.Value, outcome.Collect, ct, options);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Run {Run} of automation {Automation} failed", run.Id, automation.Name);
+            outcome.Error = "The run failed: " + ex.Message;
+            outcome.Code = "model";
+        }
+
+        var status = outcome switch
+        {
+            { Waiting: true } => AutomationRunStatus.Waiting,
+            { Done: true } => AutomationRunStatus.Done,
+            { Code: "budget" } => AutomationRunStatus.OverBudget,
+            { Code: "steps" } => AutomationRunStatus.OutOfSteps,
+            _ when ct.IsCancellationRequested => AutomationRunStatus.Stopped,
+            _ => AutomationRunStatus.Failed,
+        };
+        await EndAsync(run, status, outcome.Text, status is AutomationRunStatus.Done or AutomationRunStatus.Waiting ? null : outcome.Error ?? "MatAi stopped while it ran.", options.Used);
+    }
+
+    /// <summary>The schedule: every automation whose time has come starts once (its next time is planned at once, also when it is skipped).</summary>
+    public async Task<int> TickAsync(DateTime nowUtc, CancellationToken ct = default)
+    {
+        var due = await _db.Automations.Where(a => a.Enabled && a.Trigger != AutomationTrigger.Manual && a.NextRunUtc != null && a.NextRunUtc <= nowUtc).ToListAsync(ct);
+        var started = 0;
+        foreach (var automation in due)
+        {
+            automation.NextRunUtc = AutomationSchedule.Next(automation, nowUtc);
+            await _db.SaveChangesAsync(ct);
+            var (run, error) = await StartAsync(automation.Id, AutomationStart.Schedule, ct: ct);
+            if (run is not null)
+            {
+                started++;
+            }
+            else
+            {
+                _logger.LogInformation("Scheduled run of {Automation} skipped: {Reason}", automation.Name, error);
+            }
+        }
+
+        return started;
+    }
+
+    /// <summary>After a start of MatAi: a run that was running stopped with it; a queued one is queued again.</summary>
+    public async Task RecoverAsync(CancellationToken ct = default)
+    {
+        var interrupted = await _db.AutomationRuns.Where(r => r.Status == AutomationRunStatus.Running).ToListAsync(ct);
+        foreach (var run in interrupted)
+        {
+            if (run.ConversationId is { } conversation)
+            {
+                await _runner.DropOpenCallsAsync(conversation, ct);
+            }
+
+            run.Status = AutomationRunStatus.Stopped;
+            run.Error = "MatAi stopped while it ran.";
+            run.EndedUtc = DateTime.UtcNow;
+        }
+
+        await _db.SaveChangesAsync(ct);
+        foreach (var id in await _db.AutomationRuns.Where(r => r.Status == AutomationRunStatus.Queued).OrderBy(r => r.Id).Select(r => r.Id).ToListAsync(ct))
+        {
+            _queue.Enqueue(new AutomationWork(id));
+        }
+    }
+
+    /// <summary>The webhook's automation when the token is its own (compared by hash); null otherwise.</summary>
+    public async Task<Automation?> ForWebhookAsync(long id, string? token, CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(token))
+        {
+            return null;
+        }
+
+        var automation = await _db.Automations.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, ct);
+        return automation is { WebhookEnabled: true, WebhookTokenHash: { } hash } && ClientKeys.FixedTimeEquals(hash, ClientKeys.Hash(token)) ? automation : null;
+    }
+
+    public async Task<int> PruneAsync(CancellationToken ct = default)
+    {
+        var before = DateTime.UtcNow.AddDays(-ToolRunService.KeepDays);
+        return await _db.AutomationRuns.Where(r => r.CreateDate < before && r.Status != AutomationRunStatus.Waiting).ExecuteDeleteAsync(ct);
+    }
+
+    public static string StatusLabel(AutomationRunStatus status) => status switch
+    {
+        AutomationRunStatus.Queued => "Queued",
+        AutomationRunStatus.Running => "Running",
+        AutomationRunStatus.Done => "Done",
+        AutomationRunStatus.Waiting => "Waits for approval",
+        AutomationRunStatus.Failed => "Failed",
+        AutomationRunStatus.OverBudget => "Out of tokens",
+        AutomationRunStatus.OutOfSteps => "Out of steps",
+        AutomationRunStatus.Stopped => "Stopped",
+        _ => status.ToString(),
+    };
+
+    private async Task EndAsync(AutomationRun run, AutomationRunStatus status, string? result, string? error, int tokens = 0)
+    {
+        run.Status = status;
+        run.Result = result is null ? run.Result : result.Length <= 20_000 ? result : result[..20_000];
+        run.Error = error is null ? null : error.Length <= 1000 ? error : error[..1000];
+        run.Tokens = Math.Max(run.Tokens, tokens);
+        run.EndedUtc = status == AutomationRunStatus.Waiting ? null : DateTime.UtcNow;
+        await _db.SaveChangesAsync(CancellationToken.None);
+    }
+
+    /// <summary>What a turn said: its last text, whether it ended, waits, or stopped with an error (and its code).</summary>
+    private sealed class Outcome
+    {
+        public string? Text { get; private set; }
+
+        public bool Done { get; private set; }
+
+        public bool Waiting { get; private set; }
+
+        public string? Error { get; set; }
+
+        public string? Code { get; set; }
+
+        public Task Collect(JsonObject ev)
+        {
+            switch ((string?)ev["type"])
+            {
+                case "text":
+                    Text = (string?)ev["text"];
+                    break;
+                case "done":
+                    Done = true;
+                    break;
+                case "approval":
+                    Waiting = true;
+                    break;
+                case "error":
+                    Error = (string?)ev["message"];
+                    Code = (string?)ev["code"];
+                    break;
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,63}$")]
+    private static partial Regex NamePattern();
+}

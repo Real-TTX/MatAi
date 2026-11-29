@@ -136,6 +136,18 @@ public class EditModel : PageModel
         return RedirectToPage("/Agents/Index");
     }
 
+    /// <summary>Adds the read-only commands of a security audit to the list in the form (nothing is saved yet; the person looks and saves).</summary>
+    public async Task<IActionResult> OnPostAuditCommandsAsync()
+    {
+        await PrepareAsync();
+        var have = (Input.AllowedCommands ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        have.AddRange(MatAi.Core.Automations.AutomationTemplates.AuditCommands.Where(c => !have.Contains(c)));
+        ModelState.Clear();
+        Input.AllowedCommands = string.Join('\n', have);
+        TempData["StatusMessage"] = "The commands of an audit are in the list. Save to keep them.";
+        return Page();
+    }
+
     public async Task<IActionResult> OnPostDeleteAsync()
     {
         await PrepareAsync();

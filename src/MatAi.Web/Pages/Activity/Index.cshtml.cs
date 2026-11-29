@@ -45,6 +45,7 @@ public class IndexModel : PageModel
         ActivityKind.BindingChanged => "Binding",
         ActivityKind.CredentialChanged => "Credential",
         ActivityKind.AgentChanged => "Agent",
+        ActivityKind.AutomationChanged => "Automation",
         _ => kind.ToString(),
     };
 

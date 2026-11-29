@@ -12,6 +12,9 @@ public class Conversation : AuditableEntity
     /// <summary>The agent the person talks to in this conversation (its tools, its instructions, its model); null for a plain chat.</summary>
     public long? AgentId { get; set; }
 
+    /// <summary>The automation whose run this is (its transcript); the chat does not list it.</summary>
+    public long? AutomationId { get; set; }
+
     public DateTime LastMessageUtc { get; set; }
 
     public List<ChatMessage> Messages { get; set; } = [];

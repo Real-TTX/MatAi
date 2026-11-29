@@ -1,5 +1,6 @@
 @inject MatAi.Core.Configuration.SystemConfigService ConfigSvc
 @inject MatAi.Core.Gateway.ProfileService ProfileSvc
+@inject MatAi.Core.Automations.AutomationService AutomationSvc
 @inject Toolkit Toolkit
 @{
     // A page fills these in: Title, PageSub (one line under the title), Crumbs (the breadcrumb below the name), Width ("narrow" or "wide"), ActiveHref (the menu item
@@ -7,7 +8,8 @@
     var isAdmin = User.IsAdmin();
     var config = await ConfigSvc.GetAsync(Context.RequestAborted);
     var failing = isAdmin ? await ProfileSvc.CountFailingAsync(Context.RequestAborted) : 0;
-    var groups = Navigation.For(isAdmin, config.ChatEnabled, failing);
+    var waiting = isAdmin ? await AutomationSvc.WaitingCountAsync(Context.RequestAborted) : 0;
+    var groups = Navigation.For(isAdmin, config.ChatEnabled, failing, waiting);
     var active = ViewData["ActiveHref"] as string ?? Navigation.ActiveHref(groups, Context.Request.Path.Value ?? "/");
 
     var name = config.InstanceName;

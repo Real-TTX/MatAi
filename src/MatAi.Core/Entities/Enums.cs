@@ -108,4 +108,5 @@ public enum ActivityKind
     BindingChanged = 17,
     CredentialChanged = 18,
     AgentChanged = 19,
+    AutomationChanged = 20,
 }

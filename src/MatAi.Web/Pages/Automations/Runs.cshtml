@@ -1,0 +1,49 @@
+@page
+@model MatAi.Web.Pages.Automations.RunsModel
+@using MatAi.Core.Automations
+@{
+    ViewData["Title"] = Model.Automation is { } a ? "Runs of " + a.Name : "Runs";
+    ViewData["PageSub"] = "Every run of the automations: how it started, how it ended, what it used. A run that waits for an approval goes on once you decide on its page.";
+    ViewData["Crumbs"] = Crumbs.Of(("Agents", "/Agents"), ("Automations", "/Automations"), ("Runs", null));
+    ViewData["ActiveHref"] = "/Automations";
+    var list = Model.List;
+}
+
+<div class="mat-list">
+    <partial name="_Toolbar" model="list.Toolbar" />
+
+    @if (list.Items.Count == 0)
+    {
+        <div class="mat-empty">
+            <span class="mat-empty__icon"><icon name="clock" /></span>
+            <div class="mat-empty__title">@(list.Filtered ? "Nothing matches" : "No run yet")</div>
+            <p>@(list.Filtered ? "No run matches. Change the search or the filter." : "A run appears here when an automation starts: on its schedule, its webhook, or Run now.")</p>
+            @if (list.Filtered) { <a class="mat-btn mat-btn--secondary" href="/Automations/Runs">Reset the tools</a> }
+        </div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <caption class="mat-sr-only">Runs, the newest first</caption>
+                <thead>
+                    <tr><th scope="col">When</th><th scope="col">Automation</th><th scope="col" class="mat-hide-sm">Started by</th><th scope="col">State</th><th scope="col" class="mat-num mat-hide-sm">Tokens</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var r in list.Items)
+                    {
+                        <tr>
+                            <td data-label="When"><a href="/Automations/Run?id=@r.Id">@Format.Ago(r.CreateDate)</a></td>
+                            <td data-label="Automation" class="mat-mono">@r.AutomationName</td>
+                            <td data-label="Started by" class="mat-hide-sm">@RunsModel.StartLabel(r.Start)</td>
+                            <td data-label="State"><span class="mat-pill @RunTone.Of(r.Status)">@AutomationService.StatusLabel(r.Status)</span></td>
+                            <td data-label="Tokens" class="mat-num mat-hide-sm">@r.Tokens.ToString("N0")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <partial name="_Pager" model="list.Pager" />
+</div>

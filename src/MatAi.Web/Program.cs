@@ -145,7 +145,7 @@ builder.Services.AddRazorPages(options =>
     options.Conventions.AllowAnonymousToPage("/Error");
     options.Conventions.AllowAnonymousToPage("/StatusCode");
     options.Conventions.AllowAnonymousToFolder("/Public");
-    foreach (var folder in new[] { "/Profiles", "/Models", "/Policies", "/Clients", "/Usage", "/Prices", "/Assistants", "/Agents", "/Credentials", "/Users", "/Activity", "/Connections", "/Settings" })
+    foreach (var folder in new[] { "/Profiles", "/Models", "/Policies", "/Clients", "/Usage", "/Prices", "/Assistants", "/Agents", "/Automations", "/Credentials", "/Users", "/Activity", "/Connections", "/Settings" })
     {
         options.Conventions.AuthorizeFolder(folder, AuthConstants.AdminPolicy);
     }
@@ -202,6 +202,7 @@ app.MapOpenAiApi();
 app.MapEngineApi();
 app.MapChatApi();
 app.MapAssistantApi();
+app.MapAutomationHooks();
 app.MapMatPlatform();
 
 // The theme of the toolkit's button, kept with the account.

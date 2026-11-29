@@ -28,6 +28,21 @@ public sealed record ToolBox(IReadOnlyList<ToolOffer> Offers, IReadOnlyList<stri
 public sealed record AgentPerson(long UserId, string Username);
 
 /// <summary>
+/// What a turn without a person adds (an automation): words for the preamble, tags for the routing policies, a budget of tokens for all its steps. <see cref="Used"/>
+/// counts the tokens of the turn (and of the turns that continue it after an approval).
+/// </summary>
+public sealed class TurnOptions
+{
+    public string? Context { get; init; }
+
+    public IReadOnlyList<string> Tags { get; init; } = [];
+
+    public int? TokenBudget { get; init; }
+
+    public int Used { get; set; }
+}
+
+/// <summary>
 /// An agent's turn in the chat: the loop <i>model → tool calls → results → model</i> through the gateway (as the caller <see cref="GatewayCaller.ForAgent"/>, so
 /// every limit, policy, fallback and the usage apply). Each tool call is decided by <see cref="ToolRules"/>: it runs, it is refused, or it waits for the person;
 /// a waiting call ends the turn until <see cref="DecideAsync"/>. Every step is kept: the model's answers with their tool calls and the tool results in the
@@ -151,7 +166,7 @@ public sealed partial class AgentRunner
     /// The agent's turn on the conversation as it is now (the person's message is saved): open tool calls first, then the model until it answers without tools,
     /// a call waits for the person, or the agent's steps are used up.
     /// </summary>
-    public async Task RunAsync(Agent agent, AgentPerson person, long conversationId, Func<JsonObject, Task> emit, CancellationToken ct = default)
+    public async Task RunAsync(Agent agent, AgentPerson person, long conversationId, Func<JsonObject, Task> emit, CancellationToken ct = default, TurnOptions? options = null)
     {
         var box = await ToolBoxAsync(agent, ct);
         foreach (var note in box.Notes)
@@ -171,24 +186,38 @@ public sealed partial class AgentRunner
             {
                 var stopped = $"The agent stopped after {agent.MaxSteps} steps. Ask it to go on, or give it more steps.";
                 await _conversations.AddMessageAsync(conversationId, "assistant", stopped, model: agent.VirtualModel, incomplete: true);
-                await emit(new JsonObject { ["type"] = "error", ["message"] = stopped });
+                await emit(new JsonObject { ["type"] = "error", ["code"] = "steps", ["message"] = stopped });
+                return;
+            }
+
+            if (options?.TokenBudget is { } budget && options.Used >= budget)
+            {
+                var spent = $"The run stopped: it used its budget of {budget:N0} tokens ({options.Used:N0}).";
+                await _conversations.AddMessageAsync(conversationId, "assistant", spent, model: agent.VirtualModel, incomplete: true);
+                await emit(new JsonObject { ["type"] = "error", ["code"] = "budget", ["message"] = spent });
                 return;
             }
 
             steps++;
             var conversation = (await _conversations.GetAsync(person.UserId, conversationId, CancellationToken.None))!;
             var request = ConversationService.RequestOf(conversation, agent.VirtualModel);
-            ((JsonArray)request["messages"]!).Insert(0, new JsonObject { ["role"] = "system", ["content"] = Preamble(agent, box) });
+            ((JsonArray)request["messages"]!).Insert(0, new JsonObject { ["role"] = "system", ["content"] = Preamble(agent, box) + (options?.Context is { } context ? " " + context : string.Empty) });
             if (box.Offers.Count > 0)
             {
                 request["tools"] = box.Definitions;
                 request["tool_choice"] = "auto";
             }
 
-            var (call, error) = await _gateway.PrepareChatAsync(GatewayCaller.ForAgent(agent, person.UserId), request, ct: ct);
+            var caller = GatewayCaller.ForAgent(agent, person.UserId);
+            if (options is { Tags.Count: > 0 })
+            {
+                caller = caller with { Tags = [.. caller.Tags, .. options.Tags] };
+            }
+
+            var (call, error) = await _gateway.PrepareChatAsync(caller, request, ct: ct);
             if (call is null)
             {
-                await emit(new JsonObject { ["type"] = "error", ["message"] = error!.Message });
+                await emit(new JsonObject { ["type"] = "error", ["code"] = "model", ["message"] = error!.Message });
                 return;
             }
 
@@ -209,9 +238,14 @@ public sealed partial class AgentRunner
                 return;
             }
 
+            if (options is not null)
+            {
+                options.Used += outcome.InputTokens + outcome.OutputTokens;
+            }
+
             if (response is null || outcome.Error is not null)
             {
-                await emit(new JsonObject { ["type"] = "error", ["message"] = outcome.Error?.Message ?? "The model did not answer." });
+                await emit(new JsonObject { ["type"] = "error", ["code"] = "model", ["message"] = outcome.Error?.Message ?? "The model did not answer." });
                 return;
             }
 
@@ -238,14 +272,16 @@ public sealed partial class AgentRunner
     }
 
     /// <summary>
-    /// A person's decision about a waiting tool call (only the person of the conversation decides): approved, it runs now; denied, the model hears so. Then the
-    /// turn goes on. False with the reason when there is nothing to decide (decided already, another person's, the agent is gone).
+    /// A decision about a waiting tool call of the person's turn: approved, it runs now; denied, the model hears so. Then the turn goes on. In the chat only the
+    /// person decides; an automation's call is decided by an administrator (<paramref name="decidedBy"/>) for the automation's owner. False with the reason when
+    /// there is nothing to decide (decided already, another person's).
     /// </summary>
-    public async Task<(bool Ok, string? Error)> DecideAsync(Agent agent, AgentPerson person, ToolRun run, bool approve, Func<JsonObject, Task> emit, CancellationToken ct = default)
+    public async Task<(bool Ok, string? Error)> DecideAsync(Agent agent, AgentPerson person, ToolRun run, bool approve, Func<JsonObject, Task> emit, CancellationToken ct = default, long? decidedBy = null, TurnOptions? options = null)
     {
         var now = DateTime.UtcNow;
+        var by = decidedBy ?? person.UserId;
         var claimed = await _db.ToolRuns.Where(r => r.Id == run.Id && r.Status == ToolRunStatus.Waiting && r.DecidedUtc == null && r.UserId == person.UserId)
-            .ExecuteUpdateAsync(s => s.SetProperty(r => r.DecidedUtc, now).SetProperty(r => r.DecidedByUserId, person.UserId), ct);
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.DecidedUtc, now).SetProperty(r => r.DecidedByUserId, by), ct);
         if (claimed == 0)
         {
             return (false, "This step was decided already.");
@@ -268,7 +304,7 @@ public sealed partial class AgentRunner
         await _db.SaveChangesAsync(CancellationToken.None);
         await AnswerCallAsync(current);
         await emit(new JsonObject { ["type"] = "tool", ["run"] = Describe(current) });
-        await RunAsync(agent, person, run.ConversationId!.Value, emit, ct);
+        await RunAsync(agent, person, run.ConversationId!.Value, emit, ct, options);
         return (true, null);
     }
 

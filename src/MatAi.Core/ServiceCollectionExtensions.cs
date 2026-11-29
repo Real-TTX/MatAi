@@ -1,6 +1,7 @@
 using MatAi.Core.Activity;
 using MatAi.Core.Agents;
 using MatAi.Core.Assistants;
+using MatAi.Core.Automations;
 using MatAi.Core.Chat;
 using MatAi.Core.Configuration;
 using MatAi.Core.Data;
@@ -60,6 +61,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<AgentService>();
         services.AddScoped<AgentRunner>();
         services.AddScoped<ToolRunService>();
+        services.AddScoped<AutomationService>();
+        services.AddSingleton<AutomationQueue>();
+        services.AddHostedService<AutomationWorker>();
         services.AddHostedService<MaintenanceWorker>();
         services.AddSingleton<UsageWriter>();
         services.AddHostedService(sp => sp.GetRequiredService<UsageWriter>());

@@ -73,9 +73,12 @@
         <div class="mat-card__head"><h2 class="mat-card__title">Without asking</h2></div>
         <div class="mat-card__body mat-stack">
             <p class="mat-hint">Reads run without asking: a file, an HTTP GET, an MCP tool that says it only reads. Everything else waits in the chat until the person approves or denies it.</p>
-            <mat-field label="Allowed commands" asp-for="Input.AllowedCommands" hint="One per line; * matches anything: uptime, df -h, docker ps*, systemctl status *. A command that changes something runs only when a line names it exactly (systemctl restart nginx); a chained or piped one always asks. An HTTP change: POST /v1/deploy. An MCP tool: its name.">
-                <textarea asp-for="Input.AllowedCommands" class="mat-input mat-mono" rows="5" maxlength="4000" spellcheck="false"></textarea>
+            <mat-field label="Allowed commands" asp-for="Input.AllowedCommands" hint="One per line; * matches anything: uptime, df -h, docker ps*, systemctl status *. A command that changes something runs only when a line names it exactly (systemctl restart nginx). A pipe or chain (ss -tlnp | grep 22) runs when every part is on the list and none changes something; a redirection or substitution always asks. An HTTP change: POST /v1/deploy. An MCP tool: its name.">
+                <textarea asp-for="Input.AllowedCommands" class="mat-input mat-mono" rows="8" maxlength="4000" spellcheck="false"></textarea>
             </mat-field>
+            <div class="mat-btn-row mat-btn-row--plain">
+                <button type="submit" class="mat-btn mat-btn--secondary" asp-page-handler="AuditCommands" asp-route-id="@Model.Id" formnovalidate><icon name="shield" /><span>Add the read-only commands of a security audit</span></button>
+            </div>
             <label class="mat-check"><input asp-for="Input.AskAlways" type="checkbox" /><span class="mat-check__text">Ask before every tool, also before reads</span></label>
         </div>
     </section>

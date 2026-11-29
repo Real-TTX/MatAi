@@ -30,7 +30,7 @@ public sealed class ConversationService
     }
 
     public Task<List<Conversation>> ListAsync(long userId, CancellationToken ct = default)
-        => _db.Conversations.AsNoTracking().Where(c => c.UserId == userId).OrderByDescending(c => c.LastMessageUtc).ToListAsync(ct);
+        => _db.Conversations.AsNoTracking().Where(c => c.UserId == userId && c.AutomationId == null).OrderByDescending(c => c.LastMessageUtc).ToListAsync(ct);
 
     public Task<int> CountAsync(CancellationToken ct = default) => _db.Conversations.CountAsync(ct);
 

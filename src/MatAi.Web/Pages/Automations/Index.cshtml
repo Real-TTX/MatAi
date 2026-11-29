@@ -1,0 +1,91 @@
+@page
+@model MatAi.Web.Pages.Automations.IndexModel
+@using MatAi.Core.Automations
+@{
+    ViewData["Title"] = "Automations";
+    ViewData["PageSub"] = "An agent with a task that runs by itself: on a schedule, when its webhook is called, or by hand. A tool call that would need an approval stops the run until you decide; nothing retries by itself.";
+    ViewData["Crumbs"] = Crumbs.Of(("Agents", "/Agents"), ("Automations", null));
+    var list = Model.List;
+}
+
+<div class="mat-list">
+    <partial name="_Toolbar" model="list.Toolbar" />
+
+    @if (list.Items.Count == 0)
+    {
+        <div class="mat-empty @(list.Filtered ? string.Empty : "mat-empty--first")">
+            <span class="mat-empty__icon"><icon name="clock" /></span>
+            @if (list.Filtered)
+            {
+                <div class="mat-empty__title">Nothing matches</div>
+                <p>No automation matches. Change the search or the filter.</p>
+                <a class="mat-btn mat-btn--secondary" href="/Automations">Reset the tools</a>
+            }
+            else
+            {
+                <div class="mat-empty__title">No automation yet</div>
+                <p>Start with the weekly security audit: an agent with your servers' SSH keys looks at updates, open ports, logins and the firewall every Monday and reports.</p>
+                <div class="mat-btn-row mat-btn-row--plain">
+                    <a class="mat-btn mat-btn--primary" href="/Automations/Edit?template=audit"><icon name="shield" /><span>Weekly security audit</span></a>
+                    <a class="mat-btn mat-btn--secondary" href="/Automations/Edit"><icon name="plus" /><span>Add an automation</span></a>
+                </div>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <caption class="mat-sr-only">Automations</caption>
+                <thead>
+                    <tr><th scope="col">Name</th><th scope="col">When</th><th scope="col" class="mat-hide-sm">Next</th><th scope="col">Last run</th><th scope="col"><span class="mat-sr-only">Actions</span></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var a in list.Items)
+                    {
+                        var last = Model.LastRuns.GetValueOrDefault(a.Id);
+                        <tr>
+                            <td data-label="Name">
+                                <div class="mat-table__name"><a class="mat-mono" href="/Automations/Edit?id=@a.Id">@a.Name</a></div>
+                                <div class="mat-hint">Agent <span class="mat-mono">@(a.Agent?.Name ?? "(deleted)")</span></div>
+                                @if (!a.Enabled) { <span class="mat-pill mat-pill--plain">Off</span> }
+                            </td>
+                            <td data-label="When">
+                                <div>@AutomationSchedule.Describe(a)</div>
+                                @if (a.WebhookEnabled) { <span class="mat-tag">webhook</span> }
+                            </td>
+                            <td data-label="Next" class="mat-hide-sm">@(a.NextRunUtc is { } next ? Format.DateTimeLocal(next) : "–")</td>
+                            <td data-label="Last run">
+                                @if (last is null)
+                                {
+                                    <span class="mat-muted">Never</span>
+                                }
+                                else
+                                {
+                                    <a href="/Automations/Run?id=@last.Id"><span class="mat-pill @RunTone.Of(last.Status)">@AutomationService.StatusLabel(last.Status)</span></a>
+                                    <div class="mat-hint">@Format.Ago(last.CreateDate)</div>
+                                }
+                            </td>
+                            <td class="mat-table__cell-actions">
+                                <form method="post" class="mat-table__actions">
+                                    <input type="hidden" name="id" value="@a.Id" />
+                                    <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" asp-page-handler="Run" aria-label="Run @a.Name now" data-tip="Run now"><icon name="play" /></button>
+                                    <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Automations/Runs?automation=@a.Id" aria-label="The runs of @a.Name" data-tip="Runs"><icon name="list" /></a>
+                                    <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Automations/Edit?id=@a.Id" aria-label="Edit @a.Name" data-tip="Edit"><icon name="edit" /></a>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <partial name="_Pager" model="list.Pager" />
+
+    <div class="mat-actions">
+        <a href="/Automations/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Add an automation</span></a>
+        <a href="/Automations/Edit?template=audit" class="mat-btn mat-btn--secondary"><icon name="shield" /><span>Weekly security audit</span></a>
+        <a href="/Automations/Runs" class="mat-btn mat-btn--secondary"><icon name="list" /><span>All runs</span></a>
+    </div>
+</div>

@@ -3,6 +3,7 @@
    wwwroot/matui/matui.js. Every behaviour here is switched on by a data-* attribute.
 
    - data-meter="42"            the width of a .mat-meter__fill in percent (a bar in a table: a chart as a table)
+   - data-reload="4"            the page loads itself again after so many seconds (a run of an automation that is queued or running)
    - data-routes                the routes of a virtual model: add, remove and move rows (a <template data-route-template> is the new row)
    - data-chat                  the chat of a signed-in person (/Chat): send, stream, stop, regenerate, copy, images; with an agent its tool calls and
                                 the approve / deny step (POST /chat/api/decide)
@@ -20,6 +21,11 @@
   };
 
   // ------------------------------------------------------------------ bars of a table
+
+  $$('[data-reload]').forEach(function (node) {
+    var seconds = Math.max(2, Number(node.getAttribute('data-reload')) || 5);
+    setTimeout(function () { if (!document.hidden) { location.reload(); } else { document.addEventListener('visibilitychange', function () { location.reload(); }, { once: true }); } }, seconds * 1000);
+  });
 
   $$('[data-meter]').forEach(function (fill) {
     var v = Math.max(0, Math.min(100, parseFloat(fill.getAttribute('data-meter')) || 0));

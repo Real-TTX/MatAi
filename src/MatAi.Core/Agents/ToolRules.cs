@@ -52,7 +52,7 @@ public static partial class ToolRules
         "iptables", "ip6tables", "nft", "ufw", "firewall-cmd",
         "apt", "apt-get", "dpkg", "yum", "dnf", "rpm", "apk", "pacman", "snap", "zypper", "pip", "pip3", "npm", "gem",
         "sed", "perl", "python", "python3", "node", "bash", "sh", "zsh", "eval", "exec", "xargs", "nohup", "su", "sudo", "doas",
-        "wget", "curl", "scp", "rsync",
+        "wget", "curl", "scp", "rsync", "nc", "ncat", "netcat", "socat", "telnet", "ssh", "sftp", "ftp",
     };
 
     /// <summary>Programs whose first argument decides whether they change something: those sub-commands do.</summary>
@@ -65,7 +65,8 @@ public static partial class ToolRules
         ["kubectl"] = ["delete", "apply", "create", "edit", "patch", "replace", "scale", "rollout", "drain", "cordon", "uncordon", "taint", "label", "annotate", "exec", "cp", "set"],
         ["git"] = ["push", "reset", "clean", "checkout", "switch", "merge", "rebase", "commit", "pull", "stash", "rm", "mv", "restore", "tag", "branch", "cherry-pick", "revert", "am", "apply"],
         ["journalctl"] = ["--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate"],
-        ["find"] = ["-delete", "-exec", "-execdir", "-ok", "-okdir"],
+        ["find"] = ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls"],
+        ["sort"] = ["-o", "--output"],
     };
 
     /// <summary>
@@ -94,9 +95,29 @@ public static partial class ToolRules
             return ToolDecision.Ask("This agent asks before every tool.");
         }
 
-        if (Chains(text))
+        var segments = Segments(text);
+        if (segments is null)
         {
-            return ToolDecision.Ask("The command chains, pipes, redirects or substitutes commands, so it is checked by a person.");
+            return ToolDecision.Ask("The command redirects, substitutes or backgrounds something, or has more than one line, so it is checked by a person.");
+        }
+
+        if (segments.Count > 1)
+        {
+            // A pipe or a chain runs by itself only when every part would: on the list, and none of them changes something.
+            foreach (var segment in segments)
+            {
+                if (ChangesSomething(segment) is { } changing)
+                {
+                    return ToolDecision.Ask($"A part of it can change or remove something ({changing}).");
+                }
+
+                if (!Allowed(agent, Collapse(segment)))
+                {
+                    return ToolDecision.Ask($"A part of it is not on the agent's list of allowed commands ({Collapse(segment)}).");
+                }
+            }
+
+            return ToolDecision.Run;
         }
 
         var line = Collapse(text);
@@ -187,6 +208,97 @@ public static partial class ToolRules
         }
 
         return Allowed(agent, toolName) ? ToolDecision.Run : ToolDecision.Ask("The tool can change something and is not on the agent's list.");
+    }
+
+    /// <summary>
+    /// The simple commands of a pipe or a chain (split at <c>|</c>, <c>||</c>, <c>&amp;&amp;</c> and <c>;</c> outside quotes), or null when the command does what a
+    /// list of patterns cannot judge: a redirection, a background job, a substitution, a second line.
+    /// </summary>
+    public static IReadOnlyList<string>? Segments(string command)
+    {
+        var parts = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var quote = '\0';
+        for (var i = 0; i < command.Length; i++)
+        {
+            var c = command[i];
+            if (quote == '\'')
+            {
+                current.Append(c);
+                if (c == '\'')
+                {
+                    quote = '\0';
+                }
+
+                continue;
+            }
+
+            if (c == '\\')
+            {
+                current.Append(c);
+                if (i + 1 < command.Length)
+                {
+                    current.Append(command[++i]);
+                }
+
+                continue;
+            }
+
+            if (c == '`' || (c == '$' && i + 1 < command.Length && command[i + 1] == '('))
+            {
+                return null;
+            }
+
+            if (quote == '"')
+            {
+                current.Append(c);
+                if (c == '"')
+                {
+                    quote = '\0';
+                }
+
+                continue;
+            }
+
+            if (c is '\'' or '"')
+            {
+                quote = c;
+                current.Append(c);
+                continue;
+            }
+
+            if (c is '>' or '<' or '\n')
+            {
+                return null;
+            }
+
+            var two = i + 1 < command.Length ? command.Substring(i, 2) : string.Empty;
+            if (two is "&&" or "||")
+            {
+                parts.Add(current.ToString());
+                current.Clear();
+                i++;
+                continue;
+            }
+
+            if (c == '&')
+            {
+                return null;
+            }
+
+            if (c is '|' or ';')
+            {
+                parts.Add(current.ToString());
+                current.Clear();
+                continue;
+            }
+
+            current.Append(c);
+        }
+
+        parts.Add(current.ToString());
+        var trimmed = parts.Select(p => p.Trim()).ToList();
+        return trimmed.Any(p => p.Length == 0) ? null : trimmed;
     }
 
     /// <summary>Whether a command does more than one simple thing: a separator, a pipe, a redirection, a background job, a substitution or a second line.</summary>
@@ -280,13 +392,13 @@ public static partial class ToolRules
         {
             foreach (var word in words.Skip(at + 1))
             {
-                if (subcommands.Contains(word))
+                if (subcommands.Contains(word) || (word.StartsWith('-') && word.Contains('=') && subcommands.Contains(word[..word.IndexOf('=')])))
                 {
                     return program + " " + word;
                 }
 
                 // Only the first word that is not an option decides (docker ps -a, not docker -H x rm).
-                if (!word.StartsWith('-') && program is not ("find" or "journalctl"))
+                if (!word.StartsWith('-') && program is not ("find" or "journalctl" or "sort"))
                 {
                     break;
                 }
