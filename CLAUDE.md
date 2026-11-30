@@ -34,7 +34,10 @@ the only literal colour of that file: drop the line with the next `update-matui.
   settings, passwords, `WebUiTests`: the rules of the pages) and the whole site in memory (`AiFactory`, a `WebApplicationFactory` on its own temp data folder,
   Development, engine key `engine-key-…`, platform key `platform-key-…`): `GatewayApiTests`, `LimitTests`, `EngineApiTests` (+ without a key, + `MATAI_ADMIN_PASSWORD`),
   `PlatformApiTests`, `PagesTests`, `ChatTests`, `AssistantTests`, `RoutingRulesTests` + `RoutingApiTests` (policies, tags, the order of the instructions, the bindings of
-  `ai.openai`), `IdentityTests` (`IdentityFactory`: a fixed OpenID configuration, logout tokens signed by the test).
+  `ai.openai`), `IdentityTests` (`IdentityFactory`: a fixed OpenID configuration, logout tokens signed by the test). Choosing a model: `ModelChoiceRulesTests` (pure: what a
+  model lacks, the model a new agent starts on, the models that suit a kind (no babbage, no aqa), a profile's name in the route form, the price of a model), `PagesTests` (a profile without a model is an error,
+  a model without a route says so, `?handler=ProfileModels` (no model preferred for a key, none listed for Azure), the selects, a policy that only matches a model, an assistant's spelling, the prices' suggestions), `FirstStepsTests` (`FreshFactory`, a MatAi of its own: a ChatGPT account connected,
+  *Use the profile* routes the standard models, `/v1` and the chat answer; the model of new conversations follows a rename and must be a chat model).
   **The providers are `FakeProvider`**, a local Kestrel server that plays OpenAI, Anthropic and Gemini (`/{tag}/{mode}/…`, modes `openai`, `anthropic`, `gemini`,
   `down`, `limited`, `bad`, `broken`, `agent`: a model that calls the tools it is offered, `api`: an API a token reaches): never a real provider, never a real key.
   The agents: `AgentRulesTests` (the rules: run, ask, refuse; chained commands, changes, the list, HTTP paths, MCP hints; the ed25519 keys), `AgentTests` (the
@@ -64,6 +67,9 @@ the only literal colour of that file: drop the line with the next `update-matui.
   start the stack with `MATAI_CHATGPT_ISSUER=http://ollama:11434 MATAI_CHATGPT_BACKEND=http://ollama:11434/backend-api/codex` and the check connects one (the
   connect screen light, dark and on a phone, the confirmation through the stub's `POST /codex/device/approve?code=`, the connected card, `/v1` through it;
   `MATAI_E2E_SHOTS=<folder>` keeps pictures of the card); without them it checks the form only and never asks OpenAI. Remove the stub and the sshd container afterwards.
+  The route form's lists, *Use the profile* and the ChatGPT path also run without Docker: the stub with `PORT=<p> node tests/e2e/stub/server.js`, the site with
+  `dotnet run --project src/MatAi.Web` (Development, its own `MatAi__DataPath`, `ASPNETCORE_URLS`, `MatAi__ChatGpt__Issuer=http://127.0.0.1:<p>`,
+  `MatAi__ChatGpt__BackendBase=http://127.0.0.1:<p>/backend-api/codex`), then `MATAI_E2E_STUB_URL=http://127.0.0.1:<p> MATAI_E2E_SSHD=off MATAI_E2E_MAIL=off node run.js <site>`.
 - **Release stack:** `docker-compose.yml`, image `ghcr.io/real-ttx/matai`, one service and one volume: keep it that simple.
 - **The volume and a non-root image:** the image has a placeholder file in `/data` so that Docker copies the folder's owner (`app`) into a new named volume. `sqlite-web`
   (root) starts only when MatAi is healthy. The database runs in WAL mode.
@@ -95,7 +101,7 @@ src/MatAi.Core             domain, no web types
                              ChatGptAdapter (chat completions to the Responses API of the Codex backend and back, also tools and streams; the plan's limit),
                              ChatGptRefreshWorker (renews the sign-ins every ten minutes, marks a refused one); ChatGptEndpoints (OpenAI's, a test's stand-in)
   Gateway/                   GatewayService (resolve, policies, limits, instructions, parameters, routes with fallback, streaming, embeddings, usage), LimitService, PolicyService (the routing policies: Decide, tags),
-                             RateCounter (fixed windows in memory), ProfileService (keys encrypted), VirtualModelService, ClientService (keys hashed, engine upsert),
+                             RateCounter (fixed windows in memory), ProfileService (keys encrypted; ModelsAsync: the models of the route form, kept a while), VirtualModelService (+ ModelChoice: a model and what it lacks; rename, delete, RouteUnroutedAsync), ClientService (keys hashed, engine upsert),
                              UsageService (reports, prices, prompt logs), UsageWriter (the one writer of usage rows), GatewayModels (errors in OpenAI's shape)
   Chat/ Assistants/          ConversationService; AssistantService (visitor messages, limits per visitor, the question, transcripts)
   Users/ Activity/ Security/ UserService (passwords, lockout, TOTP, MatIdentity link), SessionService, ActivityService, ClientKeys, Totp, PBKDF2
@@ -107,10 +113,10 @@ src/MatAi.Web              Razor Pages, controls, endpoints, Program.cs (cookie,
   Platform/AiBindings        the bindings of ai.openai (a binding is a client: ClientService.BindClientAsync / UnbindClientAsync)
   Platform/AiToolBindings    the bindings of ai.tools (a binding is an MCP server credential of the vault, fixed while it lasts: CredentialService.BindToolsAsync / UnbindToolsAsync)
   Infrastructure/            Auth (claims, SignInFlow, SessionValidation), Guards (setup, password change), RateLimits, DbBootstrapper, SecurityHeaders, HealthCheck
-  Pages/                     Index (overview), Chat/ (+ _ToolRun, _Approval), Profiles/ (Edit: the card of a ChatGPT account: Connect, Account, Cancel, Disconnect), Models/, Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
+  Pages/                     Index (overview), Chat/ (+ _ToolRun, _Approval), Profiles/ (Edit: the card of a ChatGPT account: Connect, Account, Cancel, Disconnect; Use the profile: RouteModels), Models/ (Edit: ?handler=ProfileModels, the JSON of the route form; ?profile=&model=), Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
                              Agents/ (+ Runs, Run: the tool log), Automations/ (+ Runs, Run: a run with its approval), Credentials/ (the vault), Users/, Activity/, Connections/ (MatPlatform's <mat-connections />),
                              Settings/, Account/ (Login, TwoFactor, Logout, Profile, Security), Public/Assistant (/a/{slug}), Setup, StatusCode, Error
-  wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (chat, assistant, Markdown into elements, the sign-in of a ChatGPT account), widget.js, img/, manifest
+  wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (chat, assistant, Markdown into elements, the sign-in of a ChatGPT account, the routes and the lists of a profile's models), widget.js, img/, manifest
 tests/MatAi.Tests          unit tests + the site in memory + FakeProvider + FakeChatGpt
 tests/e2e                  run.js (the browser check against the dev stack), stub/server.js (a fake OpenAI-compatible server for it and for screenshots, also OpenAI for a ChatGPT account)
 ```

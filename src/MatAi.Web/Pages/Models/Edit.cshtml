@@ -1,5 +1,6 @@
 @page
 @using MatAi.Core.Providers
+@using MatAi.Core.Gateway
 @model MatAi.Web.Pages.Models.EditModel
 @{
     var title = Model.IsEdit ? Model.CurrentName ?? "Virtual model" : "Add a virtual model";
@@ -8,23 +9,35 @@
     ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Virtual models", "/Models"), (title, null));
     ViewData["Width"] = "narrow";
 
-    async Task RouteRow(int index, long profileId, string? modelName)
+    // A route: the profile (its kind and whether it can answer in the name), then the model there: a list of the profile's models that js/matai.js fills when
+    // the profile changes (data-model-pick, "Another name …" opens the field), the field itself while there is no list (a provider that cannot list, no script).
+    async Task RouteRow(int index, long? profileId, string? modelName)
     {
-        <div class="ai-route">
+        <div class="ai-route" data-route>
             <span class="ai-route__pos">@(index + 1)</span>
             <select class="mat-select" name="Input.Routes[@index].ProfileId" id="Input_Routes_@(index)__ProfileId" aria-label="Profile">
+                <option value="" selected="@(profileId is null)">Choose a profile …</option>
                 @foreach (var p in Model.Profiles)
                 {
-                    <option value="@p.Id" selected="@(p.Id == profileId)">@p.Name</option>
+                    <option value="@p.Id" selected="@(p.Id == profileId)" data-kind="@p.Kind">@ProfileService.Describe(p)</option>
                 }
             </select>
-            <input class="mat-input mat-mono" name="Input.Routes[@index].Model" id="Input_Routes_@(index)__Model" value="@modelName" aria-label="Model at the provider" placeholder="gpt-4o-mini" autocomplete="off" maxlength="200" />
+            <div class="ai-route__model">
+                <select class="mat-select mat-mono" data-model-pick aria-label="Model at the provider" hidden></select>
+                <input class="mat-input mat-mono" name="Input.Routes[@index].Model" id="Input_Routes_@(index)__Model" value="@modelName" aria-label="Model at the provider" placeholder="@(profileId is null ? "Choose a profile first" : "The name of the model")" autocomplete="off" maxlength="200" data-model-name />
+            </div>
             <div class="mat-btn-group">
                 <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-route-up aria-label="Move up" title="Move up"><icon name="arrow-up" /></button>
                 <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-route-remove aria-label="Remove the route" title="Remove"><icon name="x" /></button>
             </div>
+            <span class="mat-hint ai-route__hint" data-model-hint aria-live="polite"></span>
         </div>
     }
+}
+
+@if (Model.Problem is { } problem)
+{
+    <div class="mat-alert mat-alert--warning" role="status"><icon name="alert" /><div class="mat-alert__body"><strong>@Model.ProblemTitle</strong> @problem</div></div>
 }
 
 <form method="post" class="mat-form" novalidate>
@@ -61,10 +74,10 @@
         </div>
     </section>
 
-    <section class="mat-card ai-section" data-routes data-max="6">
+    <section class="mat-card ai-section" data-routes data-max="6" data-models-url="/Models/Edit?handler=ProfileModels">
         <div class="mat-card__head"><h2 class="mat-card__title">Route</h2></div>
         <div class="mat-card__body mat-stack">
-            <p class="mat-hint">The first row answers; when its provider fails, times out or is rate-limited, the next one tries. The model is the name at the provider (an Azure deployment, llama3.1:8b …).</p>
+            <p class="mat-hint">The first row answers; when its provider fails, times out or is rate-limited, the next one tries. Choose a profile, then one of its models; <em>Another name …</em> takes any name (an Azure deployment, a model the provider does not list).</p>
             @if (Model.Profiles.Count == 0)
             {
                 <div class="mat-alert mat-alert--warning" role="alert"><icon name="plug" /><div class="mat-alert__body">There is no profile yet. <a href="/Profiles/Edit">Add a profile</a> first.</div></div>
@@ -75,7 +88,7 @@
                     await RouteRow(i, Model.Input.Routes[i].ProfileId, Model.Input.Routes[i].Model);
                 }
             </div>
-            <template data-route-template>@{ await RouteRow(0, Model.Profiles.FirstOrDefault()?.Id ?? 0, null); }</template>
+            <template data-route-template>@{ await RouteRow(0, null, null); }</template>
             <span class="mat-error" aria-live="polite">@(ViewData.ModelState["Input.Routes"]?.Errors.FirstOrDefault()?.ErrorMessage)</span>
             <div><button type="button" class="mat-btn mat-btn--secondary mat-btn--sm" data-route-add><icon name="plus" /><span>Add a fallback</span></button></div>
         </div>

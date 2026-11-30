@@ -80,6 +80,10 @@ public sealed record GatewayError(int Status, string Message, string Type, strin
     public static GatewayError NotConfigured(string model)
         => new(503, $"The model '{model}' has no provider yet. An administrator of MatAi gives it one under Virtual models.", "server_error", "model_not_configured", "model");
 
+    /// <summary>The model has routes, but every profile of them is switched off.</summary>
+    public static GatewayError ProfilesOff(string model)
+        => new(503, $"Every profile the model '{model}' routes to is switched off. An administrator of MatAi switches one on under Profiles.", "server_error", "model_not_configured", "model");
+
     public static GatewayError Upstream(string message)
         => new(502, message, "server_error", "upstream_error");
 }

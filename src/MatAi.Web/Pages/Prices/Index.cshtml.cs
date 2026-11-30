@@ -11,19 +11,33 @@ namespace MatAi.Web.Pages.Prices;
 public class IndexModel : PageModel
 {
     private readonly UsageService _usage;
+    private readonly VirtualModelService _models;
     private readonly ActivityService _activity;
 
-    public IndexModel(UsageService usage, ActivityService activity)
+    public IndexModel(UsageService usage, VirtualModelService models, ActivityService activity)
     {
         _usage = usage;
+        _models = models;
         _activity = activity;
     }
 
     public IReadOnlyList<Price> Prices { get; private set; } = [];
 
+    /// <summary>The real models of the routes that have no price of their own yet (a ChatGPT account costs nothing): the suggestions of the new row.</summary>
+    public IReadOnlyList<string> Unpriced { get; private set; } = [];
+
     public string? ErrorMessage { get; private set; }
 
-    public async Task OnGetAsync() => Prices = await _usage.PricesAsync(HttpContext.RequestAborted);
+    public Task OnGetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        Prices = await _usage.PricesAsync(HttpContext.RequestAborted);
+        // A model counts as priced the way the cost is found: its own name or a prefix price ("gpt-4o*").
+        Unpriced = (await _models.ListAsync(HttpContext.RequestAborted)).SelectMany(m => m.Routes)
+            .Where(r => r.Profile is { } p && !MatAi.Core.Providers.ProviderDefaults.IsAccount(p.Kind) && UsageService.PriceOf(Prices, r.Model) is null)
+            .Select(r => r.Model).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(m => m, StringComparer.OrdinalIgnoreCase).ToList();
+    }
 
     public async Task<IActionResult> OnPostSaveAsync(long? priceId, string? model, string? input, string? output)
     {
@@ -33,7 +47,7 @@ public class IndexModel : PageModel
         if (error is not null)
         {
             ErrorMessage = error;
-            Prices = await _usage.PricesAsync(HttpContext.RequestAborted);
+            await LoadAsync();
             return Page();
         }
 

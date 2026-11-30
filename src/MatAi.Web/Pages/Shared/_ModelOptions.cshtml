@@ -1,0 +1,10 @@
+@model ModelOptions
+@* The options of a select of virtual models: the ones that answer as they are, the others with what they lack, a stored name that no longer exists marked. *@
+@if (Model.Missing is { } missing)
+{
+    <option value="@missing" selected>@missing (does not exist)</option>
+}
+@foreach (var choice in Model.Choices)
+{
+    <option value="@choice.Name" selected="@Model.IsSelected(choice)">@choice.Label</option>
+}

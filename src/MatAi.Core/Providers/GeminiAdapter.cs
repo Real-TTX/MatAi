@@ -88,7 +88,10 @@ public sealed class GeminiAdapter : IProviderAdapter
         using var message = Request(target, HttpMethod.Get, "v1beta/models", null);
         using var response = await ProviderHttp.SendAsync(_http.CreateClient(ProviderHttp.ClientName), message, "Gemini", ct);
         var json = await ProviderHttp.ReadObjectAsync(response, "Gemini", ct);
+        // Only the models MatAi can call: generateContent (chat) or embedContent (embeddings); aqa, imagen and veo answer other methods.
         return (json["models"] as JsonArray)?.OfType<JsonObject>()
+            .Where(m => m["supportedGenerationMethods"] is not JsonArray methods
+                        || methods.OfType<JsonValue>().Any(x => x.TryGetValue<string>(out var method) && method is "generateContent" or "embedContent"))
             .Select(m => (string?)m["name"])
             .Where(n => !string.IsNullOrEmpty(n))
             .Select(n => n!.StartsWith("models/", StringComparison.Ordinal) ? n[7..] : n)

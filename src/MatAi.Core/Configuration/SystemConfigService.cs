@@ -25,9 +25,32 @@ public sealed class SystemConfigService
     public Task<SystemConfig> GetAsync(CancellationToken ct = default) => _store.GetAsync<SystemConfig>(SystemConfig.FileName, ct);
 
     /// <summary>Checks <paramref name="config"/> and saves it when every value is valid; returns the errors per key (the names of the platform fields) otherwise.</summary>
-    public async Task<IReadOnlyDictionary<string, string>> SaveAsync(SystemConfig config, CancellationToken ct = default)
+    public Task<IReadOnlyDictionary<string, string>> SaveAsync(SystemConfig config, CancellationToken ct = default) => SaveAsync(config, null, ct);
+
+    /// <summary>
+    /// As <see cref="SaveAsync(SystemConfig, CancellationToken)"/>; a new model of new conversations must also be one of <paramref name="chatModels"/> (the names of
+    /// the chat virtual models), so a typo through the platform API cannot make the chat quietly use another model. An unchanged one is not checked again.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, string>> SaveAsync(SystemConfig config, IReadOnlyCollection<string>? chatModels, CancellationToken ct = default)
     {
         var errors = Validate(config);
+        if (chatModels is not null && !errors.ContainsKey("defaultChatModel"))
+        {
+            var wanted = config.DefaultChatModel.Trim();
+            var stored = (await GetAsync(ct)).DefaultChatModel;
+            if (!string.Equals(wanted, stored, StringComparison.Ordinal) && !chatModels.Contains(wanted, StringComparer.OrdinalIgnoreCase))
+            {
+                errors["defaultChatModel"] = chatModels.Count == 0
+                    ? "There is no chat model yet: add one under Virtual models."
+                    : "Choose one of the chat models: " + string.Join(", ", chatModels) + ".";
+            }
+            else
+            {
+                // The name as the model spells it.
+                config.DefaultChatModel = chatModels.FirstOrDefault(n => string.Equals(n, wanted, StringComparison.OrdinalIgnoreCase)) ?? wanted;
+            }
+        }
+
         if (errors.Count == 0)
         {
             config.InstanceName = config.InstanceName.Trim();
@@ -39,6 +62,16 @@ public sealed class SystemConfigService
 
         return errors;
     }
+
+    /// <summary>A virtual model was renamed: the model of new conversations follows (<c>VirtualModelService</c>).</summary>
+    public Task RenameChatModelAsync(string from, string to, CancellationToken ct = default)
+        => _store.UpdateAsync<SystemConfig>(SystemConfig.FileName, c =>
+        {
+            if (string.Equals(c.DefaultChatModel, from, StringComparison.OrdinalIgnoreCase))
+            {
+                c.DefaultChatModel = to;
+            }
+        }, ct);
 
     /// <summary>Marks the first-run setup as done or not (the engine API and the setup page).</summary>
     public Task SetSetupCompletedAsync(bool completed, CancellationToken ct = default)

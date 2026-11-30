@@ -39,6 +39,9 @@ public class EditModel : PageModel
 
     public IReadOnlyList<string> ModelNames { get; private set; } = [];
 
+    /// <summary>Every virtual model with its state (a target that gives no answer is marked).</summary>
+    public IReadOnlyList<ModelChoice> ModelChoices { get; private set; } = [];
+
     /// <summary>The key made by this POST (create or renew): shown once.</summary>
     public string? NewKey { get; private set; }
 
@@ -213,7 +216,8 @@ public class EditModel : PageModel
 
     private async Task PrepareAsync()
     {
-        ModelNames = await _models.NamesAsync(HttpContext.RequestAborted);
+        ModelChoices = await _models.ChoicesAsync(ct: HttpContext.RequestAborted);
+        ModelNames = ModelChoices.Select(m => m.Name).ToList();
         if (Id is not null)
         {
             Current = await _clients.FindAsync(Id.Value, HttpContext.RequestAborted);

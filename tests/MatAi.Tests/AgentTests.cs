@@ -386,6 +386,52 @@ public sealed class AgentTests
         Assert.Equal(HttpStatusCode.BadRequest, again.StatusCode);
     }
 
+    [Fact]
+    public async Task A_renamed_model_follows_into_its_agents_and_their_conversations_and_the_next_turn_still_runs()
+    {
+        var (agent, model, host) = await SetupAsync(allowed: "uptime");
+        var (browser, token) = await AdminChatAsync();
+        var first = await SendAsync(browser, token, new JsonObject { ["agentId"] = agent.Id, ["content"] = "run: uptime" });
+        var conversationId = (long)first[0]["conversationId"]!;
+
+        var renamed = model + "-new";
+        await _site.WithScopeAsync(async sp =>
+        {
+            var models = sp.GetRequiredService<MatAi.Core.Gateway.VirtualModelService>();
+            var current = await models.FindByNameAsync(model);
+            var input = new MatAi.Core.Gateway.VirtualModelInput(renamed, null, ModelKind.Chat, false, true, null, null, null, null, null, null, null, null, false, ChatAccess.Everyone,
+                current!.Routes.Select(r => new MatAi.Core.Gateway.RouteInput(r.ProfileId, r.Model)).ToList());
+            var (saved, errors) = await models.SaveAsync(current.Id, input);
+            Assert.True(saved is not null, string.Join(", ", errors.Values));
+        });
+
+        await _site.WithScopeAsync(async sp =>
+        {
+            var db = sp.GetRequiredService<MatAiDbContext>();
+            Assert.Equal(renamed, (await db.Agents.AsNoTracking().SingleAsync(a => a.Id == agent.Id)).VirtualModel);
+            Assert.Equal(renamed, (await db.Conversations.AsNoTracking().SingleAsync(c => c.Id == conversationId)).VirtualModel);
+        });
+
+        var again = await SendAsync(browser, token, new JsonObject { ["conversationId"] = conversationId, ["content"] = "run: uptime" });
+        Assert.DoesNotContain(again, e => (string?)e["type"] == "error");
+        Assert.Equal("done: exit code 0", (string?)again.Last(e => (string?)e["type"] == "text")["text"]);
+        Assert.Equal(2, FakeSsh.Instance.To(host).Count);
+    }
+
+    [Fact]
+    public async Task A_model_an_agent_uses_cannot_be_deleted_until_the_agent_uses_another()
+    {
+        var (agent, model, _) = await SetupAsync();
+        await _site.WithScopeAsync(async sp =>
+        {
+            var models = sp.GetRequiredService<MatAi.Core.Gateway.VirtualModelService>();
+            var id = (await models.FindByNameAsync(model))!.Id;
+            var refused = await models.DeleteAsync(id);
+            Assert.Contains("the agent " + agent.Name, refused, StringComparison.Ordinal);
+            Assert.NotNull(await models.FindAsync(id));
+        });
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /// <summary>A model in the agent mode, an SSH key for a host of its own (so the fake's calls of one test are apart) and an agent granted it.</summary>

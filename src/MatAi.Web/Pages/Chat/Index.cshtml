@@ -103,7 +103,14 @@ else
                             }
                             else if (Model.Models.Count == 0)
                             {
-                                <p>There is no model for the chat yet. @(User.IsAdmin() ? "Give a virtual model a route under Virtual models." : "Ask an administrator.")</p>
+                                @if (User.IsAdmin())
+                                {
+                                    <p>There is no model for the chat yet. Give a virtual model a route under <a href="/Models">Virtual models</a>, or route them all on the page of a <a href="/Profiles">profile</a>.</p>
+                                }
+                                else
+                                {
+                                    <p>There is no model for the chat yet. Ask an administrator.</p>
+                                }
                             }
                             else
                             {

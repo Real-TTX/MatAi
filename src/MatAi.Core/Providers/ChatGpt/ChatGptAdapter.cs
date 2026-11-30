@@ -90,10 +90,20 @@ public sealed class ChatGptAdapter : IProviderAdapter
     public async Task<IReadOnlyList<string>> ListModelsAsync(ProviderTarget target, CancellationToken ct)
     {
         var account = _accounts.For(target.ProfileId, target.ProfileName);
+        var access = await account.GetAccessTokenAsync(false, ct);
+        if (access.Token is null)
+        {
+            // Not connected, or the sign-in is dead: the account's fault.
+            throw new ProviderException(access.Error ?? "The ChatGPT account is not connected.", 401);
+        }
+
         var (models, error) = await account.ListModelsAsync(ct);
         if (error is not null)
         {
-            throw new ProviderException(error, 401);
+            // Signed in, but the list (which OpenAI does not document) failed. The status says which: not reached (null, as for every provider), the sign-in
+            // refused (401), or the backend's own answer (a 404 of a changed list says nothing about the calls; 429 and 5xx: the backend is busy or failing).
+            var status = account.ModelsStatus;
+            throw new ProviderException(error, status switch { 0 => null, 401 or 403 => 401, _ => status });
         }
 
         return models.Select(m => m.Slug).ToList();

@@ -26,12 +26,13 @@
         <div class="mat-card__head"><h2 class="mat-card__title">Features</h2></div>
         <div class="mat-card__body mat-stack">
             <label class="mat-check"><input asp-for="Input.ChatEnabled" type="checkbox" /><span class="mat-check__text">The chat for signed-in people</span></label>
-            <mat-field label="Model of new conversations" asp-for="Input.DefaultChatModel" required="true">
+            @{
+                var chosen = Model.ModelChoices.FirstOrDefault(m => string.Equals(m.Name, Model.Input.DefaultChatModel, StringComparison.OrdinalIgnoreCase));
+                var modelHint = chosen is { Usable: false } ? $"{chosen.Name} gives no answer yet ({chosen.Problem}): a new conversation starts with the first chat model that does." : "A person can change it in each conversation.";
+            }
+            <mat-field label="Model of new conversations" asp-for="Input.DefaultChatModel" required="true" hint="@modelHint">
                 <select asp-for="Input.DefaultChatModel" class="mat-select">
-                    @foreach (var name in Model.ModelNames)
-                    {
-                        <option value="@name" selected="@(name == Model.Input.DefaultChatModel)">@name</option>
-                    }
+                    <partial name="_ModelOptions" model="new ModelOptions(Model.ModelChoices, Model.Input.DefaultChatModel)" />
                 </select>
             </mat-field>
             <label class="mat-check"><input asp-for="Input.AssistantsEnabled" type="checkbox" /><span class="mat-check__text">Public assistants answer visitors (each one still has to be public itself)</span></label>

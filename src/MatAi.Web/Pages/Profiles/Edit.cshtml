@@ -1,6 +1,8 @@
 @page
 @using MatAi.Core.Entities
 @using MatAi.Core.Providers
+@using MatAi.Core.Providers.ChatGpt
+@using MatAi.Core.Gateway
 @model MatAi.Web.Pages.Profiles.EditModel
 @{
     var title = Model.IsEdit ? Model.Current?.Name ?? "Profile" : "Add a profile";
@@ -134,11 +136,11 @@ else if (Model.Current is { Enabled: true, IsFailing: true } failing && account 
                         }
                         else
                         {
-                            <span class="mat-text-muted">@(Model.AccountModelsError ?? "The account listed none: enter the model of a route by its name (for example gpt-5).")</span>
+                            <span class="mat-text-muted">@(Model.AccountModelsError ?? "The account listed none.") The routes suggest the models of the Codex CLI (@string.Join(", ", ChatGptAccount.SuggestedModels.Take(3)) …).</span>
                         }
                     </dd>
                 </dl>
-                <p class="mat-hint">Give a virtual model a route to this profile with one of these models; the chat, the agents and the apps (ai.openai) use it like any provider.</p>
+                <p class="mat-hint">A virtual model with a route to this profile and one of these models answers through the account: the chat, the agents and the apps (ai.openai) use it like any provider. <em>Use the profile</em> below does it in one step.</p>
                 <form method="post" asp-page-handler="Disconnect" asp-route-id="@Model.Id">
                     <button type="submit" class="mat-btn mat-btn--danger" data-confirm="Disconnect the ChatGPT account? MatAi forgets its sign-in; the routes through this profile fail until it is connected again." data-confirm-ok="Disconnect" data-confirm-danger><icon name="logout" /><span>Disconnect</span></button>
                 </form>
@@ -172,6 +174,42 @@ else if (Model.Current is { Enabled: true, IsFailing: true } failing && account 
                     </form>
                 </div>
             }
+        </div>
+    </section>
+}
+
+@if (Model.Ready)
+{
+    // The step after connecting: the models without a route answer through this profile, or a new model with it.
+    var names = Model.Unrouted;
+    <section class="mat-card ai-section" aria-labelledby="use-title" data-use-profile>
+        <div class="mat-card__head"><h2 class="mat-card__title" id="use-title">Use the profile</h2></div>
+        <div class="mat-card__body mat-stack">
+            @if (names.Count > 0)
+            {
+                <p>
+                    @for (var i = 0; i < names.Count; i++){@(i == 0 ? "" : i == names.Count - 1 ? " and " : ", ")<span class="mat-mono">@names[i]</span>}@(names.Count == 1 ? " has" : " have") no route yet: apps and the chat get no answer from @(names.Count == 1 ? "it" : "them"). Route @(names.Count == 1 ? "it" : "them") to this profile with one of its models:
+                </p>
+                <form method="post" asp-page-handler="RouteModels" asp-route-id="@Model.Id" class="mat-form" novalidate>
+                    <mat-field label="Model at the provider" for-id="use-model" hint="The fallbacks, the limits and the instructions are set on each virtual model's page.">
+                        <div class="ai-model-picker" data-model-picker data-models-url="/Models/Edit?handler=ProfileModels&amp;profile=@Model.Id&amp;kind=Chat">
+                            <select class="mat-select mat-mono" data-model-pick aria-label="Model at the provider" hidden></select>
+                            <input class="mat-input mat-mono" id="use-model" name="model" required maxlength="200" autocomplete="off" placeholder="The name of the model" data-model-name data-msg-required="Choose a model." />
+                            <span class="mat-hint" data-model-hint aria-live="polite"></span>
+                        </div>
+                    </mat-field>
+                    <div class="mat-btn-row">
+                        <button type="submit" class="mat-btn mat-btn--primary"><icon name="route" /><span>Route @(names.Count == 1 ? names[0] : $"the {names.Count} models") here</span></button>
+                    </div>
+                </form>
+            }
+            else
+            {
+                <p>Every chat model has a route. A virtual model of its own, for example for one app, routes here too.</p>
+            }
+            <div class="mat-actions">
+                <a class="mat-btn mat-btn--secondary" href="/Models/Edit?profile=@Model.Id"><icon name="plus" /><span>Add a virtual model with this profile</span></a>
+            </div>
         </div>
     </section>
 }

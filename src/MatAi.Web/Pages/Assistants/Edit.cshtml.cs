@@ -35,7 +35,8 @@ public class EditModel : PageModel
 
     public Assistant? Current { get; private set; }
 
-    public IReadOnlyList<VirtualModel> ChatModels { get; private set; } = [];
+    /// <summary>The chat virtual models with their state (what a model lacks is in its label).</summary>
+    public IReadOnlyList<ModelChoice> ModelChoices { get; private set; } = [];
 
     /// <summary>The address visitors reach MatAi at (the public address of the settings, else this request's).</summary>
     public string BaseUrl { get; private set; } = string.Empty;
@@ -83,7 +84,7 @@ public class EditModel : PageModel
         await PrepareAsync();
         if (Id is null)
         {
-            Input.VirtualModel = ChatModels.FirstOrDefault()?.Name ?? "default";
+            Input.VirtualModel = VirtualModelService.PickDefault(ModelChoices);
             return Page();
         }
 
@@ -159,7 +160,7 @@ public class EditModel : PageModel
 
     private async Task PrepareAsync()
     {
-        ChatModels = (await _models.ListAsync(HttpContext.RequestAborted)).Where(m => m.Kind == ModelKind.Chat).ToList();
+        ModelChoices = await _models.ChoicesAsync(ModelKind.Chat, HttpContext.RequestAborted);
         if (Id is not null)
         {
             Current = await _assistants.FindAsync(Id.Value, HttpContext.RequestAborted);

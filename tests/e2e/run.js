@@ -15,6 +15,11 @@
 // The report by mail: with the stack started with MATSMTP_HOST=ollama MATSMTP_PORT=2025 MATSMTP_USERNAME=matai MATSMTP_PASSWORD=x MATSMTP_FROM=matai@example.test
 // and MAT_PUBLIC_URL=<base>, the runs mail through the real sender to the SMTP server of the stub (MATAI_E2E_STUB names its container, default matai-dev-stub),
 // which this check reads; MATAI_E2E_MAIL=off leaves it out.
+// The route form: each route's model is a list of the chosen profile's models (loaded when the profile or the kind changes), "Another name …" a typed one; a
+// route with a profile and no model is refused, never saved as a model without a route.
+// Without Docker (a `dotnet run` of the site on its own port and the stub started with node): MATAI_E2E_STUB_URL=http://127.0.0.1:<stub port> is where both
+// MatAi and this check reach the stub (the profile is then OpenAI-compatible at that address, the ChatGPT sign-in is confirmed over HTTP); start the site with
+// MatAi__ChatGpt__Issuer=<that address> and MatAi__ChatGpt__BackendBase=<that address>/backend-api/codex, and run with MATAI_E2E_SSHD=off MATAI_E2E_MAIL=off.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 
@@ -26,6 +31,31 @@ const sshd = process.env.MATAI_E2E_SSHD || 'matai-e2e-sshd';
 const inSshd = command => execFileSync('docker', ['exec', sshd, 'sh', '-c', command], { encoding: 'utf8' }).trim();
 const stub = process.env.MATAI_E2E_STUB || 'matai-dev-stub';
 const mailOn = process.env.MATAI_E2E_MAIL !== 'off';
+const stubUrl = (process.env.MATAI_E2E_STUB_URL || '').replace(/\/$/, '');
+
+// A route of the form's first row: the profile, then its model from the list the page loads for it (or "Another name …" and the field).
+async function routeTo(page, profileId, model) {
+  if (await page.locator('.ai-routes .ai-route').count() === 0) { await page.click('[data-route-add]'); }
+  const row = page.locator('.ai-routes .ai-route').first();
+  await row.locator('select[name$=".ProfileId"]').selectOption(String(profileId));
+  const pick = row.locator('[data-model-pick]');
+  const listed = await pick.locator(`option[value="${model}"]`).waitFor({ state: 'attached', timeout: 15000 }).then(() => true, () => false);
+  if (listed) {
+    await pick.selectOption(model);
+  } else {
+    if (await pick.isVisible()) { await pick.selectOption({ label: 'Another name …' }); }
+    await row.locator('[data-model-name]').fill(model);
+  }
+}
+
+// The options of the model list of a row once it is filled (the visible list, or none when the provider cannot list).
+async function modelOptions(page, n = 0) {
+  await page.waitForFunction(i => {
+    const hint = document.querySelectorAll('.ai-routes .ai-route')[i]?.querySelector('[data-model-hint]');
+    return hint && !/Loading/.test(hint.textContent);
+  }, n, { timeout: 15000 }).catch(() => {});
+  return (await page.locator('.ai-routes .ai-route').nth(n).locator('[data-model-pick] option').allTextContents()).filter(t => !['Another name …', 'Choose a model …'].includes(t));
+}
 // What the SMTP server of the stub kept.
 const sentMail = () => JSON.parse(execFileSync('docker', ['exec', stub, 'wget', '-qO-', 'http://127.0.0.1:11434/mail'], { encoding: 'utf8' }));
 // The mails whose subject has the text, once there are at least so many (10 s at most).
@@ -106,10 +136,15 @@ async function layoutOk(page, label) {
   const cookies = await ctx.cookies();
   await sweep(page);
 
-  console.log('a profile of the kind Ollama at its default address');
+  console.log(stubUrl ? `an OpenAI-compatible profile at the stub (${stubUrl})` : 'a profile of the kind Ollama at its default address');
   await page.goto(base + '/Profiles/Edit');
   await page.fill('[name="Input.Name"]', `Local ${tag}`);
-  await page.selectOption('[name="Input.Kind"]', 'Ollama');
+  if (stubUrl) {
+    await page.selectOption('[name="Input.Kind"]', 'OpenAiCompatible');
+    await page.fill('[name="Input.BaseUrl"]', stubUrl + '/v1');
+  } else {
+    await page.selectOption('[name="Input.Kind"]', 'Ollama');
+  }
   await submit(page);
   const profileId = await idOf(page, 'Profiles', tag);
   expect(profileId, 'the profile is saved');
@@ -117,13 +152,52 @@ async function layoutOk(page, label) {
   await Promise.all([page.waitForLoadState('networkidle'), page.click('button[formaction*="handler=Test"]')]);
   expect(/llama3\.1:8b|answers|ok/i.test(await page.locator('main').innerText()), 'the test of the profile reaches the stub and names its models');
 
+  console.log('the route form: a list of the models of the chosen profile');
+  await page.goto(base + '/Models/Edit');
+  expect(await page.locator('.ai-routes .ai-route select[name$=".ProfileId"]').first().inputValue() === '', 'a new model\'s row chooses no profile (it cannot look like a route)');
+  await page.locator('.ai-routes .ai-route select[name$=".ProfileId"]').first().selectOption(String(profileId));
+  const chatOptions = await modelOptions(page);
+  expect(chatOptions.includes('llama3.1:8b') && chatOptions.includes('qwen2.5:7b') && !chatOptions.includes('nomic-embed-text'),
+    `the list offers the profile's chat models (${chatOptions.join(', ')})`);
+  const firstPick = page.locator('.ai-routes [data-model-pick]').first();
+  expect(await page.locator('.ai-routes [data-model-name]').first().inputValue() === '' && await firstPick.inputValue() === ''
+    && (await firstPick.locator('option:checked').innerText()) === 'Choose a model …' && await page.locator('.ai-routes [data-model-name]').first().isHidden(),
+    'a key\'s list chooses nothing by itself (the first is often no chat model): "Choose a model …", the field hides behind the list');
+  await firstPick.selectOption('qwen2.5:7b');
+  expect(await page.locator('.ai-routes [data-model-name]').first().inputValue() === 'qwen2.5:7b', 'a model of the list goes into the field');
+  await page.selectOption('#Input_Kind', 'Embedding');
+  const embedOptions = await modelOptions(page);
+  expect(embedOptions.length === 1 && embedOptions[0] === 'nomic-embed-text', `an embedding model gets the embedding models (${embedOptions.join(', ')})`);
+  expect(await page.locator('.ai-routes [data-model-name]').first().inputValue() === '', 'a chat model of the list does not stay when the kind changes');
+  await page.selectOption('#Input_Kind', 'Chat');
+  await modelOptions(page);
+  await page.locator('.ai-routes [data-model-pick]').first().selectOption({ label: 'Another name …' });
+  expect(await page.locator('.ai-routes [data-model-name]').first().isVisible(), '"Another name …" opens the field');
+  await page.fill('[name="Input.Name"]', `${tag}-empty`);
+  await page.fill('.ai-routes [data-model-name]', '');
+  await Promise.all([page.waitForLoadState('networkidle'), page.click('.mat-btn-row button.mat-btn--primary')]);
+  expect((await page.locator('main').innerText()).includes('Every route needs the name of the model at the provider.'), 'a profile without a model is refused, not saved without a route');
+  expect(!(await (await page.request.get(base + '/Models?q=' + tag + '-empty')).text()).includes(`${tag}-empty<`), 'and nothing was saved');
+
+  console.log('a route to a name the profile does not list is named on the page of its model');
+  await page.goto(base + '/Models/Edit');
+  await page.fill('[name="Input.Name"]', `${tag}-typo`);
+  await routeTo(page, profileId, 'qwen-typo');
+  await submit(page);
+  const typoId = await idOf(page, 'Models', `${tag}-typo`);
+  await page.goto(`${base}/Models/Edit?id=${typoId}`);
+  await modelOptions(page);
+  const typoHint = page.locator('.ai-routes [data-model-hint]').first();
+  expect((await typoHint.innerText()).includes('qwen-typo is not among the models of this profile') && await typoHint.evaluate(e => e.classList.contains('mat-text-warning'))
+    && await page.locator('.ai-routes [data-model-name]').first().isVisible(), 'the name stays in the field with a warning under it');
+  await page.locator('.ai-routes [data-model-pick]').first().selectOption('qwen2.5:7b');
+  expect((await typoHint.innerText()) === '', 'choosing a model of the list takes the warning away');
+
   console.log('two virtual models');
   for (const [name, model] of [[`${tag}-chat`, 'qwen2.5:7b'], [`${tag}-local`, 'llama3.1:8b']]) {
     await page.goto(base + '/Models/Edit');
     await page.fill('[name="Input.Name"]', name);
-    if (await page.locator('.ai-routes .ai-route').count() === 0) { await page.click('[data-route-add]'); }
-    await page.selectOption('.ai-routes .ai-route select', String(profileId));
-    await page.fill('.ai-routes .ai-route input', model);
+    await routeTo(page, profileId, model);
     await submit(page);
   }
   const chatModelId = await idOf(page, 'Models', `${tag}-chat`);
@@ -352,8 +426,12 @@ async function layoutOk(page, label) {
   // and nothing asks OpenAI. MATAI_E2E_CHATGPT=off leaves the connection out; MATAI_E2E_SHOTS=<folder> keeps pictures of the connect screen.
   console.log('a ChatGPT account');
   let issuer = '';
-  try { issuer = execFileSync('docker', ['exec', process.env.MATAI_E2E_APP || 'matai-dev', 'printenv', 'MatAi__ChatGpt__Issuer'], { encoding: 'utf8' }).trim(); } catch { issuer = ''; }
-  const chatgptOn = process.env.MATAI_E2E_CHATGPT !== 'off' && issuer.startsWith('http://ollama');
+  if (stubUrl) {
+    issuer = stubUrl; // a local run: the site was started with MatAi__ChatGpt__Issuer=<the stub>
+  } else {
+    try { issuer = execFileSync('docker', ['exec', process.env.MATAI_E2E_APP || 'matai-dev', 'printenv', 'MatAi__ChatGpt__Issuer'], { encoding: 'utf8' }).trim(); } catch { issuer = ''; }
+  }
+  const chatgptOn = process.env.MATAI_E2E_CHATGPT !== 'off' && (issuer.startsWith('http://ollama') || (stubUrl !== '' && issuer === stubUrl));
   const shots = process.env.MATAI_E2E_SHOTS;
   await page.goto(base + '/Profiles/Edit');
   await page.selectOption('[name="Input.Kind"]', 'ChatGpt');
@@ -393,7 +471,11 @@ async function layoutOk(page, label) {
     await page.goto(base + chatgptPage);
     const code = (await page.locator('[data-chatgpt-code]').innerText()).trim();
     expect(await page.locator('[data-chatgpt-pending]').isVisible() && code.length > 0, 'a reload in the middle shows the code that is still valid');
-    execFileSync('docker', ['exec', stub, 'wget', '-qO-', '--post-data=', `http://127.0.0.1:11434/codex/device/approve?code=${code}`]);
+    if (stubUrl) {
+      await page.request.post(`${stubUrl}/codex/device/approve?code=${encodeURIComponent(code)}`);
+    } else {
+      execFileSync('docker', ['exec', stub, 'wget', '-qO-', '--post-data=', `http://127.0.0.1:11434/codex/device/approve?code=${code}`]);
+    }
     await page.waitForSelector('[data-chatgpt] .mat-alert--success', { timeout: 30000 });
     const card = await page.locator('[data-chatgpt]').innerText();
     expect(card.includes('chatgpt-person@example.test') && card.includes('plus'), 'connected: the card names the account and its plan');
@@ -401,23 +483,49 @@ async function layoutOk(page, label) {
     expect(!(await page.content()).includes('rt-stub-') && !(await page.content()).includes('eyJ'), 'no token reaches the page');
     if (shots) { await page.locator('[data-chatgpt]').screenshot({ path: `${shots}/chatgpt-connected.png` }); }
 
-    console.log('  a virtual model routed to the account, reached through /v1 with the app\'s key');
-    await page.goto(base + '/Models/Edit');
+    console.log('  the next step: its page leads to a virtual model with the account\'s models');
+    const use = page.locator('[data-use-profile]');
+    expect(await use.isVisible(), 'connected: the page offers to use the profile');
+    const unrouted = await use.locator('form').count() > 0;
+    if (unrouted) {
+      await page.waitForFunction(() => document.querySelectorAll('[data-use-profile] [data-model-pick] option').length > 1, null, { timeout: 15000 }).catch(() => {});
+      const offered = (await use.locator('[data-model-pick] option').allTextContents()).filter(t => !['Another name …', 'Choose a model …'].includes(t));
+      expect(offered.join(', ') === 'gpt-stub, gpt-stub-mini', `the models without a route can be routed here with one of the account's models (${offered.join(', ')})`);
+    }
+    if (shots) { await use.screenshot({ path: `${shots}/chatgpt-use.png` }); }
+    await Promise.all([page.waitForLoadState('networkidle'), use.locator('a[href*="/Models/Edit?profile="]').click()]);
+    expect(await page.locator('.ai-routes select[name$=".ProfileId"]').first().inputValue() === String(chatgptId), '"Add a virtual model with this profile" starts the route with it');
+    const accountOptions = await modelOptions(page);
+    expect(accountOptions.join(', ') === 'gpt-stub, gpt-stub-mini', `the route lists the account's models (${accountOptions.join(', ')})`);
+    expect(await page.locator('.ai-routes [data-model-name]').first().inputValue() === 'gpt-stub', 'and takes the first the account lists (its own list is what the plan offers)');
+    expect((await page.locator('.ai-routes select[name$=".ProfileId"] option:checked').first().innerText()).includes('(ChatGPT account)'), 'the profile is named with its kind');
+
+    console.log('  a virtual model routed to the account, reached through /v1 with the app\'s key and in the chat');
     await page.fill('[name="Input.Name"]', `${tag}-gpt`);
-    if (await page.locator('.ai-routes .ai-route').count() === 0) { await page.click('[data-route-add]'); }
-    await page.selectOption('.ai-routes .ai-route select', String(chatgptId));
-    await page.fill('.ai-routes .ai-route input', 'gpt-stub');
     await submit(page);
+    expect((await page.locator('main').innerText()).includes(`${tag}-gpt`) && !(await page.locator('.mat-alert--warning').count()), 'saved with its route, no warning');
     const viaAccount = await page.request.post(base + '/v1/chat/completions', {
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       data: { model: `${tag}-gpt`, messages: [{ role: 'user', content: 'ping' }] },
     });
     const said = (await viaAccount.json()).choices?.[0]?.message?.content || '';
     expect(viaAccount.status() === 200 && said === 'ChatGPT stub: ping', `/v1 answers through the ChatGPT account (${viaAccount.status()}: ${said})`);
+    await page.goto(base + '/Chat');
+    const chatPick = page.locator('.ai-chat__bar select');
+    expect(await chatPick.locator(`option[value="${tag}-gpt"]`).count() === 1, 'the chat offers the model');
+    await chatPick.selectOption(`${tag}-gpt`);
+    await page.fill('.ai-composer textarea', 'Hello from the browser check via ChatGPT');
+    await page.click('[data-send]');
+    const viaChat = await page.locator('.ai-msg--assistant .ai-msg__body', { hasText: 'ChatGPT stub' }).last().waitFor({ timeout: 15000 }).then(() => true, () => false);
+    expect(viaChat, 'the chat answers through the ChatGPT account');
+    await page.waitForLoadState('networkidle');
+    const gptModelId = await idOf(page, 'Models', `${tag}-gpt`);
+    chatgptPages.push(`/Models/Edit?id=${gptModelId}`, `/Models/Edit?profile=${chatgptId}`);
   }
 
   console.log('every page: light, dark, phone');
-  const pages = [...agentPages, ...chatgptPages, '/', '/Chat', '/Profiles', `/Profiles/Edit?id=${profileId}`, '/Models', `/Models/Edit?id=${localModelId}`, '/Policies', policyHref, '/Clients', '/Clients/Edit',
+  const pages = [...agentPages, ...chatgptPages, '/', '/Chat', '/Profiles', `/Profiles/Edit?id=${profileId}`, '/Models', `/Models/Edit?id=${localModelId}`, '/Models/Edit', '/Agents/Edit',
+    '/Assistants/Edit', '/Policies/Edit', '/Policies', policyHref, '/Clients', '/Clients/Edit',
     '/Usage', '/Usage?by=model', '/Prices', '/Assistants', '/Users', '/Activity', '/Connections', '/Settings', '/Account/Profile', '/Account/Security'];
   for (const [label, options] of views) {
     const view = await browser.newContext(options);

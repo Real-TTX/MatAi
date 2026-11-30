@@ -37,9 +37,12 @@ public sealed class ChatGptSiteTests
     };
 
     /// <summary>A ChatGPT profile connected the way a person does it (start, confirm at OpenAI, the page asks), through the services.</summary>
-    private async Task<Profile> ConnectedAsync(string tag)
+    private Task<Profile> ConnectedAsync(string tag) => ConnectedAsync(_site, tag);
+
+    /// <summary>The same on another site (<see cref="FirstStepsTests"/>).</summary>
+    internal static async Task<Profile> ConnectedAsync(AiFactory site, string tag)
     {
-        var profile = await _site.WithScopeAsync(async sp =>
+        var profile = await site.WithScopeAsync(async sp =>
         {
             var (p, errors) = await sp.GetRequiredService<ProfileService>().SaveAsync(null, new ProfileInput(tag, ProviderKind.ChatGpt, "https://ignored.test", "sk-ignored", null, null, true));
             Assert.True(p is not null, string.Join(", ", errors.Values));
@@ -48,10 +51,10 @@ public sealed class ChatGptSiteTests
         Assert.Null(profile.BaseUrl);
         Assert.Null(profile.ApiKeyProtected);
 
-        var account = _site.Services.GetRequiredService<ChatGptAccounts>().For(profile.Id, profile.Name);
+        var account = site.Services.GetRequiredService<ChatGptAccounts>().For(profile.Id, profile.Name);
         var (pending, error) = await account.StartLoginAsync();
         Assert.Null(error);
-        _site.ChatGpt.Approve(pending!.UserCode);
+        site.ChatGpt.Approve(pending!.UserCode);
         for (var i = 0; i < 40 && !(await account.GetStatusAsync(poll: true)).Connected; i++)
         {
             await Task.Delay(100);
@@ -290,5 +293,108 @@ public sealed class ChatGptSiteTests
         var deleted = await _site.WithScopeAsync(sp => sp.GetRequiredService<MatAiDbContext>().Profiles.IgnoreQueryFilters().AsNoTracking().SingleAsync(p => p.Id == second.Id));
         Assert.Equal(UpdateState.Deleted, deleted.UpdateState);
         Assert.Null(deleted.AccountProtected);
+    }
+
+    [Fact]
+    public async Task The_route_form_offers_the_models_of_the_account_and_the_models_of_the_codex_cli_while_it_lists_none()
+    {
+        var browser = await _site.AdminAsync();
+        var connected = await ConnectedAsync(AiFactory.Tag());
+        var listed = JsonNode.Parse(await browser.GetStringAsync($"/Models/Edit?handler=ProfileModels&profile={connected.Id}&kind=Chat"))!;
+        Assert.Equal(["gpt-text", "gpt-tools"], listed["models"]!.AsArray().Select(m => (string?)m).ToList());
+        Assert.False((bool)listed["suggested"]!);
+        // The account's own list is what its plan offers, in the backend's order: the form may choose its first.
+        Assert.Equal("gpt-text", (string?)listed["preferred"]);
+
+        // Not connected yet: the suggestions, and why; none chosen by the form (they are not tried with every plan).
+        var waiting = await _site.WithScopeAsync(async sp => (await sp.GetRequiredService<ProfileService>().SaveAsync(null, new ProfileInput(AiFactory.Tag(), ProviderKind.ChatGpt, null, null, null, null, true))).Profile!);
+        var suggested = JsonNode.Parse(await browser.GetStringAsync($"/Models/Edit?handler=ProfileModels&profile={waiting.Id}&kind=Chat"))!;
+        Assert.True((bool)suggested["suggested"]!);
+        Assert.Null((string?)suggested["preferred"]);
+        Assert.Equal(ChatGptAccount.SuggestedModels, suggested["models"]!.AsArray().Select(m => (string)m!).ToList());
+        Assert.Contains("not connected", (string?)suggested["error"], StringComparison.Ordinal);
+        Assert.Contains($"{waiting.Name} (ChatGPT account, not connected)", await browser.GetStringAsync("/Models/Edit"), StringComparison.Ordinal);
+        foreach (var shown in new[] { listed.ToJsonString(), suggested.ToJsonString() })
+        {
+            Assert.DoesNotContain("eyJ", shown, StringComparison.Ordinal);
+            Assert.DoesNotContain("rt-", shown, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task When_the_backend_does_not_list_the_models_the_test_still_passes_the_profile_is_not_marked_and_a_route_works()
+    {
+        var tag = AiFactory.Tag();
+        var profile = await ConnectedAsync(tag);
+        // Marked failing before (the old test took any failing list for a refused sign-in): a passed test clears that.
+        await _site.WithScopeAsync(sp => sp.GetRequiredService<ProfileService>().MarkAsync(profile.Id, "ChatGPT refused the account (HTTP 401)."));
+        Assert.True((await _site.WithScopeAsync(sp => sp.GetRequiredService<ProfileService>().FindAsync(profile.Id)))!.IsFailing);
+        _site.ChatGpt.ModelsStatus = HttpStatusCode.BadRequest;
+        try
+        {
+            var test = await _site.WithScopeAsync(sp => sp.GetRequiredService<ProfileService>().TestAsync(profile.Id));
+            Assert.True(test.Ok, test.Message);
+            Assert.Contains("Signed in, but the account did not list its models", test.Message, StringComparison.Ordinal);
+            Assert.False((await _site.WithScopeAsync(sp => sp.GetRequiredService<ProfileService>().FindAsync(profile.Id)))!.IsFailing);
+
+            var browser = await _site.AdminAsync();
+            var suggested = JsonNode.Parse(await browser.GetStringAsync($"/Models/Edit?handler=ProfileModels&profile={profile.Id}&kind=Chat"))!;
+            Assert.True((bool)suggested["suggested"]!);
+            Assert.Contains("HTTP 400", (string?)suggested["error"], StringComparison.Ordinal);
+
+            // The calls do not depend on the list.
+            await _site.ModelAsync(tag, [(profile, "gpt-text")]);
+            var (_, key) = await _site.ClientAsync(tag);
+            var response = await _site.OpenAi(key).PostAsync("/v1/chat/completions", Json(Chat(tag, "hello")));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+        finally
+        {
+            _site.ChatGpt.ModelsStatus = null;
+        }
+    }
+
+    [Fact]
+    public async Task When_the_backend_fails_on_the_list_the_test_does_not_pass_and_marks_nothing()
+    {
+        var profile = await ConnectedAsync(AiFactory.Tag());
+        _site.ChatGpt.ModelsStatus = HttpStatusCode.ServiceUnavailable;
+        try
+        {
+            var test = await _site.WithScopeAsync(sp => sp.GetRequiredService<ProfileService>().TestAsync(profile.Id));
+            Assert.False(test.Ok, test.Message);
+            Assert.Contains("did not answer the list of models", test.Message, StringComparison.Ordinal);
+            Assert.False((await _site.WithScopeAsync(sp => sp.GetRequiredService<ProfileService>().FindAsync(profile.Id)))!.IsFailing);
+        }
+        finally
+        {
+            _site.ChatGpt.ModelsStatus = null;
+        }
+    }
+
+    [Fact]
+    public async Task A_route_to_a_model_the_account_does_not_offer_is_named_on_the_page_of_the_model()
+    {
+        var tag = AiFactory.Tag();
+        var profile = await ConnectedAsync(tag);
+        var wrong = await _site.ModelAsync(tag + "-old", [(profile, "gpt-4o-mini")]);
+        var right = await _site.ModelAsync(tag + "-ok", [(profile, "gpt-text")]);
+        var browser = await _site.AdminAsync();
+
+        var page = await browser.GetStringAsync($"/Models/Edit?id={wrong.Id}");
+        Assert.Contains("A route fails.", page, StringComparison.Ordinal);
+        Assert.Contains($"gpt-4o-mini through {profile.Name} (the account does not offer it)", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("A route fails.", await browser.GetStringAsync($"/Models/Edit?id={right.Id}"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_embedding_model_cannot_route_to_a_chatgpt_account()
+    {
+        var tag = AiFactory.Tag();
+        var profile = await ConnectedAsync(tag);
+        var (model, errors) = await _site.WithScopeAsync(sp => sp.GetRequiredService<VirtualModelService>().SaveAsync(null,
+            new VirtualModelInput(tag, null, ModelKind.Embedding, false, true, null, null, null, null, null, null, null, null, false, ChatAccess.Nobody, [new RouteInput(profile.Id, "gpt-text")])));
+        Assert.Null(model);
+        Assert.Equal(VirtualModelService.NoEmbeddings, errors["Routes"]);
     }
 }
