@@ -344,11 +344,82 @@ async function layoutOk(page, label) {
     agentPages.push('/Agents', `/Agents/Edit?id=${agentId}`, '/Credentials', `/Credentials/Edit?id=${credentialId}`, '/Agents/Runs', runHref, `/Chat?c=${conversation}`);
   }
 
+  const views = [['light', { viewport: { width: 1360, height: 900 }, colorScheme: 'light' }], ['dark', { viewport: { width: 1360, height: 900 }, colorScheme: 'dark' }],
+    ['phone', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }]];
+
+  // A ChatGPT account, connected against the stub's OpenAI (never a real account): only when the stack was started with MATAI_CHATGPT_ISSUER=http://ollama:11434
+  // and MATAI_CHATGPT_BACKEND=http://ollama:11434/backend-api/codex (MATAI_E2E_APP names its container, default matai-dev); otherwise only the form is checked,
+  // and nothing asks OpenAI. MATAI_E2E_CHATGPT=off leaves the connection out; MATAI_E2E_SHOTS=<folder> keeps pictures of the connect screen.
+  console.log('a ChatGPT account');
+  let issuer = '';
+  try { issuer = execFileSync('docker', ['exec', process.env.MATAI_E2E_APP || 'matai-dev', 'printenv', 'MatAi__ChatGpt__Issuer'], { encoding: 'utf8' }).trim(); } catch { issuer = ''; }
+  const chatgptOn = process.env.MATAI_E2E_CHATGPT !== 'off' && issuer.startsWith('http://ollama');
+  const shots = process.env.MATAI_E2E_SHOTS;
+  await page.goto(base + '/Profiles/Edit');
+  await page.selectOption('[name="Input.Kind"]', 'ChatGpt');
+  expect(await page.locator('[name="Input.ApiKey"]').isHidden() && await page.locator('[name="Input.BaseUrl"]').isHidden(), 'a ChatGPT account asks for neither an address nor a key');
+  expect((await page.locator('main').innerText()).includes('Your ChatGPT plan instead of an API key'), 'the form says what a ChatGPT account is');
+  await page.fill('[name="Input.Name"]', `${tag}-chatgpt`);
+  await submit(page);
+  const chatgptId = await idOf(page, 'Profiles', `${tag}-chatgpt`);
+  expect(chatgptId, 'the ChatGPT profile is saved');
+  const chatgptPage = `/Profiles/Edit?id=${chatgptId}`;
+  const chatgptPages = [chatgptPage];
+  await page.goto(base + chatgptPage);
+  expect(await page.locator('[data-chatgpt-connect]').isVisible(), 'its page offers to connect the account');
+  if (!chatgptOn) {
+    console.log('  (not connected: the stack does not point at the stub, see the head of this file)');
+  } else {
+    for (const [label, options] of views) {
+      const view = await browser.newContext(options);
+      await view.addCookies(cookies);
+      const p = await view.newPage();
+      p.on('pageerror', e => problems.push(`JS (${label}): ` + e.message));
+      await p.goto(base + chatgptPage);
+      // The first view starts the sign-in; the next ones open the page while it runs (the code is shown again: the reload case).
+      if (await p.locator('[data-chatgpt-connect]').isVisible()) { await p.click('[data-chatgpt-connect]'); }
+      await p.locator('[data-chatgpt-pending]').waitFor({ state: 'visible' });
+      const shown = (await p.locator('[data-chatgpt-code]').innerText()).trim();
+      expect(/^[A-Z0-9]{4}-[A-Z0-9]{5}$/.test(shown), `${label}: the connect screen shows OpenAI's code (${shown})`);
+      expect(await p.locator('[data-chatgpt-link]').getAttribute('href') === issuer + '/codex/device', `${label}: the button leads to OpenAI's page for the code`);
+      expect(/^\d+:\d\d$/.test((await p.locator('[data-chatgpt-left]').innerText()).trim()), `${label}: the time the code is valid counts down`);
+      expect(await p.locator('[data-chatgpt-idle]').isHidden(), `${label}: Connect is gone while the code is shown`);
+      await layoutOk(p, `${label} the connect screen`);
+      if (shots) { await p.locator('[data-chatgpt]').screenshot({ path: `${shots}/chatgpt-connect-${label}.png` }); }
+      await view.close();
+    }
+
+    // The person confirms the last code at "OpenAI"; the page notices it by itself and shows the account.
+    await page.goto(base + chatgptPage);
+    const code = (await page.locator('[data-chatgpt-code]').innerText()).trim();
+    expect(await page.locator('[data-chatgpt-pending]').isVisible() && code.length > 0, 'a reload in the middle shows the code that is still valid');
+    execFileSync('docker', ['exec', stub, 'wget', '-qO-', '--post-data=', `http://127.0.0.1:11434/codex/device/approve?code=${code}`]);
+    await page.waitForSelector('[data-chatgpt] .mat-alert--success', { timeout: 30000 });
+    const card = await page.locator('[data-chatgpt]').innerText();
+    expect(card.includes('chatgpt-person@example.test') && card.includes('plus'), 'connected: the card names the account and its plan');
+    expect(card.includes('gpt-stub, gpt-stub-mini'), 'connected: the card lists the models of the account');
+    expect(!(await page.content()).includes('rt-stub-') && !(await page.content()).includes('eyJ'), 'no token reaches the page');
+    if (shots) { await page.locator('[data-chatgpt]').screenshot({ path: `${shots}/chatgpt-connected.png` }); }
+
+    console.log('  a virtual model routed to the account, reached through /v1 with the app\'s key');
+    await page.goto(base + '/Models/Edit');
+    await page.fill('[name="Input.Name"]', `${tag}-gpt`);
+    if (await page.locator('.ai-routes .ai-route').count() === 0) { await page.click('[data-route-add]'); }
+    await page.selectOption('.ai-routes .ai-route select', String(chatgptId));
+    await page.fill('.ai-routes .ai-route input', 'gpt-stub');
+    await submit(page);
+    const viaAccount = await page.request.post(base + '/v1/chat/completions', {
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      data: { model: `${tag}-gpt`, messages: [{ role: 'user', content: 'ping' }] },
+    });
+    const said = (await viaAccount.json()).choices?.[0]?.message?.content || '';
+    expect(viaAccount.status() === 200 && said === 'ChatGPT stub: ping', `/v1 answers through the ChatGPT account (${viaAccount.status()}: ${said})`);
+  }
+
   console.log('every page: light, dark, phone');
-  const pages = [...agentPages, '/', '/Chat', '/Profiles', `/Profiles/Edit?id=${profileId}`, '/Models', `/Models/Edit?id=${localModelId}`, '/Policies', policyHref, '/Clients', '/Clients/Edit',
+  const pages = [...agentPages, ...chatgptPages, '/', '/Chat', '/Profiles', `/Profiles/Edit?id=${profileId}`, '/Models', `/Models/Edit?id=${localModelId}`, '/Policies', policyHref, '/Clients', '/Clients/Edit',
     '/Usage', '/Usage?by=model', '/Prices', '/Assistants', '/Users', '/Activity', '/Connections', '/Settings', '/Account/Profile', '/Account/Security'];
-  for (const [label, options] of [['light', { viewport: { width: 1360, height: 900 }, colorScheme: 'light' }], ['dark', { viewport: { width: 1360, height: 900 }, colorScheme: 'dark' }],
-    ['phone', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }]]) {
+  for (const [label, options] of views) {
     const view = await browser.newContext(options);
     await view.addCookies(cookies);
     const p = await view.newPage();

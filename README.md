@@ -7,7 +7,7 @@
 **The AI engine of the Mat family.**
 
 One place for your AI providers: every app talks to MatAi like to OpenAI, with its own key and its own limits, and MatAi decides which
-provider answers – OpenAI, Anthropic, Gemini, Mistral, Azure OpenAI or the Ollama on your NAS – with fallbacks when one fails.
+provider answers – OpenAI, Anthropic, Gemini, Mistral, Azure OpenAI, your ChatGPT account or the Ollama on your NAS – with fallbacks when one fails.
 A chat for your people and public assistants for your websites come with it. Self-hosted, one container, one volume.
 
 </div>
@@ -39,6 +39,9 @@ gives every app its own relay user.
 - **Profiles**: connections to **OpenAI**, **Anthropic** (Messages API), **Google Gemini**, **Mistral**, **Azure OpenAI** (deployments, api-version), a local
   **Ollama** (no key, `http://ollama:11434/v1` by default) and every **OpenAI-compatible** server (LM Studio, vLLM, LiteLLM …). Keys are **encrypted at rest** (Data Protection), never shown again, never
   logged; a **connection test** per profile (and one for all of them)
+- A **ChatGPT account** instead of an API key: *Connect* shows a code, you confirm it at OpenAI (the device sign-in of the Codex CLI), and its models answer
+  like any provider's – in routes, fallbacks, policies, the chat, the agents and for every app. The sign-in is **encrypted**, **renewed on its own**, shown with
+  its account, plan and models, and **disconnected** with one button; the plan's usage limit says when it resets and passes the request to the next route
 - **Virtual models** with a **route**: a profile and a real model, then **fallbacks in order** – a provider that fails, times out or rate-limits passes the request
   to the next one. Kinds: chat or embeddings; one may read images
 - **Instructions on three levels**: **global** ones (Settings), the **virtual model's** and the **app's** (Clients), each a system message in this order **in front**
@@ -202,7 +205,9 @@ docker compose up -d
 
 Open **http://localhost:2310**: the first start asks for the administrator (health check: `/api/health`). Then:
 
-1. **Profiles → Add a profile**: the provider, its key (or the address of your Ollama: `http://ollama:11434/v1`), **Test**.
+1. **Profiles → Add a profile**: the provider, its key (or the address of your Ollama: `http://ollama:11434/v1`), **Test**. For a **ChatGPT account** choose
+   *ChatGPT account*, **Save**, then **Connect the ChatGPT account**: open the page of OpenAI, sign in with the account, enter the code MatAi shows; the card
+   says *Connected* by itself and lists the models of your plan.
 2. **Virtual models**: give `default` (and the others you need) a route – the profile and the model there, then fallbacks.
 3. **Clients → Add a client**: MatAi shows the key once, with the variables for the app.
 
@@ -384,6 +389,7 @@ engine key is `dev-key`.
 |---|---|
 | OpenAI-compatible API: chat (streaming, tools, images), models, embeddings | ✅ |
 | Providers: OpenAI, Anthropic, Gemini, Mistral, Azure OpenAI, OpenAI-compatible (Ollama, LM Studio, vLLM) | ✅ (tested against a fake server) |
+| A ChatGPT account (device sign-in, encrypted tokens renewed on their own, chat with tools and streams, the plan's limit) | ✅ (tested against a fake OpenAI; not yet with a real account) |
 | Virtual models: routes with fallbacks, base instructions, parameters, limits on three levels | ✅ |
 | Clients, usage per client / model / day, price table, prompt logging (off by default) | ✅ |
 | Chat for signed-in people | ✅ |

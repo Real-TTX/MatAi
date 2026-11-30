@@ -2,6 +2,7 @@ using MatAi.Core.Configuration;
 using MatAi.Core.Data;
 using MatAi.Core.Entities;
 using MatAi.Core.Providers;
+using MatAi.Core.Providers.ChatGpt;
 using MatAi.Core.Security;
 using Microsoft.EntityFrameworkCore;
 
@@ -26,14 +27,19 @@ public sealed class ProfileService
     private readonly ISecretProtector _protector;
     private readonly ProviderRegistry _providers;
     private readonly SystemConfigService _config;
+    private readonly ChatGptAccounts _accounts;
 
-    public ProfileService(MatAiDbContext db, ISecretProtector protector, ProviderRegistry providers, SystemConfigService config)
+    public ProfileService(MatAiDbContext db, ISecretProtector protector, ProviderRegistry providers, SystemConfigService config, ChatGptAccounts accounts)
     {
         _db = db;
         _protector = protector;
         _providers = providers;
         _config = config;
+        _accounts = accounts;
     }
+
+    /// <summary>The ChatGPT account of a profile of that kind: its sign-in, its state, its models (<see cref="ChatGptAccount"/>).</summary>
+    public ChatGptAccount Account(Profile profile) => _accounts.For(profile.Id, profile.Name);
 
     public Task<List<Profile>> ListAsync(CancellationToken ct = default) => _db.Profiles.AsNoTracking().OrderBy(p => p.Name).ToListAsync(ct);
 
@@ -102,21 +108,32 @@ public sealed class ProfileService
             return (null, errors);
         }
 
-        var connectionChanged = profile.Kind != input.Kind || profile.BaseUrl != Clean(input.BaseUrl) || !string.IsNullOrWhiteSpace(input.ApiKey) || input.ClearKey;
+        // A ChatGPT account has no address and no key: it signs in (its tokens are AccountProtected, written only by the account itself).
+        var account = ProviderDefaults.IsAccount(input.Kind);
+        var baseUrl = account ? null : Clean(input.BaseUrl);
+        var connectionChanged = profile.Kind != input.Kind || profile.BaseUrl != baseUrl || (!account && !string.IsNullOrWhiteSpace(input.ApiKey)) || input.ClearKey;
+        var leftAccount = id is not null && ProviderDefaults.IsAccount(profile.Kind) && !account;
         profile.Name = name;
         profile.Kind = input.Kind;
-        profile.BaseUrl = Clean(input.BaseUrl);
-        profile.ApiVersion = Clean(input.ApiVersion);
-        profile.Organization = Clean(input.Organization);
+        profile.BaseUrl = baseUrl;
+        profile.ApiVersion = account ? null : Clean(input.ApiVersion);
+        profile.Organization = account ? null : Clean(input.Organization);
         profile.Enabled = input.Enabled;
-        if (input.ClearKey)
+        if (input.ClearKey || account)
         {
             profile.ApiKeyProtected = null;
         }
 
-        if (!string.IsNullOrWhiteSpace(input.ApiKey))
+        if (!account && !string.IsNullOrWhiteSpace(input.ApiKey))
         {
             profile.ApiKeyProtected = _protector.Protect(input.ApiKey.Trim());
+        }
+
+        if (leftAccount)
+        {
+            // No longer a ChatGPT account: its sign-in goes (a copy kept elsewhere could only spoil it).
+            profile.AccountProtected = null;
+            _accounts.Forget(profile.Id);
         }
 
         if (connectionChanged)
@@ -146,8 +163,11 @@ public sealed class ProfileService
         var profile = await _db.Profiles.FirstOrDefaultAsync(p => p.Id == id, ct);
         if (profile is not null)
         {
+            // The row stays as deleted: the sign-in of a ChatGPT account does not.
+            profile.AccountProtected = null;
             _db.Profiles.Remove(profile);
             await _db.SaveChangesAsync(ct);
+            _accounts.Forget(id);
         }
 
         return null;

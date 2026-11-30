@@ -77,13 +77,17 @@ public static class ProviderDefaults
         ProviderKind.Gemini => "https://generativelanguage.googleapis.com",
         ProviderKind.Mistral => "https://api.mistral.ai/v1",
         ProviderKind.Ollama => "http://ollama:11434/v1",
+        ProviderKind.ChatGpt => ChatGpt.ChatGptEndpoints.Default.BackendBase,
         _ => null,
     };
 
     public static bool NeedsBaseUrl(ProviderKind kind) => kind is ProviderKind.AzureOpenAi or ProviderKind.OpenAiCompatible;
 
-    /// <summary>A local server (Ollama, LM Studio) often has no key.</summary>
-    public static bool NeedsKey(ProviderKind kind) => kind is not (ProviderKind.OpenAiCompatible or ProviderKind.Ollama);
+    /// <summary>A local server (Ollama, LM Studio) often has no key; a ChatGPT account signs in instead.</summary>
+    public static bool NeedsKey(ProviderKind kind) => kind is not (ProviderKind.OpenAiCompatible or ProviderKind.Ollama or ProviderKind.ChatGpt);
+
+    /// <summary>A ChatGPT account has neither an address nor a key of its own: it is connected by signing in (<see cref="ChatGpt.ChatGptAccount"/>).</summary>
+    public static bool IsAccount(ProviderKind kind) => kind == ProviderKind.ChatGpt;
 
     public static string Label(ProviderKind kind) => kind switch
     {
@@ -94,6 +98,7 @@ public static class ProviderDefaults
         ProviderKind.AzureOpenAi => "Azure OpenAI",
         ProviderKind.OpenAiCompatible => "OpenAI-compatible",
         ProviderKind.Ollama => "Ollama (local)",
+        ProviderKind.ChatGpt => "ChatGPT account",
         _ => kind.ToString(),
     };
 

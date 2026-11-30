@@ -464,7 +464,8 @@ public sealed class GatewayService
         var record = Record(call.Caller, call.Model.Name, route, status, timer, attempts, stream, error);
         record.InputTokens = usage.InputTokens;
         record.OutputTokens = usage.OutputTokens;
-        record.CostMicros = await _usage.CostAsync(route.Model, usage.InputTokens, usage.OutputTokens);
+        // A ChatGPT account is paid by its plan, not per token: the price list of the API does not apply.
+        record.CostMicros = ProviderDefaults.IsAccount(route.Profile.Kind) ? 0 : await _usage.CostAsync(route.Model, usage.InputTokens, usage.OutputTokens);
         await _usage.RecordAsync(record);
     }
 

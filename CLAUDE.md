@@ -4,8 +4,9 @@ Guidance for working in this repository. Keep it in sync with the code: update i
 
 ## What MatAi is
 
-The **AI engine** of the Mat family: an OpenAI-compatible gateway in front of the AI providers (OpenAI, Anthropic, Gemini, Mistral, Azure OpenAI and every
-OpenAI-compatible server such as Ollama, LM Studio, vLLM), a chat for signed-in people and public assistants for websites. Apps call `/v1` with their own key and
+The **AI engine** of the Mat family: an OpenAI-compatible gateway in front of the AI providers (OpenAI, Anthropic, Gemini, Mistral, Azure OpenAI, a **ChatGPT
+account** signed in with OpenAI's device code instead of a key (docs/ARCHITECTURE.md "A ChatGPT account"), and every OpenAI-compatible server such as Ollama,
+LM Studio, vLLM), a chat for signed-in people and public assistants for websites. Apps call `/v1` with their own key and
 ask for **virtual models** (`default`, `fast`, `smart`, `vision`, `embed`, custom ones); the **routing policies** may send a request to another virtual model or
 refuse it (by app, tag, model; the first that matches decides), MatAi routes the model to a profile and a real model with fallbacks, puts the instructions in front
 (global, the model's, the app's), applies the limits (client, model, pair: the tightest wins) and records the usage. It is to AI what MatSMTP is to mail: it
@@ -41,7 +42,14 @@ the only literal colour of that file: drop the line with the next `update-matui.
   HTTP and MCP, the steps, the log), `McpConnectorTests` (the real MCP client against an MCP server of the official SDK in the test: the hints, a call, a wrong token),
   `AutomationScheduleTests` (intervals, daily and weekly in a time zone, the days the clocks change), `AutomationTests` (by hand, the schedule, the webhook and its token,
   waiting and approve / deny on the run's page, the budget and the steps, one run at a time, stop, the restart, the pages, the report by mail), `ReportMailTests` (the
-  mail of a run, the addresses, the link). In
+  mail of a run, the addresses, the link). The ChatGPT account: `ChatGptAccountTests` (the state machine of the device sign-in with a clock the test moves: the
+  code, at most one poll per interval, the exchange, expiry, cancel; the tokens: renewal within two minutes, rotation, one renewal for many callers, refused and
+  reused refresh tokens make it dead, passing failures do not, the worker's renewal, the models, disconnect, no token in a status, the page's JSON or a log line),
+  `ChatGptAdapterTests` (chat completions to the Responses API and back: instructions, input items, tools, formats; the stream with text, tool calls in pieces or
+  whole, the end, failures, the plan's limit; one forced renewal on a 401), `ChatGptSiteTests` (connected on its page, no token in a page or in plain text in the
+  database, `/v1` streamed or not with cost 0, tools, the next route on the plan's limit, an agent's turn, the worker marks a refused sign-in, kind change and
+  delete wipe it). OpenAI there is `FakeChatGpt` (an `HttpMessageHandler`: the device sign-in, rotating refresh tokens, the Codex backend; `AiFactory.ChatGpt`
+  for the site), never a real account. In
   the site SSH, MCP and the mail are `FakeSsh`, `FakeMcp` and `FakeMail` (`FakeTools.cs`, put in by `AiFactory`); the real SSH and SMTP run in the e2e.
 - **Run / test the app: always rebuild the container and redeploy the stack** (project rule): `./scripts/redeploy.ps1` (`-Fresh` wipes the volume, `-Port` / `-DbPort`
   change the host ports). Dev stack: `docker-compose.dev.yml` (app + `sqlite-web` on 2311, subnet `10.253.27.0/24` because the PC has its Docker address pools used up;
@@ -52,7 +60,10 @@ the only literal colour of that file: drop the line with the next `update-matui.
   on a phone (the automations too: by hand, the webhook, a run that waits and is approved on its page); it sweeps everything named `e2e…` before and after. The SSH server is a throwaway sshd on the dev network (alias `sshd`, user `deploy`; the command is
   in the head of `run.js` and in the README; `MATAI_E2E_SSHD=off` leaves the agents out). The stub is also the SMTP server (port 2025, `GET /mail`): start the stack with
   `MATSMTP_HOST=ollama MATSMTP_PORT=2025 MATSMTP_USERNAME=matai MATSMTP_PASSWORD=x MATSMTP_FROM=matai@example.test MAT_PUBLIC_URL=http://localhost:2310` and the
-  reports are mailed and checked (`MATAI_E2E_MAIL=off` leaves it out). Remove the stub and the sshd container afterwards.
+  reports are mailed and checked (`MATAI_E2E_MAIL=off` leaves it out). The stub is also OpenAI for a ChatGPT account (the device sign-in, the Codex backend):
+  start the stack with `MATAI_CHATGPT_ISSUER=http://ollama:11434 MATAI_CHATGPT_BACKEND=http://ollama:11434/backend-api/codex` and the check connects one (the
+  connect screen light, dark and on a phone, the confirmation through the stub's `POST /codex/device/approve?code=`, the connected card, `/v1` through it;
+  `MATAI_E2E_SHOTS=<folder>` keeps pictures of the card); without them it checks the form only and never asks OpenAI. Remove the stub and the sshd container afterwards.
 - **Release stack:** `docker-compose.yml`, image `ghcr.io/real-ttx/matai`, one service and one volume: keep it that simple.
 - **The volume and a non-root image:** the image has a placeholder file in `/data` so that Docker copies the folder's owner (`app`) into a new named volume. `sqlite-web`
   (root) starts only when MatAi is healthy. The database runs in WAL mode.
@@ -79,6 +90,10 @@ src/MatAi.Core             domain, no web types
   Mail/                      IMailSender, SmtpMailSender (MailKit; MailServer from MATSMTP_*, the host reads them), MailAddresses (what a person enters, checked)
   Providers/                 IProviderAdapter: OpenAiAdapter (OpenAI, Mistral, Azure, compatible), AnthropicAdapter, GeminiAdapter (both translate to and from
                              OpenAI's shape, also the streams); ProviderHttp (SSE reader, errors, data URLs), ProviderRegistry
+  Providers/ChatGpt/         a ChatGPT account (taken over from MatCMS Cloud): ChatGptAccount (the device sign-in, the tokens, renewal, models; pure but for HTTP and its
+                             store), ChatGptAccounts (one login state and lock per profile; the tokens in Profile.AccountProtected, encrypted, in a scope of their own),
+                             ChatGptAdapter (chat completions to the Responses API of the Codex backend and back, also tools and streams; the plan's limit),
+                             ChatGptRefreshWorker (renews the sign-ins every ten minutes, marks a refused one); ChatGptEndpoints (OpenAI's, a test's stand-in)
   Gateway/                   GatewayService (resolve, policies, limits, instructions, parameters, routes with fallback, streaming, embeddings, usage), LimitService, PolicyService (the routing policies: Decide, tags),
                              RateCounter (fixed windows in memory), ProfileService (keys encrypted), VirtualModelService, ClientService (keys hashed, engine upsert),
                              UsageService (reports, prices, prompt logs), UsageWriter (the one writer of usage rows), GatewayModels (errors in OpenAI's shape)
@@ -92,12 +107,12 @@ src/MatAi.Web              Razor Pages, controls, endpoints, Program.cs (cookie,
   Platform/AiBindings        the bindings of ai.openai (a binding is a client: ClientService.BindClientAsync / UnbindClientAsync)
   Platform/AiToolBindings    the bindings of ai.tools (a binding is an MCP server credential of the vault, fixed while it lasts: CredentialService.BindToolsAsync / UnbindToolsAsync)
   Infrastructure/            Auth (claims, SignInFlow, SessionValidation), Guards (setup, password change), RateLimits, DbBootstrapper, SecurityHeaders, HealthCheck
-  Pages/                     Index (overview), Chat/ (+ _ToolRun, _Approval), Profiles/, Models/, Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
+  Pages/                     Index (overview), Chat/ (+ _ToolRun, _Approval), Profiles/ (Edit: the card of a ChatGPT account: Connect, Account, Cancel, Disconnect), Models/, Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
                              Agents/ (+ Runs, Run: the tool log), Automations/ (+ Runs, Run: a run with its approval), Credentials/ (the vault), Users/, Activity/, Connections/ (MatPlatform's <mat-connections />),
                              Settings/, Account/ (Login, TwoFactor, Logout, Profile, Security), Public/Assistant (/a/{slug}), Setup, StatusCode, Error
-  wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (chat, assistant, Markdown into elements), widget.js, img/, manifest
-tests/MatAi.Tests          unit tests + the site in memory + FakeProvider
-tests/e2e                  run.js (the browser check against the dev stack), stub/server.js (a fake OpenAI-compatible server for it and for screenshots)
+  wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (chat, assistant, Markdown into elements, the sign-in of a ChatGPT account), widget.js, img/, manifest
+tests/MatAi.Tests          unit tests + the site in memory + FakeProvider + FakeChatGpt
+tests/e2e                  run.js (the browser check against the dev stack), stub/server.js (a fake OpenAI-compatible server for it and for screenshots, also OpenAI for a ChatGPT account)
 ```
 
 ## Conventions
@@ -105,7 +120,8 @@ tests/e2e                  run.js (the browser check against the dev stack), stu
 **Code**
 - Microsoft C# guidelines, file-scoped namespaces, `.editorconfig`.
 - A secret is never written in plain text: provider keys and the secrets of the vault encrypted (Data Protection), client keys hashed (SHA-256, shown once on the page
-  of the POST), never in a cookie, TempData, the activity list, the tool log or a page (Gemini's key goes in `x-goog-api-key`, never in the address).
+  of the POST), never in a cookie, TempData, the activity list, the tool log or a page (Gemini's key goes in `x-goog-api-key`, never in the address). The tokens
+  of a ChatGPT account likewise: encrypted on the profile, never in a page, a JSON answer, the activity or a log line; a refused refresh token is never sent again.
 - An agent's tools are decided in one pure place (`ToolRules`) and only use what is granted (`CredentialService.UnlockAsync`); a tool that changes something waits
   for the person unless the agent's list allows it; the tool HTTP client never follows a redirect.
 - No DbContext, no EF Core and no SQL in MatAi.Web (`WebUiTests` checks; only Program.cs registers the context).

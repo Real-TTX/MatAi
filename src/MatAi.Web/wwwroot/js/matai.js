@@ -8,7 +8,8 @@
    - data-chat                  the chat of a signed-in person (/Chat): send, stream, stop, regenerate, copy, images; with an agent its tool calls and
                                 the approve / deny step (POST /chat/api/decide)
    - data-assistant-chat        the chat of a public assistant (/a/{slug}): the conversation stays in the visitor's tab only
-   - data-markdown              text that is shown as Markdown; the Markdown becomes elements (never HTML from the text: no injection) */
+   - data-markdown              text that is shown as Markdown; the Markdown becomes elements (never HTML from the text: no injection)
+   - data-chatgpt               the sign-in of a ChatGPT account on its profile: OpenAI's code, the countdown, asking until it was confirmed */
 (function () {
   'use strict';
 
@@ -717,5 +718,88 @@
     if (reset) { reset.addEventListener('click', function () { history = []; save(); draw(); textarea.focus(); }); }
     autoGrow(textarea);
     draw();
+  });
+
+  // ------------------------------------------------------------------ the sign-in of a ChatGPT account (a profile of that kind)
+  // Connect asks the page for OpenAI's code and shows it; then the page is asked for the state (it asks OpenAI at most once per interval) until the person
+  // confirmed the code (the page loads again), the code expired or OpenAI refused. A reload in the middle shows the code that is still valid.
+
+  $$('[data-chatgpt]').forEach(function (root) {
+    var connect = root.querySelector('[data-chatgpt-connect]');
+    if (!connect) { return; } // connected: nothing to drive
+    var idle = root.querySelector('[data-chatgpt-idle]');
+    var pending = root.querySelector('[data-chatgpt-pending]');
+    var code = root.querySelector('[data-chatgpt-code]');
+    var link = root.querySelector('[data-chatgpt-link]');
+    var left = root.querySelector('[data-chatgpt-left]');
+    var error = root.querySelector('[data-chatgpt-error]');
+    var errorText = root.querySelector('[data-chatgpt-error-text]');
+    var timer = null;
+    var ticker = null;
+    var expires = 0;
+
+    function stop() { clearTimeout(timer); clearInterval(ticker); timer = null; ticker = null; }
+
+    function fail(text) {
+      stop();
+      pending.hidden = true;
+      idle.hidden = false;
+      connect.disabled = false;
+      errorText.textContent = text || '';
+      error.hidden = !text;
+    }
+
+    function tick() {
+      var s = Math.max(0, Math.round((expires - Date.now()) / 1000));
+      left.textContent = Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2);
+      if (s === 0) { fail(root.getAttribute('data-expired')); }
+    }
+
+    function show(p) {
+      code.textContent = p.userCode;
+      link.href = p.verificationUrl;
+      expires = Date.parse(p.expiresAt);
+      idle.hidden = true;
+      pending.hidden = false;
+      error.hidden = true;
+      tick();
+      if (!ticker) { ticker = setInterval(tick, 1000); }
+    }
+
+    function poll(seconds) {
+      timer = setTimeout(function () {
+        fetch(root.getAttribute('data-status-url'), { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+          .then(function (r) { if (!r.ok) { throw new Error('HTTP ' + r.status); } return r.json(); })
+          .then(function (s) {
+            if (s.connected) { stop(); location.reload(); return; }
+            if (s.pending) { show(s.pending); poll(Math.max(3, s.pending.intervalSeconds || 5)); return; }
+            fail(s.loginError || s.error || root.getAttribute('data-expired'));
+          })
+          .catch(function () { poll(5); }); // a hiccup between the browser and MatAi does not end a sign-in that is still valid
+      }, seconds * 1000);
+    }
+
+    if (root.getAttribute('data-pending-code')) {
+      show({ userCode: root.getAttribute('data-pending-code'), verificationUrl: root.getAttribute('data-pending-url'), expiresAt: root.getAttribute('data-pending-expires') });
+      poll(Math.max(3, Number(root.getAttribute('data-pending-interval')) || 5));
+    }
+
+    connect.addEventListener('click', function () {
+      stop();
+      error.hidden = true;
+      connect.disabled = true;
+      fetch(root.getAttribute('data-connect-url'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json', 'RequestVerificationToken': antiforgery() }
+      })
+        .then(function (r) { if (!r.ok) { throw new Error('HTTP ' + r.status); } return r.json(); })
+        .then(function (j) {
+          if (!j.ok || !j.status || !j.status.pending) { fail(j.error || root.getAttribute('data-failed')); return; }
+          show(j.status.pending);
+          poll(Math.max(3, j.status.pending.intervalSeconds || 5));
+        })
+        .catch(function () { fail(root.getAttribute('data-failed')); });
+    });
   });
 })();
