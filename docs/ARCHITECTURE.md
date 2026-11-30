@@ -86,6 +86,47 @@ OpenAI's request shape is the lingua franca inside MatAi:
 
 The HTTP client has no timeout of its own; the gateway cancels each attempt after the setting *Wait per provider* (opening a stream counts, reading it does not).
 
+## A ChatGPT account
+
+A profile of the kind **ChatGPT account** uses a person's ChatGPT plan (Plus, Pro, Business …) instead of an API key. It has neither an address nor a key: it is
+connected by signing in, the way OpenAI's Codex CLI does. Taken over from MatCMS Cloud (`MatCMS.Shared/Ai/ChatGptAccount.cs` in the MatCMS monorepo): the device
+flow, the public client id of the Codex CLI, the traps of the tokens, the headers of the backend. MatAi's own: the tokens live on the profile, the calls speak
+OpenAI's chat completions with tools and streams (MatCMS only sends text), a worker renews the sign-in, and everything is in English.
+
+- **The sign-in** (`Providers/ChatGpt/ChatGptAccount`): *Connect* on the profile's page asks `auth.openai.com/api/accounts/deviceauth/usercode` for a code; the
+  page shows it with a button to `auth.openai.com/codex/device`, a copy button and a countdown (15 minutes). The page then asks MatAi for the state
+  (`?handler=Account`); MatAi asks OpenAI (`…/deviceauth/token`) **at most once per interval** (OpenAI's, at least 3 s) however often the page asks. 403/404 is
+  "not yet", 429 waits longer, anything else ends the sign-in with a sentence. Once confirmed, the authorization code and its verifier are exchanged at
+  `/oauth/token` for the id, access and refresh tokens; the expiry, the account id and the plan come from the claims, the email from the id token (shown, never
+  checked: the tokens came straight from OpenAI over TLS). A reload in the middle shows the code that is still valid; *Cancel* drops it.
+- **Where the tokens are**: one JSON document, encrypted with Data Protection, in `Profile.AccountProtected` (migration `ChatGptAccount`). Only
+  `ChatGptAccounts` reads and writes it, in a scope of its own (a renewal never saves a request's changes, and is never cancelled half-way: a used refresh token
+  is gone). No page, JSON answer, activity line or log line carries a token (tests hold it); the log names the profile id only.
+- **Renewal**: the access token is renewed when it expires within two minutes, by the request that needs it; `ChatGptRefreshWorker` renews every ten minutes
+  a token that expires within a quarter of an hour, and one that was not renewed for a week (a refresh token that is used now and then stays alive). Refresh
+  tokens **rotate and may be used once**: one lock per profile (`ChatGptLoginState`), the document is read again inside it, a caller that waited takes the
+  token the first one got. A refusal (401, 403, `invalid_grant`, `refresh_token_reused`, …) makes the sign-in **dead**: the refresh token is wiped, never sent
+  again, the profile is marked failing with the message (*connect it again under Profiles → name*; for a reused token: *another client used the sign-in*, e.g.
+  the Codex CLI with the same tokens). A passing failure (network, 5xx, 429) keeps the sign-in; a token still valid for a while carries the call.
+- **The calls** (`ChatGptAdapter`): the Responses API of `chatgpt.com/backend-api/codex/responses` with `Authorization`, `ChatGPT-Account-ID`,
+  `originator: matai`, MatAi's own `User-Agent` (OpenAI's edge answers 530 to a library's default) and `OpenAI-Beta: responses=experimental`. The backend
+  insists on `stream: true` and `store: false` and takes no sampling or length parameters (they are dropped). System and developer messages become
+  `instructions` (a neutral one when there are none; only instructions become the task), the rest `input` items: `input_text` and `input_image`,
+  `output_text`, `function_call` and `function_call_output`; tools become function tools, `tool_choice`, `response_format` → `text.format`,
+  `reasoning_effort` → `reasoning.effort`. The event stream comes back as OpenAI's chunks (text, tool calls with their arguments in pieces or whole, the finish
+  reason, the usage); a non-streamed request is the stream collected. The first chunk goes out only with the first content, so a failure before it still lets
+  the gateway try the next route; an answer counts only once `response.completed` arrived. A 401 gets one forced renewal and one more try.
+- **Limits and errors**: the plan's usage limit (429 `usage_limit_reached`, also inside the stream) says when it resets (*It resets in 1 h 30 min*) and is not
+  the request's fault: the profile is marked failing and the **next route** of the virtual model answers. A model the account does not offer is the request's
+  fault (400). There are **no embeddings** (400: route the embedding model to a profile with a key). The usage is recorded with **cost 0**: the plan pays, the
+  API's price list does not apply.
+- **Models**: `GET /models` of the backend (only those it lists as `list`), kept ten minutes, a failure one minute; shown on the profile's card and by *Test*.
+  The model of a route is the slug (`gpt-5` …), like any provider's real model, so the account takes part in the routes, fallbacks, policies, instructions,
+  limits, the chat, the agents, the automations and every app bound through `ai.openai`.
+- **Disconnect** forgets the sign-in (OpenAI offers no revocation for this client). Changing the profile to another kind or deleting it wipes the sign-in too.
+- The addresses are OpenAI's; `MatAi__ChatGpt__Issuer`, `__BackendBase` and `__MinPollSeconds` exist only so the tests and the browser check point MatAi at a
+  stand-in. OpenAI does not document this way in: if it changes the client id or the backend, the sign-in stops and a profile with an API key is the way out.
+
 ## Data
 
 ```
@@ -95,6 +136,7 @@ The HTTP client has no timeout of its own; the gateway cancels each attempt afte
 ```
 
 - Profiles keep their key **encrypted** with Data Protection; losing the keys folder means entering the provider keys again (MatAi says so instead of failing).
+  The sign-in of a ChatGPT account is encrypted the same way (`AccountProtected`); without the keys it counts as not connected and is connected again.
 - Clients keep the **SHA-256** of their key (238 random bits: a slow hash adds nothing, a fast one finds the client in one lookup). A key is shown once.
 - Usage rows never hold content. They are written by **one writer** (`UsageWriter`): Microsoft.Data.Sqlite waits for a busy database by putting a thread to sleep,
   so many requests writing at once could starve the thread pool; the writer batches whatever is waiting into one transaction.

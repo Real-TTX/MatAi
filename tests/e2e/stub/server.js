@@ -1,7 +1,8 @@
 // A fake OpenAI-compatible server for the browser checks and the screenshots: it answers /v1/models, /v1/chat/completions (also as a stream) and /v1/embeddings
 // with made-up text, so no real provider and no real key is ever used. Offered tools (an agent of MatAi), it calls them: "run: <command>" calls ssh_exec on the
 // first server, "read: <path>" ssh_read_file, "tool: <name> <json>" any tool it is offered; after a tool result it answers with the result's last line. It also stands in for MatSMTP (an SMTP server on
-// 2025 that keeps the mail, GET /mail lists it; see the end). Run on MatAi's dev network with the alias "ollama":
+// 2025 that keeps the mail, GET /mail lists it; see the end) and for OpenAI's sign-in and backend of a ChatGPT account (see chatgpt() below). Run on MatAi's dev
+// network with the alias "ollama":
 //   docker run -d --name matai-dev-stub --network matai-dev_default --network-alias ollama -v <this folder>:/stub:ro node:22-alpine node /stub/server.js
 const http = require('http');
 
@@ -49,11 +50,93 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
+// ------------------------------------------------------------------ a ChatGPT account (MatAi's provider kind "ChatGPT account")
+// OpenAI's device sign-in and the Codex backend, made up: never a real account. MatAi uses it with MatAi__ChatGpt__Issuer=http://ollama:11434 and
+// MatAi__ChatGpt__BackendBase=http://ollama:11434/backend-api/codex (the dev compose: MATAI_CHATGPT_ISSUER, MATAI_CHATGPT_BACKEND). The person's confirmation at
+// OpenAI is POST /codex/device/approve?code=<the code>; the backend answers "ChatGPT stub: <question>" in pieces.
+const devices = new Map();   // device_auth_id -> { code, approved }
+const refreshTokens = new Map();
+const accessTokens = new Set();
+let issued = 0;
+
+function jwt(claims) {
+  const b64 = s => Buffer.from(s).toString('base64url');
+  return b64('{"alg":"none"}') + '.' + b64(JSON.stringify(claims)) + '.stub';
+}
+
+function issue() {
+  const n = ++issued;
+  const auth = { chatgpt_account_id: 'acct-stub', chatgpt_plan_type: 'plus' };
+  const access = jwt({ exp: Math.floor(Date.now() / 1000) + 3600, 'https://api.openai.com/auth': auth, n });
+  const refresh = 'rt-stub-' + n;
+  accessTokens.add(access);
+  refreshTokens.set(refresh, true);
+  return { access_token: access, refresh_token: refresh, id_token: jwt({ email: 'chatgpt-person@example.test', 'https://api.openai.com/auth': auth }), expires_in: 3600 };
+}
+
+function chatgpt(req, res, path, query, raw) {
+  const form = () => Object.fromEntries(new URLSearchParams(raw));
+  const body = () => { try { return JSON.parse(raw || '{}'); } catch { return {}; } };
+  const bearer = (req.headers.authorization || '').replace(/^Bearer /, '');
+  if (req.method === 'POST' && path === '/api/accounts/deviceauth/usercode') {
+    const id = 'deviceauth_' + (++issued);
+    const code = Math.random().toString(36).slice(2, 6).toUpperCase() + '-' + Math.random().toString(36).slice(2, 7).toUpperCase();
+    devices.set(id, { code, approved: false });
+    json(res, 200, { device_auth_id: id, user_code: code, interval: '3' });
+    return true;
+  }
+  if (req.method === 'POST' && path === '/codex/device/approve') {
+    const code = query.get('code');
+    const found = [...devices.values()].find(d => d.code === code);
+    if (found) { found.approved = true; }
+    json(res, found ? 200 : 404, { approved: !!found });
+    return true;
+  }
+  if (req.method === 'POST' && path === '/api/accounts/deviceauth/token') {
+    const b = body();
+    const device = devices.get(b.device_auth_id);
+    if (!device || device.code !== b.user_code) { json(res, 404, { error: 'unknown device' }); return true; }
+    if (!device.approved) { json(res, 403, { error: 'authorization_pending' }); return true; }
+    json(res, 200, { authorization_code: 'code-' + b.device_auth_id, code_verifier: 'verifier-' + b.device_auth_id });
+    return true;
+  }
+  if (req.method === 'POST' && path === '/oauth/token') {
+    const f = form();
+    if (f.grant_type === 'authorization_code' && f.code_verifier === 'verifier-' + String(f.code).slice(5)) { json(res, 200, issue()); return true; }
+    if (f.grant_type === 'refresh_token' && refreshTokens.get(f.refresh_token)) { refreshTokens.set(f.refresh_token, false); json(res, 200, issue()); return true; }
+    json(res, 400, { error: 'invalid_grant' });
+    return true;
+  }
+  if (path.startsWith('/backend-api/codex/')) {
+    if (!accessTokens.has(bearer)) { json(res, 401, { detail: 'Unauthorized' }); return true; }
+    if (req.method === 'GET' && path === '/backend-api/codex/models') {
+      json(res, 200, { models: [{ slug: 'gpt-stub', display_name: 'GPT Stub', visibility: 'list' }, { slug: 'gpt-stub-mini', display_name: 'GPT Stub mini', visibility: 'list' }] });
+      return true;
+    }
+    if (req.method === 'POST' && path === '/backend-api/codex/responses') {
+      const b = body();
+      const user = (b.input || []).filter(i => i.role === 'user').pop();
+      const text = 'ChatGPT stub: ' + ((user?.content || [])[0]?.text || '');
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const send = e => res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+      send({ type: 'response.created', response: { id: 'resp_stub' } });
+      for (const piece of text.split(/(?<= )/)) { send({ type: 'response.output_text.delta', delta: piece }); }
+      send({ type: 'response.completed', response: { id: 'resp_stub', usage: { input_tokens: 10, output_tokens: text.split(' ').length } } });
+      res.end();
+      return true;
+    }
+  }
+  return false;
+}
+
 http.createServer((req, res) => {
   let raw = '';
   req.on('data', c => { raw += c; });
   req.on('end', () => {
     const path = req.url.split('?')[0];
+    if (chatgpt(req, res, path, new URLSearchParams(req.url.split('?')[1] || ''), raw)) {
+      return;
+    }
     if (req.method === 'GET' && path === '/v1/models') {
       return json(res, 200, { object: 'list', data: models.map(id => ({ id, object: 'model', owned_by: 'stub' })) });
     }

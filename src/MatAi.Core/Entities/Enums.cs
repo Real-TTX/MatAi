@@ -38,6 +38,9 @@ public enum ProviderKind
 
     /// <summary>A local Ollama (its OpenAI-compatible <c>/v1</c>; no key, the address defaults to the container <c>ollama</c> on the same network).</summary>
     Ollama = 6,
+
+    /// <summary>A ChatGPT account (Plus, Pro, Business, ...) signed in with OpenAI's device code flow instead of an API key: the Responses API of the Codex backend.</summary>
+    ChatGpt = 7,
 }
 
 /// <summary>What a routing policy does with a request it matches.</summary>

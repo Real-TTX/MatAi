@@ -52,6 +52,10 @@ if (smtp.IsConfigured)
 }
 
 builder.Services.AddSingleton(PublicAddress.From(builder.Configuration[MatPlatformSettings.PublicUrlVariable]));
+
+// Where a ChatGPT account signs in and calls: OpenAI's addresses; the tests and the browser check point MatAi at a stand-in (MatAi__ChatGpt__Issuer, ...).
+builder.Services.AddSingleton(MatAi.Core.Providers.ChatGpt.ChatGptEndpoints.From(builder.Configuration["MatAi:ChatGpt:Issuer"],
+    builder.Configuration["MatAi:ChatGpt:BackendBase"], builder.Configuration["MatAi:ChatGpt:MinPollSeconds"]));
 builder.Services.AddMatAiCore();
 builder.Services.AddMatAiRateLimits(builder.Configuration);
 builder.Services.AddAntiforgery(options => options.HeaderName = "RequestVerificationToken");

@@ -36,6 +36,10 @@ services:
       MATSMTP_TLS: ${MATSMTP_TLS:-}
       # The public address MatOS gives (the links of the mail).
       MAT_PUBLIC_URL: ${MAT_PUBLIC_URL:-}
+      # A ChatGPT account signs in at OpenAI. The browser check points it at its stub instead (never a real account):
+      #   MATAI_CHATGPT_ISSUER=http://ollama:11434 MATAI_CHATGPT_BACKEND=http://ollama:11434/backend-api/codex
+      MatAi__ChatGpt__Issuer: ${MATAI_CHATGPT_ISSUER:-}
+      MatAi__ChatGpt__BackendBase: ${MATAI_CHATGPT_BACKEND:-}
     volumes:
       - matai-data:/data
 

@@ -39,6 +39,9 @@ public class AiFactory : WebApplicationFactory<Program>
 
     public string DataDir { get; } = Path.Combine(Path.GetTempPath(), "matai-tests-" + Guid.NewGuid().ToString("N")[..10]);
 
+    /// <summary>OpenAI for the ChatGPT accounts of this site (the sign-in and the Codex backend).</summary>
+    public FakeChatGpt ChatGpt { get; } = new();
+
     /// <summary><c>MATAI_API_KEY</c>; null: the engine API is off.</summary>
     protected virtual string? ApiKey => EngineKey;
 
@@ -81,6 +84,10 @@ public class AiFactory : WebApplicationFactory<Program>
             services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Agents.ISshRunner>(FakeSsh.Instance));
             services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Agents.IMcpConnector>(FakeMcp.Instance));
             services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Mail.IMailSender>(FakeMail.Instance));
+
+            // A ChatGPT account signs in at and calls the fake OpenAI (never a real account); a code is asked for every second.
+            services.Replace(ServiceDescriptor.Singleton(new MatAi.Core.Providers.ChatGpt.ChatGptEndpoints(FakeChatGpt.Issuer, FakeChatGpt.Backend, 1)));
+            services.AddHttpClient(MatAi.Core.Providers.ChatGpt.ChatGptAccounts.ClientName).ConfigurePrimaryHttpMessageHandler(() => ChatGpt);
         });
         if (Authority is not { } authority)
         {

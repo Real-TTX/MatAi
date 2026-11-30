@@ -9,6 +9,7 @@ using MatAi.Core.Gateway;
 using MatAi.Core.Mail;
 using MatAi.Core.Maintenance;
 using MatAi.Core.Providers;
+using MatAi.Core.Providers.ChatGpt;
 using MatAi.Core.Security;
 using MatAi.Core.Users;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,6 +36,15 @@ public static class ServiceCollectionExtensions
         services.AddHttpClient(ProviderHttp.ClientName, client => client.Timeout = Timeout.InfiniteTimeSpan);
         services.AddSingleton<OpenAiAdapter>();
         services.AddSingleton<AnthropicAdapter>();
+
+        // A ChatGPT account (the device sign-in and the Codex backend): its own client, the login states per profile, the renewal on its own. The host may
+        // register other ChatGptEndpoints (a test's stand-in) before or after this.
+        services.AddHttpClient(ChatGptAccounts.ClientName, client => client.Timeout = Timeout.InfiniteTimeSpan);
+        services.TryAddSingleton(ChatGptEndpoints.Default);
+        services.AddSingleton<ChatGptAccounts>();
+        services.AddSingleton<IChatGptAccountSource>(sp => sp.GetRequiredService<ChatGptAccounts>());
+        services.AddSingleton<ChatGptAdapter>();
+        services.AddHostedService<ChatGptRefreshWorker>();
         services.AddSingleton<GeminiAdapter>();
         services.AddSingleton<ProviderRegistry>();
 

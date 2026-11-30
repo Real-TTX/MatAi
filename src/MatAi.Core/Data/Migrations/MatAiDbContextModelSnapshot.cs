@@ -905,6 +905,9 @@ namespace MatAi.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AccountProtected")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ApiKeyProtected")
                         .HasMaxLength(4000)
                         .HasColumnType("TEXT");

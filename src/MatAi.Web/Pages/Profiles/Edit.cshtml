@@ -1,12 +1,16 @@
 @page
+@using MatAi.Core.Entities
 @using MatAi.Core.Providers
 @model MatAi.Web.Pages.Profiles.EditModel
 @{
     var title = Model.IsEdit ? Model.Current?.Name ?? "Profile" : "Add a profile";
     ViewData["Title"] = title;
-    ViewData["PageSub"] = Model.IsEdit ? "The connection to " + ProviderDefaults.Label(Model.Input.Kind) + "." : "A connection to an AI provider: its kind, its address and its key.";
+    ViewData["PageSub"] = Model.IsEdit ? (ProviderDefaults.IsAccount(Model.Input.Kind) ? "The sign-in of a ChatGPT account." : "The connection to " + ProviderDefaults.Label(Model.Input.Kind) + ".") : "A connection to an AI provider: its kind, its address and its key, or a ChatGPT account.";
     ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Profiles", "/Profiles"), (title, null));
     ViewData["Width"] = "narrow";
+    // The fields of an address and a key belong to every kind but the ChatGPT account (it signs in instead).
+    var keyed = string.Join(",", Enum.GetValues<ProviderKind>().Where(k => !ProviderDefaults.IsAccount(k)));
+    var account = Model.Account;
 }
 
 @if (Model.Test is { } test)
@@ -16,7 +20,7 @@
         <div class="mat-alert__body"><strong>@(test.Ok ? "The provider answers." : "The test failed.")</strong> @test.Message</div>
     </div>
 }
-else if (Model.Current is { Enabled: true, IsFailing: true } failing)
+else if (Model.Current is { Enabled: true, IsFailing: true } failing && account is not { Dead: true })
 {
     <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body"><strong>The last request failed</strong> (@Format.Ago(failing.LastErrorUtc!.Value)): @failing.LastError</div></div>
 }
@@ -26,7 +30,7 @@ else if (Model.Current is { Enabled: true, IsFailing: true } failing)
 
     <div class="mat-card">
         <div class="mat-card__body mat-stack">
-            <mat-field label="Name" asp-for="Input.Name" required="true" hint="For you: OpenAI, Claude, Ollama on the NAS …">
+            <mat-field label="Name" asp-for="Input.Name" required="true" hint="For you: OpenAI, Claude, ChatGPT, Ollama on the NAS …">
                 <input asp-for="Input.Name" class="mat-input" required maxlength="100" data-msg-required="Please enter a name." />
             </mat-field>
 
@@ -39,18 +43,31 @@ else if (Model.Current is { Enabled: true, IsFailing: true } failing)
                 </select>
             </mat-field>
 
-            <mat-field label="Address" asp-for="Input.BaseUrl" hint="Empty: the provider's public address. Required for Azure (the resource) and an OpenAI-compatible server (Ollama: http://ollama:11434/v1, LM Studio: http://host:1234/v1).">
-                <input asp-for="Input.BaseUrl" type="url" class="mat-input mat-mono" placeholder="https://…" data-msg-type="Enter an address that starts with http:// or https://." />
-            </mat-field>
+            <div data-show-if="#Input_Kind" data-show-value="@ProviderKind.ChatGpt">
+                <div class="mat-alert mat-alert--info" role="note">
+                    <icon name="info" />
+                    <div class="mat-alert__body">
+                        <strong>Your ChatGPT plan instead of an API key.</strong> MatAi signs in to the account the way OpenAI's Codex CLI does (a code you confirm at OpenAI) and
+                        uses the models of the plan; the requests count against the plan's limits, not against an API bill. @(Model.IsEdit ? "Connect it in the card below." : "Save the profile, then connect the account.")
+                        OpenAI does not document this way in: if it changes, the sign-in stops and a profile with an API key is the way out.
+                    </div>
+                </div>
+            </div>
 
-            <mat-field label="API key" asp-for="Input.ApiKey" hint="@(Model.HasKey ? "A key is stored (encrypted). Leave the field empty to keep it." : "Stored encrypted, never shown again. A local server often needs none.")">
-                <input asp-for="Input.ApiKey" class="mat-input mat-mono" autocomplete="off" placeholder="@(Model.HasKey ? "••••••••  (stored)" : "")" />
-            </mat-field>
+            <div class="mat-stack" data-show-if="#Input_Kind" data-show-value="@keyed">
+                <mat-field label="Address" asp-for="Input.BaseUrl" hint="Empty: the provider's public address. Required for Azure (the resource) and an OpenAI-compatible server (Ollama: http://ollama:11434/v1, LM Studio: http://host:1234/v1).">
+                    <input asp-for="Input.BaseUrl" type="url" class="mat-input mat-mono" placeholder="https://…" data-msg-type="Enter an address that starts with http:// or https://." />
+                </mat-field>
 
-            @if (Model.HasKey)
-            {
-                <label class="mat-check"><input asp-for="Input.ClearKey" type="checkbox" /><span class="mat-check__text">Remove the stored key</span></label>
-            }
+                <mat-field label="API key" asp-for="Input.ApiKey" hint="@(Model.HasKey ? "A key is stored (encrypted). Leave the field empty to keep it." : "Stored encrypted, never shown again. A local server often needs none.")">
+                    <input asp-for="Input.ApiKey" class="mat-input mat-mono" autocomplete="off" placeholder="@(Model.HasKey ? "••••••••  (stored)" : "")" />
+                </mat-field>
+
+                @if (Model.HasKey)
+                {
+                    <label class="mat-check"><input asp-for="Input.ClearKey" type="checkbox" /><span class="mat-check__text">Remove the stored key</span></label>
+                }
+            </div>
 
             <div data-show-if="#Input_Kind" data-show-value="AzureOpenAi">
                 <mat-field label="API version" asp-for="Input.ApiVersion" hint="Azure OpenAI: the api-version of the requests. Empty: 2024-10-21. The model of a route is the name of the deployment.">
@@ -83,7 +100,78 @@ else if (Model.Current is { Enabled: true, IsFailing: true } failing)
         @if (Model.IsEdit)
         {
             <span class="mat-btn-row__spacer"></span>
-            <button type="submit" class="mat-btn mat-btn--danger mat-btn--end" asp-page-handler="Delete" asp-route-id="@Model.Id" formnovalidate data-confirm="Delete the profile @Model.Current?.Name and its key?" data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
+            <button type="submit" class="mat-btn mat-btn--danger mat-btn--end" asp-page-handler="Delete" asp-route-id="@Model.Id" formnovalidate data-confirm="Delete the profile @Model.Current?.Name and @(Model.IsAccount ? "the sign-in of its account" : "its key")?" data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
         }
     </div>
 </form>
+
+@if (Model.IsAccount && account is not null)
+{
+    var pending = account.Pending;
+    <section class="mat-card ai-section" aria-labelledby="chatgpt-title" data-chatgpt
+             data-connect-url="/Profiles/Edit?id=@Model.Id&amp;handler=Connect" data-status-url="/Profiles/Edit?id=@Model.Id&amp;handler=Account"
+             data-expired="The code expired. Start the sign-in again." data-failed="The sign-in could not be started. Try again."
+             data-pending-code="@pending?.UserCode" data-pending-url="@pending?.VerificationUrl" data-pending-expires="@pending?.ExpiresAt.ToString("o")" data-pending-interval="@pending?.IntervalSeconds">
+        <div class="mat-card__head"><h2 class="mat-card__title" id="chatgpt-title">ChatGPT account</h2></div>
+        <div class="mat-card__body mat-stack">
+            @if (account.Connected)
+            {
+                <div class="mat-alert mat-alert--success" role="status"><icon name="check-circle" /><div class="mat-alert__body"><strong>Connected.</strong> MatAi renews the sign-in on its own.</div></div>
+                <dl class="mat-kv">
+                    <dt>Account</dt><dd>@(account.Email ?? "–")</dd>
+                    @if (account.Plan is { } plan)
+                    {
+                        <dt>Plan</dt><dd>@plan</dd>
+                    }
+                    <dt>Connected</dt><dd>@(account.ConnectedAt is { } since ? Format.DateTimeLocal(since) : "–")</dd>
+                    <dt>Access valid until</dt><dd>@(account.AccessExpiresAt is { } until ? Format.DateTimeLocal(until) : "–")</dd>
+                    <dt>Last renewed</dt><dd>@(account.LastRefresh is { } renewed ? Format.DateTimeLocal(renewed) : "Not yet")</dd>
+                    <dt>Models</dt>
+                    <dd>
+                        @if (Model.AccountModels.Count > 0)
+                        {
+                            <span class="mat-mono">@string.Join(", ", Model.AccountModels.Select(m => m.Slug))</span>
+                        }
+                        else
+                        {
+                            <span class="mat-text-muted">@(Model.AccountModelsError ?? "The account listed none: enter the model of a route by its name (for example gpt-5).")</span>
+                        }
+                    </dd>
+                </dl>
+                <p class="mat-hint">Give a virtual model a route to this profile with one of these models; the chat, the agents and the apps (ai.openai) use it like any provider.</p>
+                <form method="post" asp-page-handler="Disconnect" asp-route-id="@Model.Id">
+                    <button type="submit" class="mat-btn mat-btn--danger" data-confirm="Disconnect the ChatGPT account? MatAi forgets its sign-in; the routes through this profile fail until it is connected again." data-confirm-ok="Disconnect" data-confirm-danger><icon name="logout" /><span>Disconnect</span></button>
+                </form>
+            }
+            else
+            {
+                @if (account.Dead)
+                {
+                    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body"><strong>The sign-in no longer works.</strong> @account.Error</div></div>
+                }
+
+                <div class="mat-alert mat-alert--danger" role="alert" data-chatgpt-error hidden="@(account.LoginError is null)"><icon name="x-circle" /><div class="mat-alert__body" data-chatgpt-error-text>@account.LoginError</div></div>
+
+                <div class="mat-stack" data-chatgpt-idle hidden="@(pending is not null)">
+                    <p>Connect the account once: MatAi shows a code, you sign in at OpenAI with the ChatGPT account and enter the code there. MatAi keeps the sign-in encrypted and renews it on its own.</p>
+                    <div class="mat-actions">
+                        <button type="button" class="mat-btn mat-btn--primary" data-chatgpt-connect><icon name="plug" /><span>@(account.Dead ? "Connect again" : "Connect the ChatGPT account")</span></button>
+                    </div>
+                </div>
+
+                <div class="mat-stack" data-chatgpt-pending hidden="@(pending is null)">
+                    <p>Open the page of OpenAI, sign in with the ChatGPT account and enter this code:</p>
+                    <p><code class="ai-device-code" id="chatgpt-code" data-chatgpt-code>@pending?.UserCode</code></p>
+                    <div class="mat-actions">
+                        <a class="mat-btn mat-btn--primary" href="@(pending?.VerificationUrl ?? "#")" target="_blank" rel="noopener noreferrer" data-chatgpt-link><icon name="external" /><span>Open the page of OpenAI</span></a>
+                        <button type="button" class="mat-btn mat-btn--secondary" data-copy="#chatgpt-code"><icon name="copy" /><span>Copy the code</span></button>
+                    </div>
+                    <p class="ai-device-wait" role="status"><span class="mat-spinner mat-spinner--sm" aria-hidden="true"></span><span>Waiting for the sign-in. The code is valid for <span class="mat-mono" data-chatgpt-left>15:00</span>.</span></p>
+                    <form method="post" asp-page-handler="Cancel" asp-route-id="@Model.Id">
+                        <button type="submit" class="mat-btn mat-btn--ghost mat-btn--sm"><icon name="x" /><span>Cancel the sign-in</span></button>
+                    </form>
+                </div>
+            }
+        </div>
+    </section>
+}

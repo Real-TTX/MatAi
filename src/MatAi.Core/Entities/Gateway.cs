@@ -14,6 +14,10 @@ public class Profile : AuditableEntity
 
     public string? ApiKeyProtected { get; set; }
 
+    /// <summary>A ChatGPT account: its sign-in (the tokens) as one JSON document encrypted with Data Protection; null while none is connected. Read and written
+    /// only by <c>ChatGptAccounts</c>, never shown, never copied.</summary>
+    public string? AccountProtected { get; set; }
+
     /// <summary>Azure OpenAI: the api-version of the requests.</summary>
     public string? ApiVersion { get; set; }
 

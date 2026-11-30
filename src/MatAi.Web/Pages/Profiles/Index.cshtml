@@ -24,7 +24,7 @@
             else
             {
                 <div class="mat-empty__title">No provider yet</div>
-                <p>Connect OpenAI, Anthropic, Gemini, Mistral, Azure OpenAI or a local server such as Ollama or LM Studio.</p>
+                <p>Connect OpenAI, Anthropic, Gemini, Mistral, Azure OpenAI, a ChatGPT account or a local server such as Ollama or LM Studio.</p>
                 <a class="mat-btn mat-btn--primary" href="/Profiles/Edit"><icon name="plus" /><span>Add a profile</span></a>
             }
         </div>
@@ -43,11 +43,15 @@
                         <tr>
                             <td data-label="Profile"><div class="mat-table__name"><a href="/Profiles/Edit?id=@p.Id">@p.Name</a></div></td>
                             <td data-label="Provider">@ProviderDefaults.Label(p.Kind)</td>
-                            <td data-label="Address" class="mat-hide-sm mat-mono">@(p.BaseUrl ?? ProviderDefaults.BaseUrl(p.Kind))</td>
+                            <td data-label="Address" class="mat-hide-sm mat-mono">@(ProviderDefaults.IsAccount(p.Kind) ? "chatgpt.com (signed in)" : p.BaseUrl ?? ProviderDefaults.BaseUrl(p.Kind))</td>
                             <td data-label="State">
                                 @if (!p.Enabled)
                                 {
                                     <span class="mat-pill mat-pill--plain">Off</span>
+                                }
+                                else if (ProviderDefaults.IsAccount(p.Kind) && p.AccountProtected is null)
+                                {
+                                    <span class="mat-pill mat-pill--warn">Not connected</span>
                                 }
                                 else if (p.IsFailing)
                                 {
