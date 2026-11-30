@@ -4,7 +4,10 @@
 
    - data-meter="42"            the width of a .mat-meter__fill in percent (a bar in a table: a chart as a table)
    - data-reload="4"            the page loads itself again after so many seconds (a run of an automation that is queued or running)
-   - data-routes                the routes of a virtual model: add, remove and move rows (a <template data-route-template> is the new row)
+   - data-routes                the routes of a virtual model: add, remove and move rows (a <template data-route-template> is the new row); each row's
+                                model is a list of the chosen profile's models (data-models-url, refilled when the profile or the kind changes)
+   - data-model-pick            a list of a profile's models beside the field that is posted (data-model-name); "Another name …" opens the field
+   - data-model-picker          such a list with a fixed address (data-models-url): the next step on a profile's page
    - data-chat                  the chat of a signed-in person (/Chat): send, stream, stop, regenerate, copy, images; with an agent its tool calls and
                                 the approve / deny step (POST /chat/api/decide)
    - data-assistant-chat        the chat of a public assistant (/a/{slug}): the conversation stays in the visitor's tab only
@@ -157,17 +160,113 @@
   window.MatAiMarkdown = markdown;
   $$('[data-markdown]').forEach(function (node) { node._raw = node.textContent; markdown(node._raw, node); });
 
+  // ------------------------------------------------------------------ the models of a profile: a list to choose from, a field for another name
+
+  // A picker is a <select data-model-pick> (no name: it only helps) beside the <input data-model-name> that is posted. The list comes from
+  // /Models/Edit?handler=ProfileModels (JSON: models, suggested, error); with a list the field hides behind it and "Another name …" opens it again,
+  // without one (a provider that cannot list) the field is all there is. Each address is asked once per page.
+  var OTHER = '\u0001other';
+  var modelLists = {};
+  function profileModels(url) {
+    if (!modelLists[url]) {
+      modelLists[url] = fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+        .then(function (r) { if (!r.ok) { throw new Error('HTTP ' + r.status); } return r.json(); })
+        .catch(function () { delete modelLists[url]; return { models: [], suggested: false, error: 'the list could not be loaded' }; });
+    }
+    return modelLists[url];
+  }
+
+  // Fills a picker from url (null: no profile chosen). An empty field takes the first model; replace: so does a field that held a model of the list before
+  // (the profile changed, so the old name is most likely not one of the new provider's).
+  function fillPicker(wrap, hint, url, replace) {
+    var pick = wrap.querySelector('[data-model-pick]');
+    var field = wrap.querySelector('[data-model-name]');
+    var token = (wrap._token || 0) + 1;
+    wrap._token = token;
+    if (!url) {
+      pick.hidden = true;
+      pick.replaceChildren();
+      field.hidden = false;
+      field.placeholder = 'Choose a profile first';
+      wrap._list = [];
+      if (hint) { hint.textContent = ''; }
+      return;
+    }
+    if (hint) { hint.textContent = 'Loading the models of the profile …'; }
+    profileModels(url).then(function (data) {
+      if (wrap._token !== token) { return; }
+      var models = data.models || [];
+      var before = wrap._list || [];
+      var current = field.value.trim();
+      if (models.length && (!current || (replace && before.indexOf(current) >= 0))) { current = models[0]; field.value = current; }
+      wrap._list = models;
+      pick.replaceChildren();
+      models.forEach(function (m) { var o = el('option', null, m); o.value = m; pick.appendChild(o); });
+      if (models.length) {
+        var other = el('option', null, 'Another name …');
+        other.value = OTHER;
+        pick.appendChild(other);
+        var known = models.indexOf(current) >= 0;
+        pick.value = known ? current : OTHER;
+        pick.hidden = false;
+        field.hidden = known;
+      } else {
+        pick.hidden = true;
+        field.hidden = false;
+      }
+      field.placeholder = models[0] || 'The name of the model';
+      if (hint) {
+        hint.textContent = data.suggested
+          ? 'The account lists no models' + (data.error ? ' (' + data.error.replace(/\.$/, '') + ')' : '') + ': these are the models of the Codex CLI, the plan may not offer every one.'
+          : models.length ? '' : 'The provider ' + (data.error ? 'gave no list (' + data.error.replace(/\.$/, '') + ')' : 'lists no models') + ': type the name.';
+      }
+    });
+  }
+
+  document.addEventListener('change', function (e) {
+    var pick = e.target.closest && e.target.closest('[data-model-pick]');
+    if (!pick) { return; }
+    var wrap = pick.parentElement;
+    var field = wrap.querySelector('[data-model-name]');
+    if (pick.value === OTHER) {
+      if ((wrap._list || []).indexOf(field.value.trim()) >= 0) { field.value = ''; }
+      field.hidden = false;
+      field.focus();
+    } else {
+      field.value = pick.value;
+      field.hidden = true;
+    }
+  });
+
+  // The next step on a profile's page: one model of the profile for the models without a route.
+  $$('[data-model-picker]').forEach(function (wrap) {
+    fillPicker(wrap, wrap.querySelector('[data-model-hint]'), wrap.getAttribute('data-models-url'), false);
+  });
+
   // ------------------------------------------------------------------ the routes of a virtual model
 
   $$('[data-routes]').forEach(function (root) {
     var list = root.querySelector('.ai-routes');
     var template = root.querySelector('template[data-route-template]');
+    var modelsUrl = root.getAttribute('data-models-url');
+    var kindSelect = document.getElementById('Input_Kind');
+    function kind() { return kindSelect ? kindSelect.value : 'Chat'; }
+    function load(row, replace) {
+      var profile = row.querySelector('select[name$=".ProfileId"]').value;
+      var url = profile && modelsUrl ? modelsUrl + '&profile=' + encodeURIComponent(profile) + '&kind=' + encodeURIComponent(kind()) : null;
+      fillPicker(row.querySelector('.ai-route__model'), row.querySelector('[data-model-hint]'), url, replace);
+    }
+    // A ChatGPT account has no embeddings: an embedding model does not offer it (one already chosen stays, so the server can say why).
+    function accounts() {
+      var embedding = kind() === 'Embedding';
+      $$('option[data-kind="ChatGpt"]', list).forEach(function (o) { o.disabled = embedding && !o.selected; });
+    }
     function renumber() {
       $$('.ai-route', list).forEach(function (row, n) {
         row.querySelector('.ai-route__pos').textContent = String(n + 1);
-        $$('select, input', row).forEach(function (input) {
+        $$('select[name], input[name]', row).forEach(function (input) {
           input.name = input.name.replace(/Routes\[\d+\]/, 'Routes[' + n + ']');
-          input.id = input.id.replace(/Routes_\d+_/, 'Routes_' + n + '_');
+          if (input.id) { input.id = input.id.replace(/Routes_\d+_/, 'Routes_' + n + '_'); }
         });
       });
       var add = root.querySelector('[data-route-add]');
@@ -180,6 +279,7 @@
       if (button.hasAttribute('data-route-add')) {
         list.appendChild(template.content.firstElementChild.cloneNode(true));
         renumber();
+        accounts();
         var last = list.lastElementChild.querySelector('select');
         if (last) { last.focus(); }
       } else if (button.hasAttribute('data-route-remove') && row) {
@@ -190,6 +290,17 @@
         renumber();
       }
     });
+    root.addEventListener('change', function (e) {
+      if (e.target.matches('select[name$=".ProfileId"]')) { load(e.target.closest('.ai-route'), true); }
+    });
+    if (kindSelect) {
+      kindSelect.addEventListener('change', function () {
+        accounts();
+        $$('.ai-route', list).forEach(function (row) { load(row, true); });
+      });
+    }
+    $$('.ai-route', list).forEach(function (row) { load(row, false); });
+    accounts();
     renumber();
   });
 

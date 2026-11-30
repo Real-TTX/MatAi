@@ -1,4 +1,6 @@
 using System.Net;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using MatAi.Core.Entities;
 using MatAi.Core.Gateway;
 using MatAi.Core.Users;
@@ -155,7 +157,8 @@ public sealed class PagesTests
             ["Input.Routes[0].Model"] = "first-model",
             ["Input.Routes[1].ProfileId"] = second.Id.ToString(),
             ["Input.Routes[1].Model"] = "second-model",
-            ["Input.Routes[2].ProfileId"] = second.Id.ToString(),
+            // The row the form always shows, untouched: no profile, no model. Only such a row is left out.
+            ["Input.Routes[2].ProfileId"] = string.Empty,
             ["Input.Routes[2].Model"] = string.Empty,
         });
 
@@ -163,5 +166,130 @@ public sealed class PagesTests
         var model = await _site.WithScopeAsync(sp => sp.GetRequiredService<VirtualModelService>().FindByNameAsync(tag));
         Assert.Equal([(first.Id, "first-model"), (second.Id, "second-model")], model!.Routes.Select(r => (r.ProfileId, r.Model)).ToList());
         Assert.Equal(("Be short.", 0.25), (model.BaseInstructions, model.Temperature!.Value));
+    }
+
+    [Fact]
+    public async Task A_route_with_a_profile_but_no_model_is_an_error_and_never_saved_as_a_model_without_a_route()
+    {
+        var tag = AiFactory.Tag();
+        var profile = await _site.ProfileAsync(tag, "openai");
+        var browser = await _site.AdminAsync();
+
+        var response = await AiFactory.PostFormAsync(browser, "/Models/Edit", new Dictionary<string, string>
+        {
+            ["Input.Name"] = tag,
+            ["Input.Kind"] = "Chat",
+            ["Input.ChatAccess"] = "Everyone",
+            ["Input.Enabled"] = "true",
+            ["Input.Routes[0].ProfileId"] = profile.Id.ToString(),
+            ["Input.Routes[0].Model"] = string.Empty,
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Every route needs the name of the model at the provider.", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Null(await _site.WithScopeAsync(sp => sp.GetRequiredService<VirtualModelService>().FindByNameAsync(tag)));
+    }
+
+    [Fact]
+    public async Task A_model_saved_without_a_route_says_so_and_its_page_warns()
+    {
+        var tag = AiFactory.Tag();
+        var browser = await _site.AdminAsync();
+
+        var response = await AiFactory.PostFormAsync(browser, "/Models/Edit", new Dictionary<string, string>
+        {
+            ["Input.Name"] = tag,
+            ["Input.Kind"] = "Chat",
+            ["Input.ChatAccess"] = "Everyone",
+            ["Input.Enabled"] = "true",
+            ["Input.Routes[0].ProfileId"] = string.Empty,
+            ["Input.Routes[0].Model"] = string.Empty,
+        });
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var page = await browser.GetStringAsync(response.Headers.Location!.OriginalString);
+        Assert.Contains("Saved, but it has no route yet", page, StringComparison.Ordinal);
+        Assert.Contains("It has no route yet", page, StringComparison.Ordinal);
+        // The untouched row of the form chooses no profile: it does not look like a route.
+        Assert.Contains("<option value=\"\" selected=\"selected\">Choose a profile …</option>", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_route_form_gets_the_models_of_a_profile_as_json_suited_to_the_kind_and_a_failing_provider_marks_nothing()
+    {
+        var tag = AiFactory.Tag();
+        var openai = await _site.ProfileAsync(tag, "openai");
+        var down = await _site.ProfileAsync(tag, "down");
+        var browser = await _site.AdminAsync();
+
+        var listed = JsonNode.Parse(await browser.GetStringAsync($"/Models/Edit?handler=ProfileModels&profile={openai.Id}&kind=Chat"))!;
+        Assert.Equal(["gpt-test", "gpt-test-mini"], listed["models"]!.AsArray().Select(m => (string?)m).ToList());
+        Assert.False((bool)listed["suggested"]!);
+        Assert.Null((string?)listed["error"]);
+
+        var failed = JsonNode.Parse(await browser.GetStringAsync($"/Models/Edit?handler=ProfileModels&profile={down.Id}&kind=Chat"))!;
+        Assert.Empty(failed["models"]!.AsArray());
+        Assert.False(string.IsNullOrEmpty((string?)failed["error"]));
+        Assert.False((await _site.WithScopeAsync(sp => sp.GetRequiredService<ProfileService>().FindAsync(down.Id)))!.IsFailing);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await browser.GetAsync("/Models/Edit?handler=ProfileModels&profile=999999")).StatusCode);
+        var page = await browser.GetStringAsync("/Models/Edit");
+        Assert.Contains("data-models-url=\"/Models/Edit?handler=ProfileModels\"", page, StringComparison.Ordinal);
+        Assert.Contains($"{openai.Name} (OpenAI-compatible)", page, StringComparison.Ordinal);
+
+        // Not for a user: the list is the administration's.
+        var name = AiFactory.Tag();
+        await _site.WithScopeAsync(sp => sp.GetRequiredService<MatAi.Core.Users.UserService>().CreateAsync(name, name, null, "Models-Password-2026", UserRole.User, mustChangePassword: false));
+        var user = _site.Browser();
+        await AiFactory.SignInAsync(user, name, "Models-Password-2026");
+        Assert.NotEqual(HttpStatusCode.OK, (await user.GetAsync($"/Models/Edit?handler=ProfileModels&profile={openai.Id}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_new_model_can_start_with_the_profile_and_model_of_the_link_on_a_profile_page()
+    {
+        var tag = AiFactory.Tag();
+        var profile = await _site.ProfileAsync(tag, "openai");
+        var browser = await _site.AdminAsync();
+
+        var page = await browser.GetStringAsync($"/Models/Edit?profile={profile.Id}&model=gpt-test");
+
+        Assert.Contains($"<option value=\"{profile.Id}\" selected=\"selected\" data-kind=\"OpenAiCompatible\">", page, StringComparison.Ordinal);
+        Assert.Contains("value=\"gpt-test\"", page, StringComparison.Ordinal);
+        Assert.Contains("Add a virtual model with this profile", await browser.GetStringAsync($"/Profiles/Edit?id={profile.Id}"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_selects_of_virtual_models_say_what_a_model_lacks_and_a_new_agent_starts_on_one_that_answers()
+    {
+        var tag = AiFactory.Tag();
+        var profile = await _site.ProfileAsync(tag, "openai");
+        var off = await _site.ProfileAsync(tag + "o", "openai");
+        await _site.ModelAsync(tag + "-ok", [(profile, "gpt-test")]);
+        await _site.ModelAsync(tag + "-none", []);
+        await _site.ModelAsync(tag + "-off", [(off, "gpt-test")]);
+        await _site.WithScopeAsync(sp => sp.GetRequiredService<ProfileService>().SaveAsync(off.Id, new ProfileInput(off.Name, off.Kind, off.BaseUrl, null, null, null, Enabled: false)));
+        var browser = await _site.AdminAsync();
+
+        foreach (var path in new[] { "/Agents/Edit", "/Assistants/Edit", "/Settings", "/Policies/Edit" })
+        {
+            var html = await browser.GetStringAsync(path);
+            Assert.Contains($">{tag}-ok</option>", html, StringComparison.Ordinal);
+            Assert.Contains($">{tag}-none (no route yet)</option>", html, StringComparison.Ordinal);
+            Assert.Contains($">{tag}-off (its profiles are off or not connected)</option>", html, StringComparison.Ordinal);
+            if (path is "/Agents/Edit" or "/Assistants/Edit")
+            {
+                // A new one starts on a model that answers (default only when it does).
+                var selected = Regex.Match(html, "<select[^>]*Input_VirtualModel[^>]*>.*?<option value=\"([^\"]+)\" selected=\"selected\">([^<]+)</option>", RegexOptions.Singleline);
+                Assert.True(selected.Success, path);
+                Assert.Equal(selected.Groups[1].Value, selected.Groups[2].Value);
+            }
+        }
+
+        // The settings offer chat models only; the chat offers only what answers.
+        Assert.DoesNotContain(">embed", await browser.GetStringAsync("/Settings"), StringComparison.Ordinal);
+        var chat = await browser.GetStringAsync("/Chat");
+        Assert.Contains($">{tag}-ok<", chat, StringComparison.Ordinal);
+        Assert.DoesNotContain($">{tag}-off<", chat, StringComparison.Ordinal);
     }
 }

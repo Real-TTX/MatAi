@@ -43,7 +43,10 @@ gives every app its own relay user.
   like any provider's – in routes, fallbacks, policies, the chat, the agents and for every app. The sign-in is **encrypted**, **renewed on its own**, shown with
   its account, plan and models, and **disconnected** with one button; the plan's usage limit says when it resets and passes the request to the next route
 - **Virtual models** with a **route**: a profile and a real model, then **fallbacks in order** – a provider that fails, times out or rate-limits passes the request
-  to the next one. Kinds: chat or embeddings; one may read images
+  to the next one. Kinds: chat or embeddings; one may read images. The model of a route is **chosen from a list of the profile's models** (asked from the
+  provider, kept ten minutes; for a ChatGPT account that lists none, the models of the Codex CLI), *Another name …* takes any other. A profile's page routes
+  every model **without a route** to it in one step. Wherever a virtual model is chosen (agents, assistants, the settings, policies, clients) the list says
+  what a model lacks (*no route yet*, *off*, *its profiles are off or not connected*)
 - **Instructions on three levels**: **global** ones (Settings), the **virtual model's** and the **app's** (Clients), each a system message in this order **in front**
   of the request; an assistant's prompt follows, and the app's own system message stays and comes last
 - **Policy-based routing** (*Routing*): ordered policies send a request to **another virtual model**, or **refuse** it, by the **app**, a **tag** (of the request,
@@ -208,7 +211,8 @@ Open **http://localhost:2310**: the first start asks for the administrator (heal
 1. **Profiles → Add a profile**: the provider, its key (or the address of your Ollama: `http://ollama:11434/v1`), **Test**. For a **ChatGPT account** choose
    *ChatGPT account*, **Save**, then **Connect the ChatGPT account**: open the page of OpenAI, sign in with the account, enter the code MatAi shows; the card
    says *Connected* by itself and lists the models of your plan.
-2. **Virtual models**: give `default` (and the others you need) a route – the profile and the model there, then fallbacks.
+2. **Virtual models**: on the profile's page, *Use the profile* routes `default`, `fast`, `smart`, `vision` (every chat model without a route) to it with
+   one of its models; or open a virtual model, choose the profile and one of its models from the list, then fallbacks.
 3. **Clients → Add a client**: MatAi shows the key once, with the variables for the app.
 
 Without Compose:

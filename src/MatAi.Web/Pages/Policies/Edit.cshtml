@@ -61,10 +61,7 @@
                 <mat-field label="The virtual model" asp-for="Input.TargetModel" required="true" hint="Its routes, fallbacks, instructions and limits apply.">
                     <select asp-for="Input.TargetModel" class="mat-select">
                         <option value="">Choose …</option>
-                        @foreach (var name in Model.ModelNames)
-                        {
-                            <option value="@name" selected="@(name == Model.Input.TargetModel)">@name</option>
-                        }
+                        <partial name="_ModelOptions" model="new ModelOptions(Model.ModelChoices, Model.Input.TargetModel)" />
                     </select>
                 </mat-field>
             </div>

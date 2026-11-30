@@ -28,7 +28,8 @@ public class IndexModel : PageModel
     [BindProperty]
     public InputModel Input { get; set; } = new();
 
-    public IReadOnlyList<string> ModelNames { get; private set; } = [];
+    /// <summary>The chat virtual models with their state, for the model of new conversations.</summary>
+    public IReadOnlyList<ModelChoice> ModelChoices { get; private set; } = [];
 
     public bool IdentityEnabled => _platform.IdentityEnabled;
 
@@ -63,7 +64,7 @@ public class IndexModel : PageModel
 
     public async Task OnGetAsync()
     {
-        ModelNames = await _models.NamesAsync(HttpContext.RequestAborted);
+        ModelChoices = await _models.ChoicesAsync(ModelKind.Chat, HttpContext.RequestAborted);
         var c = await _config.GetAsync(HttpContext.RequestAborted);
         Input = new InputModel
         {
@@ -82,7 +83,7 @@ public class IndexModel : PageModel
 
     public async Task<IActionResult> OnPostAsync()
     {
-        ModelNames = await _models.NamesAsync(HttpContext.RequestAborted);
+        ModelChoices = await _models.ChoicesAsync(ModelKind.Chat, HttpContext.RequestAborted);
         if (!ModelState.IsValid)
         {
             return Page();
@@ -100,7 +101,7 @@ public class IndexModel : PageModel
         c.UsageRetentionMonths = Input.UsageRetentionMonths;
         c.RequestTimeoutSeconds = Input.RequestTimeoutSeconds;
         c.SessionLifetimeDays = Input.SessionLifetimeDays;
-        var errors = await _config.SaveAsync(c, HttpContext.RequestAborted);
+        var errors = await _config.SaveAsync(c, ModelChoices.Select(m => m.Name).ToList(), HttpContext.RequestAborted);
         if (errors.Count > 0)
         {
             foreach (var (key, message) in errors)

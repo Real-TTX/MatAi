@@ -48,6 +48,9 @@ public sealed class FakeChatGpt : HttpMessageHandler
     /// <summary>The backend refuses every access token once (a revoked token that still looks valid).</summary>
     public bool RejectNextAccess { get; set; }
 
+    /// <summary>The backend's <c>/models</c> answers this instead of the list (OpenAI changed or dropped the call it does not document).</summary>
+    public HttpStatusCode? ModelsStatus { get; set; }
+
     public string Email { get; set; } = "person@example.test";
 
     public string Plan { get; set; } = "plus";
@@ -213,6 +216,8 @@ public sealed class FakeChatGpt : HttpMessageHandler
     private HttpResponseMessage Models(IReadOnlyDictionary<string, string> headers)
         => !Authorized(headers)
             ? Json(401, new JsonObject { ["detail"] = "Unauthorized" })
+            : ModelsStatus is { } status
+            ? Json((int)status, new JsonObject { ["detail"] = "client_version not supported" })
             : Json(200, new JsonObject
             {
                 ["models"] = new JsonArray(

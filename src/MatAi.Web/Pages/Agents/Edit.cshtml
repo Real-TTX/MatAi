@@ -24,10 +24,7 @@
             <mat-field label="Virtual model" asp-for="Input.VirtualModel" required="true" hint="A model that can call tools (most of OpenAI's, Anthropic's, Gemini's, recent ones of Ollama).">
                 <select asp-for="Input.VirtualModel" class="mat-select" required data-msg-required="Please choose a model.">
                     <option value="">Choose …</option>
-                    @foreach (var name in Model.ModelNames)
-                    {
-                        <option value="@name" selected="@(name == Model.Input.VirtualModel)">@name</option>
-                    }
+                    <partial name="_ModelOptions" model="new ModelOptions(Model.ModelChoices, Model.Input.VirtualModel)" />
                 </select>
             </mat-field>
             <mat-field label="Instructions" asp-for="Input.Instructions" hint="After the global instructions and the model's.">

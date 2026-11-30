@@ -280,3 +280,8 @@ public sealed class SiteCollection : ICollectionFixture<AiFactory>
 {
     public const string Name = "site";
 }
+
+/// <summary>A fresh MatAi of its own: the standard models without a route, nothing else (for the first steps, which change the standard models).</summary>
+public sealed class FreshFactory : AiFactory
+{
+}

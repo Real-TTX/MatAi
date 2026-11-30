@@ -36,6 +36,9 @@ public class EditModel : PageModel
 
     public IReadOnlyList<string> ModelNames { get; private set; } = [];
 
+    /// <summary>Every virtual model with its state (a target that gives no answer is marked).</summary>
+    public IReadOnlyList<ModelChoice> ModelChoices { get; private set; } = [];
+
     public IReadOnlyList<Client> Clients { get; private set; } = [];
 
     public class InputModel
@@ -134,7 +137,8 @@ public class EditModel : PageModel
 
     private async Task PrepareAsync()
     {
-        ModelNames = await _models.NamesAsync(HttpContext.RequestAborted);
+        ModelChoices = await _models.ChoicesAsync(ct: HttpContext.RequestAborted);
+        ModelNames = ModelChoices.Select(m => m.Name).ToList();
         Clients = await _clients.ListAsync(HttpContext.RequestAborted);
         if (Id is not null)
         {

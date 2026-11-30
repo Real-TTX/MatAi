@@ -29,10 +29,17 @@
 .ai-route { display: grid; grid-template-columns: 2rem minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: var(--mat-space-2); align-items: center; }
 .ai-route__pos { color: var(--mat-text-muted); font-variant-numeric: tabular-nums; text-align: center; }
 .ai-routes { display: grid; gap: var(--mat-space-2); }
+/* The model there: the list of the profile's models, the field for another name under it (a grid, so both take the width of the column). */
+.ai-route__model { display: grid; gap: var(--mat-space-1); min-width: 0; }
+.ai-route__hint { grid-column: 2 / -1; }
+.ai-route__hint:empty { display: none; }
 @media (max-width: 600px) {
   .ai-route { grid-template-columns: 1.5rem minmax(0, 1fr) auto; }
   .ai-route > :nth-child(3) { grid-column: 2 / 3; }
 }
+
+/* ---- The next step on a profile's page: the models without a route, one model for them ---- */
+.ai-model-picker { display: grid; gap: var(--mat-space-1); min-width: 0; }
 
 /* ---- A key or a snippet that is shown once and copied ---- */
 .ai-secret { margin: 0; padding: var(--mat-space-3); background: var(--mat-surface-2); border: 1px solid var(--mat-border); border-radius: var(--mat-radius); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--mat-fs-sm); }

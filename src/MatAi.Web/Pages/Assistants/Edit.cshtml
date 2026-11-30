@@ -48,10 +48,7 @@
             </div>
             <mat-field label="Virtual model" asp-for="Input.VirtualModel">
                 <select asp-for="Input.VirtualModel" class="mat-select">
-                    @foreach (var m in Model.ChatModels)
-                    {
-                        <option value="@m.Name" selected="@(m.Name == Model.Input.VirtualModel)">@m.Name@(m.Routes.Count == 0 ? " (no route yet)" : "")</option>
-                    }
+                    <partial name="_ModelOptions" model="new ModelOptions(Model.ModelChoices, Model.Input.VirtualModel)" />
                 </select>
             </mat-field>
             <mat-field label="Prompt" asp-for="Input.SystemPrompt" hint="What it knows and how it answers. After the base instructions of the model, before the visitor's questions.">

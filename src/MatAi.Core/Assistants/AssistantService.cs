@@ -139,6 +139,13 @@ public sealed partial class AssistantService
             errors["Slug"] = "Another assistant has this address.";
         }
 
+        var modelName = input.VirtualModel?.Trim() ?? string.Empty;
+        if (!errors.ContainsKey("VirtualModel")
+            && !await _db.VirtualModels.AnyAsync(m => m.Name.ToLower() == modelName.ToLower() && m.Kind == ModelKind.Chat, ct))
+        {
+            errors["VirtualModel"] = "Choose a virtual model for chat.";
+        }
+
         if (errors.Count > 0)
         {
             return (null, errors);
@@ -148,7 +155,7 @@ public sealed partial class AssistantService
         assistant.Slug = slug;
         assistant.Name = input.Name.Trim();
         assistant.SystemPrompt = string.IsNullOrWhiteSpace(input.SystemPrompt) ? null : input.SystemPrompt.Trim();
-        assistant.VirtualModel = input.VirtualModel.Trim();
+        assistant.VirtualModel = modelName;
         assistant.WelcomeText = string.IsNullOrWhiteSpace(input.WelcomeText) ? null : input.WelcomeText.Trim();
         assistant.Public = input.Public;
         assistant.AllowedOrigins = string.Join('\n', (input.AllowedOrigins ?? string.Empty).Split(['\n', '\r', ' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(o => o.TrimEnd('/')).Distinct(StringComparer.OrdinalIgnoreCase));

@@ -35,7 +35,8 @@ public class EditModel : PageModel
 
     public Agent? Current { get; private set; }
 
-    public IReadOnlyList<string> ModelNames { get; private set; } = [];
+    /// <summary>The chat virtual models with their state (what a model lacks is in its label).</summary>
+    public IReadOnlyList<ModelChoice> ModelChoices { get; private set; } = [];
 
     public IReadOnlyList<Credential> Credentials { get; private set; } = [];
 
@@ -75,7 +76,8 @@ public class EditModel : PageModel
         await PrepareAsync();
         if (Id is null)
         {
-            Input.VirtualModel = ModelNames.FirstOrDefault(n => n == "default") ?? ModelNames.FirstOrDefault() ?? string.Empty;
+            // default when it answers, else the first model that does: a new agent never starts on a model without a route.
+            Input.VirtualModel = ModelChoices.Count == 0 ? string.Empty : VirtualModelService.PickDefault(ModelChoices);
             return Page();
         }
 
@@ -164,7 +166,7 @@ public class EditModel : PageModel
 
     private async Task PrepareAsync()
     {
-        ModelNames = (await _models.ListAsync(HttpContext.RequestAborted)).Where(m => m.Kind == ModelKind.Chat).Select(m => m.Name).ToList();
+        ModelChoices = await _models.ChoicesAsync(ModelKind.Chat, HttpContext.RequestAborted);
         Credentials = await _credentials.ListAsync(HttpContext.RequestAborted);
         if (Id is not null)
         {

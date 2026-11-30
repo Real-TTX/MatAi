@@ -6,7 +6,11 @@
     ViewData["PageSub"] = Model.IsEdit ? "Its key, what it may use and its limits." : "An app that calls MatAi's OpenAI-compatible API with its own key.";
     ViewData["Crumbs"] = Crumbs.Of(("Gateway", null), ("Clients", "/Clients"), (title, null));
     ViewData["Width"] = "narrow";
-    var firstModel = Model.Current?.AllowedList?.FirstOrDefault() ?? "default";
+    // The model of the snippet: the first allowed one that answers, else the one a new agent would get (default when it answers).
+    var chatChoices = Model.ModelChoices.Where(m => m.Kind == ModelKind.Chat).ToList();
+    var firstModel = Model.Current?.AllowedList?.FirstOrDefault(n => chatChoices.Any(c => c.Usable && string.Equals(c.Name, n, StringComparison.OrdinalIgnoreCase)))
+                     ?? Model.Current?.AllowedList?.FirstOrDefault()
+                     ?? MatAi.Core.Gateway.VirtualModelService.PickDefault(chatChoices);
     var env = $"MATAI_URL={Model.PublicBase}\nMATAI_KEY={Model.NewKey}\nMATAI_MODEL={firstModel}";
     var curl = $"curl {Model.PublicBase}/chat/completions \\\n  -H \"Authorization: Bearer {Model.NewKey}\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{{\"model\": \"{firstModel}\", \"messages\": [{{\"role\": \"user\", \"content\": \"Hello\"}}]}}'";
 }
@@ -72,9 +76,10 @@ else
             <div class="mat-card__body mat-stack">
                 <label class="mat-check"><input asp-for="Input.AllModels" type="checkbox" /><span class="mat-check__text">Every virtual model</span></label>
                 <div class="mat-checks" data-show-if="#Input_AllModels" data-show-value="false">
-                    @foreach (var name in Model.ModelNames)
+                    @foreach (var choice in Model.ModelChoices)
                     {
-                        <label class="mat-check"><input type="checkbox" name="Input.AllowedModels" value="@name" checked="@Model.Input.AllowedModels.Contains(name, StringComparer.OrdinalIgnoreCase)" /><span class="mat-check__text mat-mono">@name</span></label>
+                        var name = choice.Name;
+                        <label class="mat-check"><input type="checkbox" name="Input.AllowedModels" value="@name" checked="@Model.Input.AllowedModels.Contains(name, StringComparer.OrdinalIgnoreCase)" /><span class="mat-check__text"><span class="mat-mono">@name</span> @if (choice.Problem is { } problem) { <span class="mat-tag">@problem</span> }</span></label>
                     }
                 </div>
                 <p class="mat-hint">GET /v1/models lists exactly these; any other model answers 404 model_not_found.</p>

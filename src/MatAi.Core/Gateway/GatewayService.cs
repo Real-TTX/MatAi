@@ -416,7 +416,7 @@ public sealed class GatewayService
 
         if (!model.Routes.Any(r => r.Profile is { Enabled: true }))
         {
-            return (null, null, GatewayError.NotConfigured(model.Name));
+            return (null, null, model.Routes.Count == 0 ? GatewayError.NotConfigured(model.Name) : GatewayError.ProfilesOff(model.Name));
         }
 
         if (caller.Client is { } client)

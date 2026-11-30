@@ -31,11 +31,15 @@ public class EditModel : PageModel
 
     public string? CurrentName { get; private set; }
 
+    /// <summary>Why the saved model gives no answer (no route, no usable profile); null when it does.</summary>
+    public string? Problem { get; private set; }
+
     public IReadOnlyList<Profile> Profiles { get; private set; } = [];
 
     public class RouteRow
     {
-        public long ProfileId { get; set; }
+        /// <summary>Null: "Choose a profile …" (an untouched row).</summary>
+        public long? ProfileId { get; set; }
 
         [StringLength(200)]
         public string? Model { get; set; }
@@ -80,12 +84,21 @@ public class EditModel : PageModel
         public List<RouteRow> Routes { get; set; } = [];
     }
 
+    /// <summary>A new model may start with a route (the link "Add a virtual model with this profile" of a profile's page): its profile and model.</summary>
+    [BindProperty(SupportsGet = true, Name = "profile")]
+    public long? StartProfile { get; set; }
+
+    [BindProperty(SupportsGet = true, Name = "model")]
+    public string? StartModel { get; set; }
+
     public async Task<IActionResult> OnGetAsync()
     {
         await LoadProfilesAsync();
         if (Id is null)
         {
-            Input.Routes.Add(new RouteRow { ProfileId = Profiles.FirstOrDefault()?.Id ?? 0 });
+            // An untouched row chooses no profile: it cannot look like a route that is not there.
+            var start = Profiles.FirstOrDefault(p => p.Id == StartProfile);
+            Input.Routes.Add(new RouteRow { ProfileId = start?.Id, Model = start is null ? null : StartModel?.Trim() });
             return Page();
         }
 
@@ -96,6 +109,10 @@ public class EditModel : PageModel
         }
 
         CurrentName = model.Name;
+        Problem = !model.Enabled ? null
+            : model.Routes.Count == 0 ? "It has no route yet: apps that ask for it get model_not_configured, and the chat does not offer it. Choose a profile and one of its models below."
+            : !VirtualModelService.IsUsable(model) ? "No profile of its routes is on and connected: it gives no answer until one is."
+            : null;
         Input = new InputModel
         {
             Name = model.Name,
@@ -117,10 +134,25 @@ public class EditModel : PageModel
         };
         if (Input.Routes.Count == 0)
         {
-            Input.Routes.Add(new RouteRow { ProfileId = Profiles.FirstOrDefault()?.Id ?? 0 });
+            Input.Routes.Add(new RouteRow());
         }
 
         return Page();
+    }
+
+    /// <summary>
+    /// The models of a profile for the route form (JSON for its script): the provider's list, kept a while, suited to the kind of the virtual model, or MatAi's
+    /// suggestions for a ChatGPT account that lists none. Never a key or a token.
+    /// </summary>
+    public async Task<IActionResult> OnGetProfileModelsAsync(long profile, ModelKind kind = ModelKind.Chat)
+    {
+        var models = await _profiles.ModelsAsync(profile, HttpContext.RequestAborted);
+        if (models is null)
+        {
+            return NotFound();
+        }
+
+        return new JsonResult(new { models = ProfileService.ForKind(models.Models, kind), suggested = models.Suggested, error = models.Error });
     }
 
     public async Task<IActionResult> OnPostAsync()
@@ -140,8 +172,10 @@ public class EditModel : PageModel
             return Page();
         }
 
-        // An empty row (no model typed) is left out: the form always shows one.
-        var routes = Input.Routes.Where(r => !string.IsNullOrWhiteSpace(r.Model)).Select(r => new RouteInput(r.ProfileId, r.Model!)).ToList();
+        // Only an untouched row (no profile chosen, no model typed) is left out: the form always shows one. A row with a profile and no model is an error, never
+        // a route that silently disappears.
+        var routes = Input.Routes.Where(r => r.ProfileId is > 0 || !string.IsNullOrWhiteSpace(r.Model))
+            .Select(r => new RouteInput(r.ProfileId ?? 0, r.Model?.Trim() ?? string.Empty)).ToList();
         var input = new VirtualModelInput(Input.Name, Input.Description, Input.Kind, Input.Vision, Input.Enabled, Input.BaseInstructions, Input.MonthlyTokenBudget, Input.RequestsPerMinute,
             Input.MaxOutputTokens, Input.Temperature, Input.TopP, Input.PresencePenalty, Input.FrequencyPenalty, Input.ParametersLocked, Input.ChatAccess, routes);
         var (model, errors) = await _models.SaveAsync(Id, input, HttpContext.RequestAborted);
@@ -161,7 +195,10 @@ public class EditModel : PageModel
         }
 
         await _activity.WriteAsync(ActivityKind.ModelChanged, User.GetUsername(), $"{model.Name} {(Id is null ? "created" : "changed")} ({routes.Count} route(s))", ct: HttpContext.RequestAborted);
-        TempData["StatusMessage"] = "Saved.";
+        var usable = routes.Any(r => Profiles.FirstOrDefault(p => p.Id == r.ProfileId) is { } p && ProfileService.IsUsable(p));
+        TempData["StatusMessage"] = routes.Count == 0 ? "Saved, but it has no route yet: apps that ask for it get model_not_configured and the chat does not offer it."
+            : !usable ? "Saved, but no profile of its routes is on and connected yet: it answers once one is."
+            : "Saved.";
         return RedirectToPage(new { id = model.Id });
     }
 
@@ -172,7 +209,13 @@ public class EditModel : PageModel
             return NotFound();
         }
 
-        await _models.DeleteAsync(model.Id, HttpContext.RequestAborted);
+        if (await _models.DeleteAsync(model.Id, HttpContext.RequestAborted) is { } error)
+        {
+            TempData["StatusMessage"] = error;
+            TempData["IsError"] = true;
+            return RedirectToPage(new { id = model.Id });
+        }
+
         await _activity.WriteAsync(ActivityKind.ModelChanged, User.GetUsername(), $"{model.Name} deleted", ct: HttpContext.RequestAborted);
         TempData["StatusMessage"] = $"{model.Name} deleted. Apps that use it get model_not_found.";
         return RedirectToPage("/Models/Index");

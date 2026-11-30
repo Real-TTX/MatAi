@@ -17,13 +17,21 @@ namespace MatAi.Web.Pages.Profiles;
 public class EditModel : PageModel
 {
     private readonly ProfileService _profiles;
+    private readonly VirtualModelService _models;
     private readonly ActivityService _activity;
 
-    public EditModel(ProfileService profiles, ActivityService activity)
+    public EditModel(ProfileService profiles, VirtualModelService models, ActivityService activity)
     {
         _profiles = profiles;
+        _models = models;
         _activity = activity;
     }
+
+    /// <summary>The chat models that are on and have no route yet (a fresh MatAi: default, fast, smart, vision): the next step offers to route them here.</summary>
+    public IReadOnlyList<string> Unrouted { get; private set; } = [];
+
+    /// <summary>The profile can answer (on; an account connected): the next step is offered.</summary>
+    public bool Ready => Current is not null && ProfileService.IsUsable(Current) && (!IsAccount || Account is { Connected: true });
 
     [BindProperty(SupportsGet = true, Name = "id")]
     public long? Id { get; set; }
@@ -228,6 +236,41 @@ public class EditModel : PageModel
         return RedirectToPage(new { id = Id });
     }
 
+    /// <summary>The next step: every chat model without a route gets one route to this profile with the model chosen.</summary>
+    public async Task<IActionResult> OnPostRouteModelsAsync(string? model)
+    {
+        if (Id is null || !await LoadAsync(withAccount: true))
+        {
+            return NotFound();
+        }
+
+        if (!Ready)
+        {
+            TempData["StatusMessage"] = IsAccount ? "Connect the ChatGPT account first." : "Switch the profile on first.";
+            TempData["IsError"] = true;
+            return RedirectToPage(new { id = Id });
+        }
+
+        var (routed, error) = await _models.RouteUnroutedAsync(Current!.Id, model, HttpContext.RequestAborted);
+        if (error is not null)
+        {
+            TempData["StatusMessage"] = error;
+            TempData["IsError"] = true;
+            return RedirectToPage(new { id = Id });
+        }
+
+        if (routed.Count == 0)
+        {
+            TempData["StatusMessage"] = "Every chat model has a route already.";
+            return RedirectToPage(new { id = Id });
+        }
+
+        var names = string.Join(", ", routed);
+        await _activity.WriteAsync(ActivityKind.ModelChanged, User.GetUsername(), $"{names}: routed to {Current.Name} / {model!.Trim()}", ct: HttpContext.RequestAborted);
+        TempData["StatusMessage"] = $"{names} now answer{(routed.Count == 1 ? "s" : string.Empty)} through {Current.Name} ({model.Trim()}): the chat, the agents and the apps can use {(routed.Count == 1 ? "it" : "them")}.";
+        return RedirectToPage(new { id = Id });
+    }
+
     /// <summary>The one shape of an account's state for the script. Never a token.</summary>
     public static object StatusJson(ChatGptStatus s) => new
     {
@@ -252,6 +295,7 @@ public class EditModel : PageModel
 
         HasKey = Current.ApiKeyProtected is not null;
         UsedBy = await _profiles.UsedByAsync(Current.Id, HttpContext.RequestAborted);
+        Unrouted = (await _models.ChoicesAsync(ModelKind.Chat, HttpContext.RequestAborted)).Where(m => m.Enabled && m.Routes == 0).Select(m => m.Name).ToList();
         if (withAccount && IsAccount)
         {
             var account = _profiles.Account(Current);

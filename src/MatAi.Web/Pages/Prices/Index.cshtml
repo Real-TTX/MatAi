@@ -39,7 +39,15 @@
                 </tr>
             }
             <tr>
-                <td><input form="price-new" name="model" class="mat-input mat-input--sm mat-mono" placeholder="gpt-4o-mini* or llama3.1:8b" aria-label="Model of the new price" maxlength="200" /></td>
+                <td>
+                    <input form="price-new" name="model" class="mat-input mat-input--sm mat-mono" placeholder="@(Model.Unpriced.FirstOrDefault() ?? "gpt-4o-mini* or llama3.1:8b")" aria-label="Model of the new price" maxlength="200" list="price-models" autocomplete="off" />
+                    <datalist id="price-models">
+                        @foreach (var m in Model.Unpriced)
+                        {
+                            <option value="@m"></option>
+                        }
+                    </datalist>
+                </td>
                 <td><input form="price-new" name="input" class="mat-input mat-input--sm" inputmode="decimal" placeholder="0.15" aria-label="Input price" /></td>
                 <td><input form="price-new" name="output" class="mat-input mat-input--sm" inputmode="decimal" placeholder="0.60" aria-label="Output price" /></td>
                 <td class="mat-table__cell-actions">
@@ -52,4 +60,4 @@
     </table>
 </div>
 
-<p class="mat-hint ai-section">A name that ends in * is a prefix: claude-sonnet-4* is every model whose name starts like that; the exact name wins over a prefix, a longer prefix over a shorter one. A model without a price costs nothing in the estimate (a local model).</p>
+<p class="mat-hint ai-section">A name that ends in * is a prefix: claude-sonnet-4* is every model whose name starts like that; the exact name wins over a prefix, a longer prefix over a shorter one. A model without a price costs nothing in the estimate (a local model, a ChatGPT account). The new row suggests the models of the routes that have no price yet.</p>

@@ -25,7 +25,8 @@ public sealed class AiPlatform(
     AssistantService assistants,
     SystemConfigService config,
     DatabaseService database,
-    ActivityService activity) : IMatPlatformState, IMatPlatformConfiguration, IMatPlatformActions, IMatPlatformHealth
+    ActivityService activity,
+    VirtualModelService models) : IMatPlatformState, IMatPlatformConfiguration, IMatPlatformActions, IMatPlatformHealth
 {
     public static void Describe(MatPlatformBuilder o)
     {
@@ -56,7 +57,11 @@ public sealed class AiPlatform(
             Placeholder = "https://ai.example.com",
             Hint = T("Für das Widget der Assistenten auf anderen Seiten. Leer: die Adresse der Anfrage.", "For the widget of the assistants on other sites. Empty: the address of the request."),
         });
-        o.Field(new MatField("defaultChatModel", T("Modell neuer Unterhaltungen", "Model of new conversations"), "text") { Required = true, Max = 64, Pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$" });
+        o.Field(new MatField("defaultChatModel", T("Modell neuer Unterhaltungen", "Model of new conversations"), "text")
+        {
+            Required = true, Max = 64, Pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+            Hint = T("Der Name eines Chat-Modells unter Virtuelle Modelle (default, fast …).", "The name of a chat model under Virtual models (default, fast …)."),
+        });
         o.Field(new MatField("chatEnabled", T("Chat für angemeldete Personen", "Chat for signed-in people"), "bool"));
         o.Field(new MatField("assistantsEnabled", T("Öffentliche Assistenten antworten", "Public assistants answer"), "bool")
         {
@@ -164,7 +169,9 @@ public sealed class AiPlatform(
             }
         }
 
-        var errors = await config.SaveAsync(c, ct);
+        // A new model of new conversations must be a chat model that exists (the field is text: the definition is static and cannot list them).
+        var chatModels = (await models.ChoicesAsync(ModelKind.Chat, ct)).Select(m => m.Name).ToList();
+        var errors = await config.SaveAsync(c, chatModels, ct);
         if (errors.Count == 0 && SystemConfigService.Changes(before, c) is { Count: > 0 } changed)
         {
             await activity.WriteAsync(ActivityKind.SettingsChanged, call.Caller, "Through the platform API: " + string.Join(", ", changed), ct: ct);

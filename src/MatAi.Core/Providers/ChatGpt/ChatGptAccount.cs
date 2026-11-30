@@ -104,6 +104,13 @@ public sealed class ChatGptAccount
 
     public static readonly TimeSpan RefreshEvery = TimeSpan.FromDays(7);
 
+    /// <summary>
+    /// The slugs the Codex CLI offers with a ChatGPT plan, newest first: what the route form suggests when the backend does not list the models (its
+    /// <c>/models</c> is not documented and may change). Only a suggestion: the account's own list wins, and a slug the plan does not offer is a 400.
+    /// </summary>
+    public static readonly IReadOnlyList<string> SuggestedModels =
+        ["gpt-5.2-codex", "gpt-5.2", "gpt-5.1-codex-max", "gpt-5.1-codex", "gpt-5.1-codex-mini", "gpt-5.1", "gpt-5-codex", "gpt-5"];
+
     private static readonly TimeSpan LoginLifetime = TimeSpan.FromMinutes(15);
     private const int MaxTransportErrors = 6;
 
