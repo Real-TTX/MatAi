@@ -176,20 +176,23 @@
     return modelLists[url];
   }
 
-  // Fills a picker from url (null: no profile chosen). An empty field takes the first model; replace: so does a field that held a model of the list before
-  // (the profile changed, so the old name is most likely not one of the new provider's).
+  // Fills a picker from url (null: no profile chosen). An empty field takes the model the server prefers (only a ChatGPT account's own list has one), else
+  // the list says "Choose a model …": the first of an alphabetical list is often no chat model at all. replace: a field that held a model of the list before
+  // is emptied the same way (the profile changed, so the old name is most likely not one of the new provider's). A name the list does not have stays in the
+  // field with a warning: a request for it fails unless the provider knows that name.
   function fillPicker(wrap, hint, url, replace) {
     var pick = wrap.querySelector('[data-model-pick]');
     var field = wrap.querySelector('[data-model-name]');
     var token = (wrap._token || 0) + 1;
     wrap._token = token;
+    wrap._hintEl = hint;
     if (!url) {
       pick.hidden = true;
       pick.replaceChildren();
       field.hidden = false;
       field.placeholder = 'Choose a profile first';
       wrap._list = [];
-      if (hint) { hint.textContent = ''; }
+      if (hint) { hint.textContent = ''; hint.classList.remove('mat-text-warning'); }
       return;
     }
     if (hint) { hint.textContent = 'Loading the models of the profile …'; }
@@ -198,27 +201,44 @@
       var models = data.models || [];
       var before = wrap._list || [];
       var current = field.value.trim();
-      if (models.length && (!current || (replace && before.indexOf(current) >= 0))) { current = models[0]; field.value = current; }
+      if (models.length && (!current || (replace && before.indexOf(current) >= 0))) {
+        current = data.preferred && models.indexOf(data.preferred) >= 0 ? data.preferred : '';
+        field.value = current;
+      }
       wrap._list = models;
       pick.replaceChildren();
-      models.forEach(function (m) { var o = el('option', null, m); o.value = m; pick.appendChild(o); });
+      var unknown = !!current && models.length > 0 && models.indexOf(current) < 0;
       if (models.length) {
+        if (!current) {
+          var none = el('option', null, 'Choose a model …');
+          none.value = '';
+          pick.appendChild(none);
+        }
+        models.forEach(function (m) { var o = el('option', null, m); o.value = m; pick.appendChild(o); });
         var other = el('option', null, 'Another name …');
         other.value = OTHER;
         pick.appendChild(other);
-        var known = models.indexOf(current) >= 0;
-        pick.value = known ? current : OTHER;
+        pick.value = unknown ? OTHER : current;
         pick.hidden = false;
-        field.hidden = known;
+        field.hidden = !unknown;
       } else {
         pick.hidden = true;
         field.hidden = false;
       }
-      field.placeholder = models[0] || 'The name of the model';
+      field.placeholder = 'The name of the model';
       if (hint) {
-        hint.textContent = data.suggested
-          ? 'The account lists no models' + (data.error ? ' (' + data.error.replace(/\.$/, '') + ')' : '') + ': these are the models of the Codex CLI, the plan may not offer every one.'
-          : models.length ? '' : 'The provider ' + (data.error ? 'gave no list (' + data.error.replace(/\.$/, '') + ')' : 'lists no models') + ': type the name.';
+        var why = function (text) { return text ? ' (' + text.replace(/\.$/, '') + ')' : ''; };
+        var text = data.note ? data.note
+          : !models.length ? 'The provider ' + (data.error ? 'gave no list' + why(data.error) : 'lists no models') + ': type the name.'
+          : data.suggested ? 'The account lists no models' + why(data.error) + ': these are the models of the Codex CLI, the plan may not offer every one.'
+          : '';
+        wrap._hint = text;
+        if (unknown) {
+          text = current + (data.suggested ? ' is not one of the Codex CLI’s models' : ' is not among the models of this profile')
+            + ': requests for it fail unless the provider knows this name. Choose one of the list.' + (text ? ' ' + text : '');
+        }
+        hint.textContent = text;
+        hint.classList.toggle('mat-text-warning', unknown);
       }
     });
   }
@@ -233,8 +253,11 @@
       field.hidden = false;
       field.focus();
     } else {
+      // A model of the list, or "Choose a model …" (empty: the form says so when it is sent).
       field.value = pick.value;
       field.hidden = true;
+      var hint = wrap._hintEl;
+      if (hint && hint.classList.contains('mat-text-warning')) { hint.textContent = wrap._hint || ''; hint.classList.remove('mat-text-warning'); }
     }
   });
 

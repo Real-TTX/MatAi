@@ -140,10 +140,19 @@ public sealed partial class AssistantService
         }
 
         var modelName = input.VirtualModel?.Trim() ?? string.Empty;
-        if (!errors.ContainsKey("VirtualModel")
-            && !await _db.VirtualModels.AnyAsync(m => m.Name.ToLower() == modelName.ToLower() && m.Kind == ModelKind.Chat, ct))
+        if (!errors.ContainsKey("VirtualModel"))
         {
-            errors["VirtualModel"] = "Choose a virtual model for chat.";
+            // Stored as the model spells it, so a rename (which follows exact names) finds the assistant.
+            var lower = modelName.ToLower();
+            var known = await _db.VirtualModels.Where(m => m.Name.ToLower() == lower && m.Kind == ModelKind.Chat).Select(m => m.Name).FirstOrDefaultAsync(ct);
+            if (known is null)
+            {
+                errors["VirtualModel"] = "Choose a virtual model for chat.";
+            }
+            else
+            {
+                modelName = known;
+            }
         }
 
         if (errors.Count > 0)

@@ -37,7 +37,7 @@
 
 @if (Model.Problem is { } problem)
 {
-    <div class="mat-alert mat-alert--warning" role="status"><icon name="alert" /><div class="mat-alert__body"><strong>No answer yet.</strong> @problem</div></div>
+    <div class="mat-alert mat-alert--warning" role="status"><icon name="alert" /><div class="mat-alert__body"><strong>@Model.ProblemTitle</strong> @problem</div></div>
 }
 
 <form method="post" class="mat-form" novalidate>

@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using MatAi.Core.Entities;
 using MatAi.Core.Gateway;
 using MatAi.Core.Users;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace MatAi.Tests;
@@ -226,6 +227,8 @@ public sealed class PagesTests
         Assert.Equal(["gpt-test", "gpt-test-mini"], listed["models"]!.AsArray().Select(m => (string?)m).ToList());
         Assert.False((bool)listed["suggested"]!);
         Assert.Null((string?)listed["error"]);
+        // A key's provider lists alphabetically: the form chooses nothing by itself (the first is often no chat model).
+        Assert.Null((string?)listed["preferred"]);
 
         var failed = JsonNode.Parse(await browser.GetStringAsync($"/Models/Edit?handler=ProfileModels&profile={down.Id}&kind=Chat"))!;
         Assert.Empty(failed["models"]!.AsArray());
@@ -243,6 +246,77 @@ public sealed class PagesTests
         var user = _site.Browser();
         await AiFactory.SignInAsync(user, name, "Models-Password-2026");
         Assert.NotEqual(HttpStatusCode.OK, (await user.GetAsync($"/Models/Edit?handler=ProfileModels&profile={openai.Id}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Azure_has_no_list_to_choose_from_and_gemini_lists_only_what_matai_can_call()
+    {
+        var tag = AiFactory.Tag();
+        var azure = await _site.ProfileAsync(tag, "openai", ProviderKind.AzureOpenAi);
+        var gemini = await _site.ProfileAsync(tag, "gemini", ProviderKind.Gemini);
+        var browser = await _site.AdminAsync();
+
+        var deployments = JsonNode.Parse(await browser.GetStringAsync($"/Models/Edit?handler=ProfileModels&profile={azure.Id}&kind=Chat"))!;
+        Assert.Empty(deployments["models"]!.AsArray());
+        Assert.Contains("deployment", (string?)deployments["note"], StringComparison.Ordinal);
+
+        var listed = JsonNode.Parse(await browser.GetStringAsync($"/Models/Edit?handler=ProfileModels&profile={gemini.Id}&kind=Chat"))!;
+        Assert.Equal(["gemini-test"], listed["models"]!.AsArray().Select(m => (string?)m).ToList());
+    }
+
+    [Fact]
+    public async Task A_policy_that_only_matches_a_model_does_not_keep_it_from_being_deleted_a_target_does()
+    {
+        var tag = AiFactory.Tag();
+        var openai = await _site.ProfileAsync(tag, "openai");
+        var old = await _site.ModelAsync(tag + "-old", [(openai, "gpt-test")]);
+        var target = await _site.ModelAsync(tag + "-new", [(openai, "gpt-test")]);
+        await _site.WithScopeAsync(async sp =>
+        {
+            var (policy, errors) = await sp.GetRequiredService<PolicyService>().SaveAsync(null, new PolicyInput(tag, true, null, null, old.Name, PolicyAction.Route, target.Name, null));
+            Assert.True(policy is not null, string.Join(", ", errors.Values));
+
+            var models = sp.GetRequiredService<VirtualModelService>();
+            Assert.Contains("the policy " + tag, await models.DeleteAsync(target.Id), StringComparison.Ordinal);
+            Assert.Null(await models.DeleteAsync(old.Id));
+        });
+    }
+
+    [Fact]
+    public async Task An_assistant_keeps_the_model_as_the_model_spells_it_so_a_rename_follows()
+    {
+        var tag = AiFactory.Tag();
+        var openai = await _site.ProfileAsync(tag, "openai");
+        var model = await _site.ModelAsync(tag + "-m", [(openai, "gpt-test")]);
+        await _site.WithScopeAsync(async sp =>
+        {
+            var input = new MatAi.Core.Assistants.AssistantInput(tag, "Helper " + tag, null, model.Name.ToUpperInvariant(), null, false, null, 1000, 5, 100, 500, 10, false, 0);
+            var (assistant, errors) = await sp.GetRequiredService<MatAi.Core.Assistants.AssistantService>().SaveAsync(null, input);
+            Assert.True(assistant is not null, string.Join(", ", errors.Values));
+            Assert.Equal(model.Name, assistant!.VirtualModel);
+
+            var models = sp.GetRequiredService<VirtualModelService>();
+            var found = (await models.FindAsync(model.Id))!;
+            var (renamed, renameErrors) = await models.SaveAsync(model.Id, new VirtualModelInput(tag + "-r", null, ModelKind.Chat, false, true, null, null, null, null, null, null, null, null, false,
+                ChatAccess.Everyone, found.Routes.Select(r => new RouteInput(r.ProfileId, r.Model)).ToList()));
+            Assert.True(renamed is not null, string.Join(", ", renameErrors.Values));
+        });
+
+        var after = await _site.WithScopeAsync(sp => sp.GetRequiredService<MatAi.Core.Data.MatAiDbContext>().Assistants.AsNoTracking().SingleAsync(a => a.Slug == tag));
+        Assert.Equal(tag + "-r", after.VirtualModel);
+    }
+
+    [Fact]
+    public async Task The_prices_suggest_only_route_models_that_no_price_covers_a_prefix_included()
+    {
+        var tag = AiFactory.Tag();
+        var openai = await _site.ProfileAsync(tag, "openai");
+        await _site.ModelAsync(tag, [(openai, tag + "-covered-mini"), (openai, tag + "-open")]);
+        Assert.Null(await _site.WithScopeAsync(sp => sp.GetRequiredService<UsageService>().SavePriceAsync(null, tag + "-covered*", 1, 2)));
+
+        var page = await (await _site.AdminAsync()).GetStringAsync("/Prices");
+        Assert.Contains($"<option value=\"{tag}-open\">", page, StringComparison.Ordinal);
+        Assert.DoesNotContain($"<option value=\"{tag}-covered-mini\">", page, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -65,6 +65,9 @@ public sealed class ChatGptLoginState
     public IReadOnlyList<ChatGptModel> Models { get; set; } = [];
 
     public string? ModelsError { get; set; }
+
+    /// <summary>The HTTP status of the last list (0: the backend was not reached).</summary>
+    public int ModelsStatus { get; set; }
 }
 
 /// <summary>Where an account keeps its sign-in: one encrypted value only MatAi can read. The account hands it the token document as JSON (null: signed out);
@@ -105,11 +108,12 @@ public sealed class ChatGptAccount
     public static readonly TimeSpan RefreshEvery = TimeSpan.FromDays(7);
 
     /// <summary>
-    /// The slugs the Codex CLI offers with a ChatGPT plan, newest first: what the route form suggests when the backend does not list the models (its
-    /// <c>/models</c> is not documented and may change). Only a suggestion: the account's own list wins, and a slug the plan does not offer is a 400.
+    /// The slugs the Codex CLI offers with a ChatGPT plan: what the route form suggests when the backend does not list the models (its <c>/models</c> is not
+    /// documented and may change). The plain models first, newest first, then the -codex ones (tuned for the CLI's own instructions; MatAi sends its own).
+    /// Only a suggestion, never chosen by the form itself: the account's own list wins, and a slug the plan does not offer is a 400.
     /// </summary>
     public static readonly IReadOnlyList<string> SuggestedModels =
-        ["gpt-5.2-codex", "gpt-5.2", "gpt-5.1-codex-max", "gpt-5.1-codex", "gpt-5.1-codex-mini", "gpt-5.1", "gpt-5-codex", "gpt-5"];
+        ["gpt-5.2", "gpt-5.1", "gpt-5", "gpt-5.2-codex", "gpt-5.1-codex-max", "gpt-5.1-codex", "gpt-5.1-codex-mini", "gpt-5-codex"];
 
     private static readonly TimeSpan LoginLifetime = TimeSpan.FromMinutes(15);
     private const int MaxTransportErrors = 6;
@@ -542,6 +546,9 @@ public sealed class ChatGptAccount
 
     // ---- the models (they fill the suggestions and the test) ------------------------------------------------------------------
 
+    /// <summary>The HTTP status of the last list of the models (0: the backend was not reached; 200: listed).</summary>
+    public int ModelsStatus => _state.ModelsStatus;
+
     /// <summary>The models the account offers; a failure is kept for a minute too, so a backend that does not answer cannot slow every page.</summary>
     public async Task<(IReadOnlyList<ChatGptModel> Models, string? Error)> ListModelsAsync(CancellationToken ct = default)
     {
@@ -563,12 +570,14 @@ public sealed class ChatGptAccount
         {
             _state.Models = [];
             _state.ModelsError = r.NetError is not null ? "ChatGPT cannot be reached: " + r.NetError : $"ChatGPT did not list the models (HTTP {r.Status}: {ErrorText(r.Body)}).";
+            _state.ModelsStatus = r.NetError is not null ? 0 : r.Status;
             _state.ModelsUntil = Now.AddMinutes(1);
             return (_state.Models, _state.ModelsError);
         }
 
         _state.Models = ParseModels(r.Body);
         _state.ModelsError = null;
+        _state.ModelsStatus = 200;
         _state.ModelsUntil = Now.AddMinutes(10);
         return (_state.Models, null);
     }

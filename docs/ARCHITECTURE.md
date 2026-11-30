@@ -42,16 +42,31 @@ A fresh MatAi has the five standard names without a route: they answer `503 mode
 profile without a model is an error, and a model saved without a route says so (also on its page). The model of a route is a list of the chosen profile's
 models: the page asks `/Models/Edit?handler=ProfileModels&profile=&kind=` (`ProfileService.ModelsAsync`: the provider's list, with a timeout of at most
 10 s, kept ten minutes, a failure one minute, never marking the profile; suited to the kind by `ProfileService.ForKind`), refills it when the profile or the
-kind changes (`js/matai.js`), and *Another name …* opens the field for a name the provider does not list (an Azure deployment). A ChatGPT account that lists no
-models (not connected yet, or the undocumented `/models` changed) gets `ChatGptAccount.SuggestedModels`, the slugs of the Codex CLI, marked as suggestions. The
-profile select names each profile's kind and why it would not answer (*off*, *not connected*); an embedding model cannot route to a ChatGPT account (it has no
-embeddings). A profile's page, once the profile can answer, routes every enabled chat model without a route to it with one of its models
-(`VirtualModelService.RouteUnroutedAsync`; on a fresh MatAi: default, fast, smart, vision) and links to a new model with it (`/Models/Edit?profile=&model=`).
+kind changes (`js/matai.js`), and *Another name …* opens the field for a name the provider does not list. For a chat model the list leaves out what cannot chat
+(embeddings, speech, pictures, moderation, OpenAI's completion-only babbage / davinci / *-instruct, realtime, computer-use; Gemini lists only what answers
+`generateContent` or `embedContent`). The form **chooses a model by itself only when the server names one** (`preferred`): a ChatGPT account's own list, whose
+first entry is what the plan offers; a key's provider lists alphabetically (babbage-002 first for OpenAI), so the list says *Choose a model …*. Azure OpenAI
+gets no list (its `/models` names base models, a route names a deployment): the field with a note. A ChatGPT account that lists no models (not connected yet,
+or the undocumented `/models` changed) gets `ChatGptAccount.SuggestedModels`, the slugs of the Codex CLI, plain models first, marked as suggestions and never
+chosen by the form. A route that names a model the list does not have keeps it in the field with a warning under it; the page of a model also warns about a
+route through a connected ChatGPT account to a model the account does not offer (an old `gpt-4o-mini`: the backend refuses it). The profile select names each
+profile's kind and why it would not answer (*off*, *not connected*); an embedding model cannot route to a ChatGPT account (it has no embeddings). A profile's
+page, once the profile can answer, routes every enabled chat model without a route to it with one of its models (`VirtualModelService.RouteUnroutedAsync`; on
+a fresh MatAi: default, fast, smart, vision) and links to a new model with it (`/Models/Edit?profile=&model=`).
+
+*Test* of a ChatGPT account asks the backend's `/models`: a 401/403 is a refused sign-in (marked), not reached is a failure (marked), another 4xx means the
+sign-in works and only the undocumented list changed (passed, an earlier mark cleared, the routes use the suggestions), 429 and 5xx fail the test without a
+mark (the calls may still work).
+
+A model cannot be deleted while an agent, an assistant, the model of new conversations or a policy that **routes to it** names it; a policy that only matches
+the name keeps working without it (the gateway applies the policies before it looks the model up). An assistant keeps the model as the model spells it, so a
+rename follows.
 
 A model **answers** (`VirtualModelService.IsUsable`) when it is on and one route goes through a profile that is on and, for an account, connected. The chat offers
 only those; every other select of virtual models (agents, assistants, the model of new conversations, policies, clients) lists them all with what a model lacks
 (`ModelChoice`, `_ModelOptions`), a new agent or assistant starts on `default` only when it answers, and the model of new conversations must be a chat model
-(the page and `PUT /api/configure`, whose field stays text because the definition is static). Routes whose profiles are all off answer 503
+(the page and `PUT /api/configure`, whose field stays text: MatPlatform's definition depends only on the language, so a select of the actual models needs
+options from the values in MatDesign's MatPlatform first). Routes whose profiles are all off answer 503
 `model_not_configured` with that reason.
 
 ## Routing policies

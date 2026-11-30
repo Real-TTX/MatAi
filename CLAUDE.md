@@ -35,8 +35,8 @@ the only literal colour of that file: drop the line with the next `update-matui.
   Development, engine key `engine-key-…`, platform key `platform-key-…`): `GatewayApiTests`, `LimitTests`, `EngineApiTests` (+ without a key, + `MATAI_ADMIN_PASSWORD`),
   `PlatformApiTests`, `PagesTests`, `ChatTests`, `AssistantTests`, `RoutingRulesTests` + `RoutingApiTests` (policies, tags, the order of the instructions, the bindings of
   `ai.openai`), `IdentityTests` (`IdentityFactory`: a fixed OpenID configuration, logout tokens signed by the test). Choosing a model: `ModelChoiceRulesTests` (pure: what a
-  model lacks, the model a new agent starts on, the models that suit a kind, a profile's name in the route form), `PagesTests` (a profile without a model is an error,
-  a model without a route says so, `?handler=ProfileModels`, the selects), `FirstStepsTests` (`FreshFactory`, a MatAi of its own: a ChatGPT account connected,
+  model lacks, the model a new agent starts on, the models that suit a kind (no babbage, no aqa), a profile's name in the route form, the price of a model), `PagesTests` (a profile without a model is an error,
+  a model without a route says so, `?handler=ProfileModels` (no model preferred for a key, none listed for Azure), the selects, a policy that only matches a model, an assistant's spelling, the prices' suggestions), `FirstStepsTests` (`FreshFactory`, a MatAi of its own: a ChatGPT account connected,
   *Use the profile* routes the standard models, `/v1` and the chat answer; the model of new conversations follows a rename and must be a chat model).
   **The providers are `FakeProvider`**, a local Kestrel server that plays OpenAI, Anthropic and Gemini (`/{tag}/{mode}/…`, modes `openai`, `anthropic`, `gemini`,
   `down`, `limited`, `bad`, `broken`, `agent`: a model that calls the tools it is offered, `api`: an API a token reaches): never a real provider, never a real key.

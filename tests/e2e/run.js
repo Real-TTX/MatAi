@@ -54,7 +54,7 @@ async function modelOptions(page, n = 0) {
     const hint = document.querySelectorAll('.ai-routes .ai-route')[i]?.querySelector('[data-model-hint]');
     return hint && !/Loading/.test(hint.textContent);
   }, n, { timeout: 15000 }).catch(() => {});
-  return (await page.locator('.ai-routes .ai-route').nth(n).locator('[data-model-pick] option').allTextContents()).filter(t => t !== 'Another name …');
+  return (await page.locator('.ai-routes .ai-route').nth(n).locator('[data-model-pick] option').allTextContents()).filter(t => !['Another name …', 'Choose a model …'].includes(t));
 }
 // What the SMTP server of the stub kept.
 const sentMail = () => JSON.parse(execFileSync('docker', ['exec', stub, 'wget', '-qO-', 'http://127.0.0.1:11434/mail'], { encoding: 'utf8' }));
@@ -159,12 +159,16 @@ async function layoutOk(page, label) {
   const chatOptions = await modelOptions(page);
   expect(chatOptions.includes('llama3.1:8b') && chatOptions.includes('qwen2.5:7b') && !chatOptions.includes('nomic-embed-text'),
     `the list offers the profile's chat models (${chatOptions.join(', ')})`);
-  expect(await page.locator('.ai-routes [data-model-name]').first().inputValue() === chatOptions[0] && await page.locator('.ai-routes [data-model-name]').first().isHidden(),
-    'the first model is chosen, the field hides behind the list');
+  const firstPick = page.locator('.ai-routes [data-model-pick]').first();
+  expect(await page.locator('.ai-routes [data-model-name]').first().inputValue() === '' && await firstPick.inputValue() === ''
+    && (await firstPick.locator('option:checked').innerText()) === 'Choose a model …' && await page.locator('.ai-routes [data-model-name]').first().isHidden(),
+    'a key\'s list chooses nothing by itself (the first is often no chat model): "Choose a model …", the field hides behind the list');
+  await firstPick.selectOption('qwen2.5:7b');
+  expect(await page.locator('.ai-routes [data-model-name]').first().inputValue() === 'qwen2.5:7b', 'a model of the list goes into the field');
   await page.selectOption('#Input_Kind', 'Embedding');
   const embedOptions = await modelOptions(page);
   expect(embedOptions.length === 1 && embedOptions[0] === 'nomic-embed-text', `an embedding model gets the embedding models (${embedOptions.join(', ')})`);
-  expect(await page.locator('.ai-routes [data-model-name]').first().inputValue() === 'nomic-embed-text', 'the model follows the kind');
+  expect(await page.locator('.ai-routes [data-model-name]').first().inputValue() === '', 'a chat model of the list does not stay when the kind changes');
   await page.selectOption('#Input_Kind', 'Chat');
   await modelOptions(page);
   await page.locator('.ai-routes [data-model-pick]').first().selectOption({ label: 'Another name …' });
@@ -174,6 +178,20 @@ async function layoutOk(page, label) {
   await Promise.all([page.waitForLoadState('networkidle'), page.click('.mat-btn-row button.mat-btn--primary')]);
   expect((await page.locator('main').innerText()).includes('Every route needs the name of the model at the provider.'), 'a profile without a model is refused, not saved without a route');
   expect(!(await (await page.request.get(base + '/Models?q=' + tag + '-empty')).text()).includes(`${tag}-empty<`), 'and nothing was saved');
+
+  console.log('a route to a name the profile does not list is named on the page of its model');
+  await page.goto(base + '/Models/Edit');
+  await page.fill('[name="Input.Name"]', `${tag}-typo`);
+  await routeTo(page, profileId, 'qwen-typo');
+  await submit(page);
+  const typoId = await idOf(page, 'Models', `${tag}-typo`);
+  await page.goto(`${base}/Models/Edit?id=${typoId}`);
+  await modelOptions(page);
+  const typoHint = page.locator('.ai-routes [data-model-hint]').first();
+  expect((await typoHint.innerText()).includes('qwen-typo is not among the models of this profile') && await typoHint.evaluate(e => e.classList.contains('mat-text-warning'))
+    && await page.locator('.ai-routes [data-model-name]').first().isVisible(), 'the name stays in the field with a warning under it');
+  await page.locator('.ai-routes [data-model-pick]').first().selectOption('qwen2.5:7b');
+  expect((await typoHint.innerText()) === '', 'choosing a model of the list takes the warning away');
 
   console.log('two virtual models');
   for (const [name, model] of [[`${tag}-chat`, 'qwen2.5:7b'], [`${tag}-local`, 'llama3.1:8b']]) {
@@ -471,7 +489,7 @@ async function layoutOk(page, label) {
     const unrouted = await use.locator('form').count() > 0;
     if (unrouted) {
       await page.waitForFunction(() => document.querySelectorAll('[data-use-profile] [data-model-pick] option').length > 1, null, { timeout: 15000 }).catch(() => {});
-      const offered = (await use.locator('[data-model-pick] option').allTextContents()).filter(t => t !== 'Another name …');
+      const offered = (await use.locator('[data-model-pick] option').allTextContents()).filter(t => !['Another name …', 'Choose a model …'].includes(t));
       expect(offered.join(', ') === 'gpt-stub, gpt-stub-mini', `the models without a route can be routed here with one of the account's models (${offered.join(', ')})`);
     }
     if (shots) { await use.screenshot({ path: `${shots}/chatgpt-use.png` }); }
@@ -479,7 +497,7 @@ async function layoutOk(page, label) {
     expect(await page.locator('.ai-routes select[name$=".ProfileId"]').first().inputValue() === String(chatgptId), '"Add a virtual model with this profile" starts the route with it');
     const accountOptions = await modelOptions(page);
     expect(accountOptions.join(', ') === 'gpt-stub, gpt-stub-mini', `the route lists the account's models (${accountOptions.join(', ')})`);
-    expect(await page.locator('.ai-routes [data-model-name]').first().inputValue() === 'gpt-stub', 'and takes the first of them');
+    expect(await page.locator('.ai-routes [data-model-name]').first().inputValue() === 'gpt-stub', 'and takes the first the account lists (its own list is what the plan offers)');
     expect((await page.locator('.ai-routes select[name$=".ProfileId"] option:checked').first().innerText()).includes('(ChatGPT account)'), 'the profile is named with its kind');
 
     console.log('  a virtual model routed to the account, reached through /v1 with the app\'s key and in the chat');

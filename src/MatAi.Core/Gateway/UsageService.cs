@@ -187,15 +187,21 @@ public sealed class UsageService
     /// <summary>The cost estimate in millionths of a dollar: the exact model, else the longest prefix ending in <c>*</c>; 0 without a price.</summary>
     public static long Cost(IReadOnlyList<Price> prices, string? model, int input, int output)
     {
+        var price = PriceOf(prices, model);
+        return price is null ? 0 : (long)Math.Round(input * price.InputPerMillion + output * price.OutputPerMillion);
+    }
+
+    /// <summary>The price that applies to a model: the exact name, else the longest prefix ending in <c>*</c>; null when none does.</summary>
+    public static Price? PriceOf(IReadOnlyList<Price> prices, string? model)
+    {
         if (string.IsNullOrEmpty(model))
         {
-            return 0;
+            return null;
         }
 
-        var price = prices.FirstOrDefault(p => string.Equals(p.Model, model, StringComparison.OrdinalIgnoreCase))
-                    ?? prices.Where(p => p.Model.EndsWith('*') && model.StartsWith(p.Model[..^1], StringComparison.OrdinalIgnoreCase))
-                        .OrderByDescending(p => p.Model.Length).FirstOrDefault();
-        return price is null ? 0 : (long)Math.Round(input * price.InputPerMillion + output * price.OutputPerMillion);
+        return prices.FirstOrDefault(p => string.Equals(p.Model, model, StringComparison.OrdinalIgnoreCase))
+               ?? prices.Where(p => p.Model.EndsWith('*') && model.StartsWith(p.Model[..^1], StringComparison.OrdinalIgnoreCase))
+                   .OrderByDescending(p => p.Model.Length).FirstOrDefault();
     }
 
     public async Task<long> CostAsync(string? model, int input, int output, CancellationToken ct = default)

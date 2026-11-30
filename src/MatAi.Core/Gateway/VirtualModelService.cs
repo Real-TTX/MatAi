@@ -201,8 +201,9 @@ public sealed class VirtualModelService
     }
 
     /// <summary>
-    /// What in MatAi names the model and would break without it: agents, assistants, routing policies and the model of new conversations (the apps are outside:
-    /// they get model_not_found).
+    /// What in MatAi names the model and would break without it: agents, assistants, the routing policies that route to it and the model of new conversations
+    /// (the apps are outside: they get model_not_found). A policy that only matches the name does not need the model (a policy "old → new" or Deny "old" keeps
+    /// working without it: the gateway applies the policies before it looks the model up).
     /// </summary>
     public async Task<List<string>> UsedByAsync(string name, CancellationToken ct = default)
     {
@@ -210,7 +211,7 @@ public sealed class VirtualModelService
         var users = new List<string>();
         users.AddRange((await _db.Agents.Where(a => a.VirtualModel.ToLower() == lower).Select(a => a.Name).OrderBy(n => n).ToListAsync(ct)).Select(n => "the agent " + n));
         users.AddRange((await _db.Assistants.Where(a => a.VirtualModel.ToLower() == lower).Select(a => a.Name).OrderBy(n => n).ToListAsync(ct)).Select(n => "the assistant " + n));
-        users.AddRange((await _db.RoutingPolicies.Where(p => (p.RequestedModel != null && p.RequestedModel.ToLower() == lower) || (p.TargetModel != null && p.TargetModel.ToLower() == lower))
+        users.AddRange((await _db.RoutingPolicies.Where(p => p.TargetModel != null && p.TargetModel.ToLower() == lower)
             .Select(p => p.Name).OrderBy(n => n).ToListAsync(ct)).Select(n => "the policy " + n));
         if (string.Equals((await _config.GetAsync(ct)).DefaultChatModel, name, StringComparison.OrdinalIgnoreCase))
         {

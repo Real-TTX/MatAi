@@ -31,8 +31,11 @@ public class EditModel : PageModel
 
     public string? CurrentName { get; private set; }
 
-    /// <summary>Why the saved model gives no answer (no route, no usable profile); null when it does.</summary>
+    /// <summary>Why the saved model gives no answer (no route, no usable profile) or a route of it fails (a model the account does not offer); null when neither.</summary>
     public string? Problem { get; private set; }
+
+    /// <summary>The heading of <see cref="Problem"/>.</summary>
+    public string ProblemTitle { get; private set; } = "No answer yet.";
 
     public IReadOnlyList<Profile> Profiles { get; private set; } = [];
 
@@ -112,7 +115,11 @@ public class EditModel : PageModel
         Problem = !model.Enabled ? null
             : model.Routes.Count == 0 ? "It has no route yet: apps that ask for it get model_not_configured, and the chat does not offer it. Choose a profile and one of its models below."
             : !VirtualModelService.IsUsable(model) ? "No profile of its routes is on and connected: it gives no answer until one is."
-            : null;
+            : await UnofferedAsync(model);
+        if (Problem is not null && model.Routes.Count > 0 && VirtualModelService.IsUsable(model))
+        {
+            ProblemTitle = "A route fails.";
+        }
         Input = new InputModel
         {
             Name = model.Name,
@@ -141,8 +148,30 @@ public class EditModel : PageModel
     }
 
     /// <summary>
+    /// The routes through a connected ChatGPT account that name a model the account does not offer (an old route to gpt-4o-mini: the Codex backend refuses it
+    /// with 400 on every request), as the warning of the page; null when there is none. Only accounts: their list is kept by the account and cheap, a key's
+    /// provider would be asked on every page load (the route form warns about those once it has their list).
+    /// </summary>
+    private async Task<string?> UnofferedAsync(VirtualModel model)
+    {
+        var problems = new List<string>();
+        foreach (var route in model.Routes.Where(r => r.Profile is { } p && ProfileService.IsUsable(p) && MatAi.Core.Providers.ProviderDefaults.IsAccount(p.Kind)))
+        {
+            var offered = await _profiles.ModelsAsync(route.ProfileId, HttpContext.RequestAborted);
+            if (offered is { Models.Count: > 0 } && !offered.Models.Contains(route.Model, StringComparer.Ordinal))
+            {
+                problems.Add($"{route.Model} through {route.Profile!.Name} ({(offered.Suggested ? "not one of the Codex CLI's models" : "the account does not offer it")})");
+            }
+        }
+
+        return problems.Count == 0 ? null
+            : $"A route names a model the ChatGPT account does not offer: {string.Join("; ", problems)}. Requests through it fail; choose one of the account's models below.";
+    }
+
+    /// <summary>
     /// The models of a profile for the route form (JSON for its script): the provider's list, kept a while, suited to the kind of the virtual model, or MatAi's
-    /// suggestions for a ChatGPT account that lists none. Never a key or a token.
+    /// suggestions for a ChatGPT account that lists none. <c>preferred</c> is the model the form may choose by itself (null: the person chooses), <c>note</c>
+    /// why a provider has no list. Never a key or a token.
     /// </summary>
     public async Task<IActionResult> OnGetProfileModelsAsync(long profile, ModelKind kind = ModelKind.Chat)
     {
@@ -152,7 +181,9 @@ public class EditModel : PageModel
             return NotFound();
         }
 
-        return new JsonResult(new { models = ProfileService.ForKind(models.Models, kind), suggested = models.Suggested, error = models.Error });
+        var fitting = ProfileService.ForKind(models.Models, kind);
+        var preferred = models.Preferred is { } p && fitting.Contains(p, StringComparer.Ordinal) ? p : null;
+        return new JsonResult(new { models = fitting, suggested = models.Suggested, error = models.Error, preferred, note = models.Note });
     }
 
     public async Task<IActionResult> OnPostAsync()

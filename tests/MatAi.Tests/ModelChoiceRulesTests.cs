@@ -61,4 +61,31 @@ public sealed class ModelChoiceRulesTests
         Assert.Equal(["llama3.1:8b", "qwen2.5:7b"], ProfileService.ForKind(["llama3.1:8b", "qwen2.5:7b"], ModelKind.Embedding));
         Assert.Empty(ProfileService.ForKind([], ModelKind.Chat));
     }
+
+    [Fact]
+    public void A_chat_route_is_not_offered_the_models_that_cannot_chat()
+    {
+        IReadOnlyList<string> openai = ["babbage-002", "davinci-002", "gpt-3.5-turbo-instruct", "gpt-4o-realtime-preview", "computer-use-preview", "gpt-4o-mini", "gpt-5"];
+        Assert.Equal(["gpt-4o-mini", "gpt-5"], ProfileService.ForKind(openai, ModelKind.Chat));
+        IReadOnlyList<string> gemini = ["gemini-2.5-flash", "imagen-4.0-generate-001", "veo-3.0-generate-001", "text-embedding-004"];
+        Assert.Equal(["gemini-2.5-flash"], ProfileService.ForKind(gemini, ModelKind.Chat));
+    }
+
+    [Fact]
+    public void Price_of_finds_the_exact_name_else_the_longest_prefix()
+    {
+        Price P(string model) => new() { Model = model, InputPerMillion = 1, OutputPerMillion = 1 };
+        IReadOnlyList<Price> prices = [P("gpt-4o*"), P("gpt-4o-mini*"), P("gpt-4o-mini-2024")];
+        Assert.Equal("gpt-4o-mini-2024", UsageService.PriceOf(prices, "gpt-4o-mini-2024")!.Model);
+        Assert.Equal("gpt-4o-mini*", UsageService.PriceOf(prices, "gpt-4o-mini")!.Model);
+        Assert.Equal("gpt-4o*", UsageService.PriceOf(prices, "gpt-4o")!.Model);
+        Assert.Null(UsageService.PriceOf(prices, "llama3.1:8b"));
+        Assert.Null(UsageService.PriceOf(prices, null));
+    }
+
+    [Fact]
+    public void The_suggestions_for_a_chatgpt_account_start_with_the_plain_models()
+    {
+        Assert.DoesNotContain("codex", MatAi.Core.Providers.ChatGpt.ChatGptAccount.SuggestedModels[0], StringComparison.Ordinal);
+    }
 }

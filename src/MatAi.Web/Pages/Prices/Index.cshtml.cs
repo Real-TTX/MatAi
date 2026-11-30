@@ -33,9 +33,9 @@ public class IndexModel : PageModel
     private async Task LoadAsync()
     {
         Prices = await _usage.PricesAsync(HttpContext.RequestAborted);
-        var priced = Prices.Select(p => p.Model).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // A model counts as priced the way the cost is found: its own name or a prefix price ("gpt-4o*").
         Unpriced = (await _models.ListAsync(HttpContext.RequestAborted)).SelectMany(m => m.Routes)
-            .Where(r => r.Profile is { } p && !MatAi.Core.Providers.ProviderDefaults.IsAccount(p.Kind) && !priced.Contains(r.Model))
+            .Where(r => r.Profile is { } p && !MatAi.Core.Providers.ProviderDefaults.IsAccount(p.Kind) && UsageService.PriceOf(Prices, r.Model) is null)
             .Select(r => r.Model).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(m => m, StringComparer.OrdinalIgnoreCase).ToList();
     }
 

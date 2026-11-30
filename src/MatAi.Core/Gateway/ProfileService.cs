@@ -16,9 +16,11 @@ public sealed record ProfileTest(bool Ok, string Message, IReadOnlyList<string> 
 
 /// <summary>
 /// The models a route through a profile can name, for the route form: the provider's own list, or, for a ChatGPT account that lists none, the models of the
-/// Codex CLI (<see cref="Suggested"/>). <see cref="Error"/> says why the provider's list is missing; a name can always be typed.
+/// Codex CLI (<see cref="Suggested"/>). <see cref="Error"/> says why the provider's list is missing, <see cref="Note"/> why a provider has no list to offer (an
+/// Azure deployment); a name can always be typed. <see cref="Preferred"/> is the model the form may choose by itself: only one the provider offers this
+/// account in its own order (a ChatGPT account's list), never the first of an alphabetical list (that is babbage-002 for an OpenAI key).
 /// </summary>
-public sealed record ProfileModels(IReadOnlyList<string> Models, bool Suggested, string? Error);
+public sealed record ProfileModels(IReadOnlyList<string> Models, bool Suggested, string? Error, string? Preferred = null, string? Note = null);
 
 /// <summary>
 /// The provider connections. A key is encrypted with Data Protection when it is saved and decrypted only for a request (<see cref="Target"/>); it is never shown
@@ -32,8 +34,12 @@ public sealed class ProfileService
     /// <summary>The lists of models of the route form, per profile (in memory): ten minutes, a failure one minute, so an open form never waits on every change.</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, CachedModels> ModelCache = new();
 
-    /// <summary>Names that are no chat model (for a chat model's route) and the mark of an embedding model.</summary>
-    private static readonly string[] NotChat = ["embed", "whisper", "tts", "dall-e", "moderation", "transcri", "gpt-image", "sora"];
+    /// <summary>
+    /// Names that are no chat model (for a chat model's route): embeddings, speech, pictures, moderation, OpenAI's completion-only models (babbage, davinci,
+    /// *-instruct), the realtime and computer-use models (not on chat completions), and Gemini's pictures and videos.
+    /// </summary>
+    private static readonly string[] NotChat =
+        ["embed", "whisper", "tts", "dall-e", "moderation", "transcri", "gpt-image", "sora", "babbage", "davinci", "-instruct", "realtime", "computer-use", "imagen", "veo-"];
 
     private readonly MatAiDbContext _db;
     private readonly ISecretProtector _protector;
@@ -224,11 +230,18 @@ public sealed class ProfileService
             var sample = string.Join(", ", models.Take(5));
             return new ProfileTest(true, models.Count == 0 ? "Connected." : $"Connected: {models.Count} models ({sample}{(models.Count > 5 ? ", …" : string.Empty)}).", models);
         }
-        catch (ProviderException ex) when (ProviderDefaults.IsAccount(profile.Kind) && ex.StatusCode is not (401 or 403))
+        catch (ProviderException ex) when (ProviderDefaults.IsAccount(profile.Kind) && ex.StatusCode is >= 400 and < 500 and not (401 or 403 or 429))
         {
-            // Signed in, only the list (which OpenAI does not document) failed: the calls may well work, so the profile is not marked failing.
+            // ChatGPT was reached and took the sign-in; only the list (which OpenAI does not document) was refused: the sign-in works, so an earlier failure
+            // mark goes, and the routes use the suggestions.
+            await MarkAsync(profile.Id, null, CancellationToken.None);
             return new ProfileTest(true, $"Signed in, but the account did not list its models ({ex.Message.TrimEnd('.')}). The routes suggest the models of the Codex CLI ("
                 + string.Join(", ", ChatGptAccount.SuggestedModels.Take(4)) + ", …).", ChatGptAccount.SuggestedModels);
+        }
+        catch (ProviderException ex) when (ProviderDefaults.IsAccount(profile.Kind) && ex.StatusCode is 429 or >= 500)
+        {
+            // Reached, but busy or failing on a list it does not document: no pass, and no mark either (the calls may well work; they mark it if they fail).
+            return new ProfileTest(false, $"Signed in, but ChatGPT did not answer the list of models ({ex.Message.TrimEnd('.')}). Try again in a while.", []);
         }
         catch (ProviderException ex)
         {
@@ -245,7 +258,8 @@ public sealed class ProfileService
     /// <summary>
     /// The models the route form offers for a profile (null: no such profile). The provider is asked with a short timeout and the answer kept ten minutes (a
     /// failure one); the profile is never marked by it. A ChatGPT account uses its own list (kept by the account) and falls back to
-    /// <see cref="ChatGptAccount.SuggestedModels"/> when it has none, also while it is not connected yet.
+    /// <see cref="ChatGptAccount.SuggestedModels"/> when it has none, also while it is not connected yet. Azure OpenAI has no list (a route names a
+    /// deployment). Only a ChatGPT account's own list has a <see cref="ProfileModels.Preferred"/> model.
     /// </summary>
     public async Task<ProfileModels?> ModelsAsync(long id, CancellationToken ct = default)
     {
@@ -268,7 +282,15 @@ public sealed class ProfileService
                 error = listError;
             }
 
-            return slugs.Count > 0 ? new ProfileModels(slugs, false, null) : new ProfileModels(ChatGptAccount.SuggestedModels, true, error);
+            // The account's own list is what this plan offers, in the backend's order: its first may be chosen by the form. The suggestions are not tried
+            // with every plan, so the person chooses one.
+            return slugs.Count > 0 ? new ProfileModels(slugs, false, null, slugs[0]) : new ProfileModels(ChatGptAccount.SuggestedModels, true, error);
+        }
+
+        if (profile.Kind == ProviderKind.AzureOpenAi)
+        {
+            // Azure's list names the base models, but a route names a deployment (a name the administrator chose): no list to choose from.
+            return new ProfileModels([], false, null, null, "Azure OpenAI routes to a deployment: type the name of the deployment as Azure AI Foundry shows it under Deployments.");
         }
 
         var key = string.Join('|', profile.Kind, profile.BaseUrl, profile.ApiVersion, profile.Organization, profile.ApiKeyProtected);

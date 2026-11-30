@@ -100,8 +100,10 @@ public sealed class ChatGptAdapter : IProviderAdapter
         var (models, error) = await account.ListModelsAsync(ct);
         if (error is not null)
         {
-            // Signed in, but the list (which OpenAI does not document) failed: that says nothing about the calls, so it is no refused sign-in.
-            throw new ProviderException(error, error.Contains("(HTTP 401", StringComparison.Ordinal) || error.Contains("(HTTP 403", StringComparison.Ordinal) ? 401 : 502);
+            // Signed in, but the list (which OpenAI does not document) failed. The status says which: not reached (null, as for every provider), the sign-in
+            // refused (401), or the backend's own answer (a 404 of a changed list says nothing about the calls; 429 and 5xx: the backend is busy or failing).
+            var status = account.ModelsStatus;
+            throw new ProviderException(error, status switch { 0 => null, 401 or 403 => 401, _ => status });
         }
 
         return models.Select(m => m.Slug).ToList();

@@ -357,7 +357,13 @@ public sealed class FakeProvider : IAsyncDisposable
     {
         if (path == "/v1beta/models")
         {
-            await Json(http, 200, new JsonObject { ["models"] = new JsonArray(new JsonObject { ["name"] = "models/gemini-test" }) });
+            // aqa answers generateAnswer only: MatAi cannot call it, so the list leaves it out.
+            await Json(http, 200, new JsonObject
+            {
+                ["models"] = new JsonArray(
+                    new JsonObject { ["name"] = "models/gemini-test", ["supportedGenerationMethods"] = new JsonArray("generateContent", "countTokens") },
+                    new JsonObject { ["name"] = "models/aqa", ["supportedGenerationMethods"] = new JsonArray("generateAnswer") }),
+            });
             return;
         }
 
