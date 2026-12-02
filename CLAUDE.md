@@ -24,7 +24,7 @@ MatDesign's AppRegistry, the compose files of the repositories and `docker ps`).
 The look and the controls are **MatUi**, the toolkit of [MatDesign](https://github.com/Real-TTX/MatDesign) (a copy in `wwwroot/matui`, rule CODE-03). The accent is
 `#a21caf` (a deep orchid; white text 6.3:1, the dark theme's dark text 5.3:1; close to MatDrive's purple, kept on purpose). MatAi is in MatDesign's `AppRegistry` and
 `matui.apps.css` since 2026-11-29 (Real-TTX/MatDesign#3); until this copy of the toolkit has it, the accent is also set in `css/matai.css` (`[data-app="matai"]`),
-the only literal colour of that file: drop the line with the next `update-matui.ps1`.
+the only literal colour of that file: drop the line with the next `update-matui.ps1`. The look is `airy` (`data-look="airy"` on `<html>` in every layout, MatDesign rule COLOR-12).
 
 ## Build / run / test
 
