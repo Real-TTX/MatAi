@@ -75,8 +75,9 @@
 .ai-chat__side-tools { display: flex; flex-direction: column; gap: var(--mat-space-2); padding: 0 var(--mat-space-3) var(--mat-space-2); }
 .ai-chat__new { justify-content: flex-start; }
 .ai-chat__list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--mat-space-2) var(--mat-space-3); }
-.ai-chat__items { margin: 0; padding: 0; list-style: none; }
-.ai-chat__group { padding: var(--mat-space-3) var(--mat-space-2) var(--mat-space-1); color: var(--mat-text-faint); font-size: var(--mat-fs-xs); font-weight: 600; }
+.ai-chat__items, .ai-chat__sub { margin: 0; padding: 0; list-style: none; }
+/* A group of chats (Pinned, Today, Yesterday, …): a heading over its own list, so a screen reader can jump from group to group. --mat-text-muted: it is information. */
+.ai-chat__group { margin: 0; padding: var(--mat-space-3) var(--mat-space-2) var(--mat-space-1); color: var(--mat-text-muted); font-size: var(--mat-fs-xs); font-weight: 600; }
 .ai-chat__item { position: relative; display: flex; align-items: center; border-radius: var(--mat-radius); }
 .ai-chat__item:hover, .ai-chat__item:focus-within { background: var(--mat-accent-soft); }
 .ai-chat__item.is-active { background: var(--mat-accent-soft-strong); }
@@ -137,7 +138,7 @@
 .ai-msg--user .ai-msg__tools { opacity: 0; }
 .ai-msg--user:hover .ai-msg__tools, .ai-msg--user:focus-within .ai-msg__tools { opacity: 1; }
 @media (pointer: coarse) { .ai-msg--user[data-question="last"] .ai-msg__tools { opacity: 1; } }
-.ai-msg__note { color: var(--mat-text-faint); font-size: var(--mat-fs-xs); }
+.ai-msg__note { color: var(--mat-text-muted); font-size: var(--mat-fs-xs); }
 .ai-msg.is-error .ai-msg__body { color: var(--mat-danger-text); }
 .ai-msg__body > :first-child { margin-top: 0; }
 .ai-msg__body > :last-child { margin-bottom: 0; }
@@ -187,7 +188,7 @@
 .ai-composer__files { display: flex; flex-wrap: wrap; gap: var(--mat-space-2); padding: var(--mat-space-1) var(--mat-space-1) 0; }
 .ai-composer__files img { width: 3.5rem; height: 3.5rem; object-fit: cover; border-radius: var(--mat-radius); border: 1px solid var(--mat-border); }
 .ai-composer__box.ai-composer__box--drop { border-style: dashed; border-color: var(--mat-accent); }
-.ai-composer__hint { margin: var(--mat-space-1) 0 0; color: var(--mat-text-faint); font-size: var(--mat-fs-xs); text-align: center; }
+.ai-composer__hint { margin: var(--mat-space-1) 0 0; color: var(--mat-text-muted); font-size: var(--mat-fs-xs); text-align: center; }
 @media (pointer: coarse) { .ai-composer__keys { display: none; } }
 /* The composer of a public assistant (/a/{slug}): a field and its buttons in a row. */
 .ai-public .ai-composer { padding: var(--mat-space-3) var(--mat-space-4) var(--mat-space-4); border-top: 1px solid var(--mat-border); }
@@ -225,7 +226,7 @@
 .ai-public__head > div { flex: 1; min-width: 0; }
 .ai-public__head h1 { margin: 0; font-size: var(--mat-fs-lg); }
 .ai-public__head p { margin: 0; color: var(--mat-text-muted); font-size: var(--mat-fs-xs); }
-.ai-public__foot { padding: var(--mat-space-1) var(--mat-space-4) var(--mat-space-2); color: var(--mat-text-faint); font-size: var(--mat-fs-xs); text-align: center; }
+.ai-public__foot { padding: var(--mat-space-1) var(--mat-space-4) var(--mat-space-2); color: var(--mat-text-muted); font-size: var(--mat-fs-xs); text-align: center; }
 .ai-public .ai-chat__log { padding: var(--mat-space-4); }
 .ai-public--embed .ai-public__head { padding: var(--mat-space-2) var(--mat-space-3); }
 .ai-challenge { display: flex; flex-wrap: wrap; gap: var(--mat-space-2); align-items: flex-end; }
@@ -263,3 +264,6 @@
 /* ---- The sign-in of a ChatGPT account: the code the person types at OpenAI, large and easy to read aloud ---- */
 .ai-device-code { display: inline-block; font-family: var(--mat-mono); font-size: var(--mat-fs-3xl); font-weight: 600; letter-spacing: .15em; padding: var(--mat-space-2) var(--mat-space-4); border-radius: var(--mat-radius-lg); background: var(--mat-surface-2); color: var(--mat-text); overflow-wrap: anywhere; }
 .ai-device-wait { display: flex; gap: var(--mat-space-2); align-items: center; color: var(--mat-text-muted); }
+
+/* A routing policy: where it sends a request (an arrow and the virtual model). */
+.ai-policy-target { display: inline-flex; gap: var(--mat-space-1); align-items: center; }

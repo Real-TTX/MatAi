@@ -190,7 +190,10 @@ else
                         @if (offerAgents)
                         {
                             <select class="mat-select mat-select--sm ai-composer__pick" data-agent aria-label="Assistant" title="Assistant: a plain chat or one of your agents">
-                                <option value="">Chat</option>
+                                @if (Model.Models.Count > 0)
+                                {
+                                    <option value="">Chat</option>
+                                }
                                 @foreach (var a in Model.Agents)
                                 {
                                     <option value="@a.Id" selected="@(a.Id == Model.AgentChoice)">@a.Name</option>

@@ -468,40 +468,58 @@
     var target = null;
     if (!items) { return null; }
 
+    // The chats in their order (pinned first, then the newest), wherever regroup() put them.
     function all() { return $$('li[data-conv]', items); }
 
-    // Headings before the first chat of each group, and only over chats the search shows.
-    function regroup() {
-      $$('.ai-chat__group', items).forEach(function (g) { g.remove(); });
+    // The groups: per group (Pinned, Today, …) a heading over a list of its own, so a screen reader can jump from group to group; a group whose chats the search
+    // hides is hidden with them. Built again each time from the order of the chats: order, when a chat moves; else as they are. The focus stays where it was.
+    var groups = 0;
+    function regroup(order) {
+      var list = order || all();
+      var focused = items.contains(document.activeElement) ? document.activeElement : null;
       var query = search ? search.value.trim().toLowerCase() : '';
       var now = new Date();
-      var last = null;
+      var old = $$('.ai-chat__section', items);
+      var made = [];
       var shown = 0;
-      all().forEach(function (item) {
+      list.forEach(function (item) {
         var title = item.querySelector('.ai-chat__conv-title').textContent.toLowerCase();
         var visible = !query || title.indexOf(query) >= 0;
         item.hidden = !visible;
-        if (!visible) { return; }
-        shown++;
         var group = groupOf(item, now);
-        if (group !== last) {
-          var head = el('li', 'ai-chat__group', group);
-          head.setAttribute('role', 'presentation');
-          items.insertBefore(head, item);
-          last = group;
+        var current = made[made.length - 1];
+        if (!current || current.group !== group) {
+          var section = el('li', 'ai-chat__section');
+          var head = el('h2', 'ai-chat__group', group);
+          head.id = 'chat-group-' + (++groups);
+          var sub = el('ul', 'ai-chat__sub');
+          sub.setAttribute('aria-labelledby', head.id);
+          section.appendChild(head);
+          section.appendChild(sub);
+          items.appendChild(section);
+          current = { group: group, section: section, sub: sub, shown: 0 };
+          made.push(current);
         }
+        current.sub.appendChild(item);
+        if (visible) { current.shown++; shown++; }
       });
+      old.forEach(function (s) { s.remove(); });
+      made.forEach(function (g) { g.section.hidden = g.shown === 0; });
       if (none) { none.hidden = !query || shown > 0; }
+      if (focused && items.contains(focused) && document.activeElement !== focused) { focused.focus({ preventScroll: true }); }
     }
 
     // A chat moves to the top of the ones that are not pinned (a new chat, a new message); a pinned one stays where it is.
     function toTop(item) {
       item.setAttribute('data-when', new Date().toISOString());
-      if (item.getAttribute('data-pinned') !== 'true') {
-        var firstUnpinned = all().filter(function (i) { return i !== item && i.getAttribute('data-pinned') !== 'true'; })[0];
-        items.insertBefore(item, firstUnpinned || null);
+      var order = all().filter(function (i) { return i !== item; });
+      if (item.getAttribute('data-pinned') === 'true' && item.parentNode) {
+        regroup();
+        return;
       }
-      regroup();
+      var at = order.filter(function (i) { return i.getAttribute('data-pinned') === 'true'; }).length;
+      order.splice(at, 0, item);
+      regroup(order);
     }
 
     function add(id, title) {
@@ -522,27 +540,25 @@
       more.setAttribute('aria-haspopup', 'menu');
       more.setAttribute('aria-expanded', 'false');
       item.appendChild(more);
-      items.insertBefore(item, items.firstChild);
       toTop(item);
       return item;
     }
 
     function find(id) { return items.querySelector('li[data-conv="' + id + '"]'); }
 
-    // The pinned chats keep the order they were pinned in: a new pin goes after the others.
+    // The pinned chats keep the order they were pinned in: a new pin goes after the others; unpinned, a chat goes back among the others by its time.
     function pin(item, pinned) {
+      var order = all().filter(function (i) { return i !== item; });
       if (pinned) {
         item.setAttribute('data-pinned', 'true');
-        var pinnedOnes = all().filter(function (i) { return i !== item && i.getAttribute('data-pinned') === 'true'; });
-        var after = pinnedOnes[pinnedOnes.length - 1];
-        items.insertBefore(item, after ? after.nextSibling : items.firstChild);
+        order.splice(order.filter(function (i) { return i.getAttribute('data-pinned') === 'true'; }).length, 0, item);
       } else {
         item.removeAttribute('data-pinned');
         var when = item.getAttribute('data-when');
-        var later = all().filter(function (i) { return i !== item && i.getAttribute('data-pinned') !== 'true' && i.getAttribute('data-when') < when; })[0];
-        items.insertBefore(item, later || null);
+        var later = order.findIndex(function (i) { return i.getAttribute('data-pinned') !== 'true' && i.getAttribute('data-when') < when; });
+        order.splice(later < 0 ? order.length : later, 0, item);
       }
-      regroup();
+      regroup(order);
     }
 
     function titleOf(item) { return item.querySelector('.ai-chat__conv-title').textContent; }
@@ -602,7 +618,7 @@
     }
 
     if (search) {
-      search.addEventListener('input', regroup);
+      search.addEventListener('input', function () { regroup(); });
       search.addEventListener('keydown', function (e) {
         if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); search.value = ''; regroup(); }
         if (e.key === 'Enter') {
@@ -634,15 +650,24 @@
         t.title = t.getAttribute('aria-label');
       });
     }
+    var main = root.querySelector('.ai-chat__main');
+    function opener() { return root.querySelector('.ai-chat__bar [data-chat-side-toggle]'); }
+    // The drawer is modal while it is open: a dialog, and the conversation behind the scrim is inert (Tab stays in the drawer, nothing behind it is read).
+    function modal(on) {
+      if (on) { side.setAttribute('role', 'dialog'); side.setAttribute('aria-modal', 'true'); } else { side.removeAttribute('role'); side.removeAttribute('aria-modal'); }
+      main.inert = on;
+    }
     function close(focusBack) {
       root.classList.remove('ai-chat--side-open');
       if (scrim) { scrim.hidden = true; }
+      modal(false);
       label();
-      if (focusBack) { var opener = root.querySelector('.ai-chat__bar [data-chat-side-toggle]'); if (opener) { opener.focus(); } }
+      if (focusBack && opener()) { opener().focus(); }
     }
     function open() {
       root.classList.add('ai-chat--side-open');
       if (scrim) { scrim.hidden = false; }
+      modal(true);
       label();
       var first = side.querySelector('.ai-chat__item.is-active a') || side.querySelector('[data-chat-new]');
       if (first) { first.focus({ preventScroll: true }); }
@@ -657,7 +682,13 @@
         root.classList.toggle('ai-chat--side-hidden', hide);
         try { localStorage.setItem(key, hide ? 'hidden' : 'shown'); } catch (err) { /* private mode */ }
         label();
-        if (!hide) { var search = side.querySelector('[data-chat-search]'); if (search) { search.focus({ preventScroll: true }); } }
+        // The button that was pressed may be gone with the list: the focus goes to the one that shows it again, or into the list.
+        if (hide) {
+          if (opener()) { opener().focus(); }
+        } else {
+          var search = side.querySelector('[data-chat-search]');
+          if (search) { search.focus({ preventScroll: true }); }
+        }
       });
     });
     if (scrim) { scrim.addEventListener('click', function () { close(false); }); }
@@ -716,7 +747,8 @@
       showJump();
     }, { passive: true });
     scroller.addEventListener('wheel', function (e) { if (e.deltaY < 0) { stick = false; } }, { passive: true });
-    if (window.ResizeObserver) { new ResizeObserver(follow).observe(log); }
+    // The conversation grows (log) or its view shrinks (the keyboard of a phone, a growing composer: scroller): both keep the end in view while following.
+    if (window.ResizeObserver) { var watch = new ResizeObserver(follow); watch.observe(log); watch.observe(scroller); }
     jump.addEventListener('click', function () { toEnd(); textarea.focus({ preventScroll: true }); });
 
     function busy(on) {
@@ -822,7 +854,9 @@
       }
     }
 
-    function stream(url, payload, answer) {
+    // hooks (edit and resend): started() when the server took the question (its start event), refused(text) when it refused it before it began; without
+    // refused a refusal is drawn in the answer. The live region says how it ended: complete, stopped, or the error.
+    function stream(url, payload, answer, hooks) {
       controller = new AbortController();
       busy(true);
       answer.classList.add('is-streaming');
@@ -830,10 +864,20 @@
       body.classList.add('ai-typing');
       var text = '';
       var frame = 0;
+      var begun = false;
+      var refused = false;
+      var outcome = '';
       function draw() { frame = 0; markdown(text, body); answer._raw = text; follow(); }
       function fail(messageText) {
+        outcome = messageText;
+        if (!begun && hooks && hooks.refused) {
+          refused = true;
+          answer.remove();
+          hooks.refused(messageText);
+          return;
+        }
         answer.classList.add('is-error');
-        if (!text) { body.textContent = messageText; } else { answer.appendChild(el('div', 'ai-msg__note', messageText)); }
+        if (!text) { body.textContent = messageText; } else { answer.appendChild(el('div', 'ai-msg__note ai-msg__note--error', messageText)); }
       }
       return fetch(url, {
         method: 'POST', credentials: 'same-origin', signal: controller.signal,
@@ -845,6 +889,8 @@
         }
         return readEvents(response, function (ev) {
           if (ev.type === 'start') {
+            begun = true;
+            if (hooks && hooks.started) { hooks.started(); }
             if (!conversationId) { started(ev); } else { moved(); }
           } else if (ev.type === 'delta') {
             text += ev.text;
@@ -858,7 +904,12 @@
         });
       }).catch(function (err) {
         if (err && err.name === 'AbortError') {
-          answer.appendChild(el('div', 'ai-msg__note', 'Stopped.'));
+          if (!begun && hooks && hooks.refused) {
+            fail('Stopped before the server answered: nothing was changed.');
+          } else {
+            outcome = 'Stopped.';
+            answer.appendChild(el('div', 'ai-msg__note', 'Stopped.'));
+          }
         } else {
           fail('The connection broke off. Try again.');
         }
@@ -869,9 +920,10 @@
         if (!text) { answer._raw = ''; }
         controller = null;
         busy(false);
-        status.textContent = text ? 'The answer is complete.' : '';
+        // A refused edit says why where the person is (role=alert in the field); everything else is said here.
+        status.textContent = refused ? '' : (outcome || (text ? 'The answer is complete.' : ''));
         follow();
-        if (!touch) { textarea.focus({ preventScroll: true }); }
+        if (!touch && !refused) { textarea.focus({ preventScroll: true }); }
       });
     }
 
@@ -943,7 +995,11 @@
         var old = log.querySelector('[data-run="' + run.id + '"]:not(button)');
         if (old) { old.replaceWith(node); } else { place(node); }
       }
-      function note(text, error) { place(el('div', 'ai-msg__note' + (error ? ' ai-msg__note--error' : ''), text)); }
+      var failed = '';
+      function note(text, error) {
+        if (error) { failed = text; }
+        place(el('div', 'ai-msg__note' + (error ? ' ai-msg__note--error' : ''), text));
+      }
       return fetch(url, {
         method: 'POST', credentials: 'same-origin', signal: controller.signal,
         headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'RequestVerificationToken': antiforgery() },
@@ -974,13 +1030,17 @@
           }
         });
       }).catch(function (err) {
-        note(err && err.name === 'AbortError' ? 'Stopped. What ran is in the log.' : 'The connection broke off. Look at the conversation again.', !(err && err.name === 'AbortError'));
+        var stopped = !!(err && err.name === 'AbortError');
+        note(stopped ? 'Stopped. What ran is in the log.' : 'The connection broke off. Look at the conversation again.', !stopped);
+        if (stopped) { failed = 'Stopped. What ran is in the log.'; }
       }).then(function () {
         thinking.remove();
         controller = null;
         busy(false);
         follow();
         var waiting = log.querySelector('.ai-approval [data-decide="approve"]');
+        // The live region says how the turn ended: the error or Stop, a step that waits for the person, or done.
+        status.textContent = failed || (waiting ? 'The agent waits for your approval.' : 'The agent is done.');
         if (waiting) { waiting.focus(); } else if (!touch) { textarea.focus({ preventScroll: true }); }
       });
     }
@@ -1035,16 +1095,34 @@
         var content = field.value.trim();
         var hasImages = !!question.querySelector('.ai-msg__images');
         if ((!content && !hasImages) || controller) { return; }
-        while (question.nextSibling) { question.parentNode.removeChild(question.nextSibling); }
-        editor.remove();
-        parts.forEach(function (p) { p.hidden = false; });
-        var body = question.querySelector(':scope > .ai-msg__body');
-        if (!body) { body = el('div', 'ai-msg__body'); question.appendChild(body); }
-        body.textContent = content;
-        body.hidden = !content;
-        question._raw = content;
-        toEnd();
-        stream('/chat/api/edit', { conversationId: Number(conversationId), model: modelName(), content: content }, message(log, 'assistant', '', modelName() || 'Answer'));
+        // Nothing changes on the screen until the server took the change: a refusal (a model that reads no images, a model of another role, too long, an old
+        // page) leaves the conversation as it is on the server, and the field stays open with the reason.
+        var before = editor.querySelector('.ai-msg__note--error');
+        if (before) { before.remove(); }
+        $$('textarea, button', editor).forEach(function (c) { c.disabled = true; });
+        var answer = message(log, 'assistant', '', modelName() || 'Answer');
+        answer.hidden = true;
+        stream('/chat/api/edit', { conversationId: Number(conversationId), model: modelName(), content: content }, answer, {
+          started: function () {
+            while (question.nextSibling && question.nextSibling !== answer) { question.parentNode.removeChild(question.nextSibling); }
+            editor.remove();
+            parts.forEach(function (p) { p.hidden = false; });
+            var body = question.querySelector(':scope > .ai-msg__body');
+            if (!body) { body = el('div', 'ai-msg__body'); question.insertBefore(body, question.querySelector(':scope > .ai-msg__tools')); }
+            body.textContent = content;
+            body.hidden = !content;
+            question._raw = content;
+            answer.hidden = false;
+            toEnd();
+          },
+          refused: function (reason) {
+            $$('textarea, button', editor).forEach(function (c) { c.disabled = false; });
+            var why = el('p', 'ai-msg__note ai-msg__note--error', reason);
+            why.setAttribute('role', 'alert');
+            editor.insertBefore(why, editor.lastChild);
+            field.focus();
+          }
+        });
       });
       refreshTools();
     }

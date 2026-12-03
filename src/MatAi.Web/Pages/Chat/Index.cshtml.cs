@@ -107,6 +107,12 @@ public class IndexModel : PageModel
             AgentChoice = null;
         }
 
+        // No model for a plain chat, but agents: a new chat starts with the first agent (the picker then offers no plain chat that could not answer).
+        if (Current is null && AgentChoice is null && Models.Count == 0 && Agents.Count > 0)
+        {
+            AgentChoice = Agents[0].Id;
+        }
+
         var wanted = Current?.VirtualModel ?? config.DefaultChatModel;
         SelectedModel = Models.FirstOrDefault(m => string.Equals(m.Name, wanted, StringComparison.OrdinalIgnoreCase))?.Name ?? Models.FirstOrDefault()?.Name ?? string.Empty;
         return Page();

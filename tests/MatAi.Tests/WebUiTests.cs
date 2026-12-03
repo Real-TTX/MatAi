@@ -186,7 +186,7 @@ public partial class WebUiTests
         // CODE-04: the toolkit's classes start with mat-, the app's own ones with its own prefix.
         var css = Regex.Replace(Read("wwwroot", "css", "matai.css"), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
         var selectors = Regex.Matches(css, @"(?<![\w-])\.([a-z][a-z0-9_-]*)").Select(m => m.Groups[1].Value).Distinct();
-        Assert.All(selectors, c => Assert.True(c.StartsWith("ai-") || c.StartsWith("mat-") || c is "is-active" or "is-done" or "is-listing" or "is-error",
+        Assert.All(selectors, c => Assert.True(c.StartsWith("ai-") || c.StartsWith("mat-") || c is "is-active" or "is-done" or "is-error",
             $".{c} is neither of the app nor of the toolkit"));
     }
 

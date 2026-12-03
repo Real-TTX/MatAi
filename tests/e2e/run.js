@@ -103,7 +103,7 @@ async function sweep(page) {
   // The chats of the check (by their first question or the name it gave them), through the chat's own API with the token of the page.
   await page.goto(base + '/Chat');
   const chats = await page.$$eval('li[data-conv]', items => items
-    .filter(li => /Hello from the browser check|run: uptime|Renamed e2e|Throwaway e2e/.test(li.textContent))
+    .filter(li => /Hello from the browser check|run: uptime|Renamed e2e|Throwaway e2e|Image e2e/.test(li.textContent))
     .map(li => Number(li.getAttribute('data-conv'))));
   for (const id of chats) {
     await page.evaluate(conversationId => fetch('/chat/api/delete', {
@@ -133,7 +133,15 @@ async function layoutOk(page, label) {
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await ctx.newPage();
   page.on('pageerror', e => problems.push('JS: ' + e.message));
-  page.on('console', m => { if (m.type() === 'error') { problems.push('console: ' + m.text()); } });
+  // A check that makes a request fail on purpose names its address here first: that one error of the browser is expected (chat.js: a refused edit).
+  const expectedErrors = [];
+  page.on('console', m => {
+    if (m.type() !== 'error') { return; }
+    const at = (m.location() && m.location().url) || '';
+    const known = expectedErrors.findIndex(u => at.includes(u));
+    if (known >= 0) { expectedErrors.splice(known, 1); return; }
+    problems.push('console: ' + m.text());
+  });
 
   console.log('sign in');
   await page.goto(base + '/Account/Login?local=1');
@@ -258,7 +266,7 @@ async function layoutOk(page, label) {
   await page.goto(base + '/Connections');
   expect((await page.locator('main').innerText()).includes(`Bound ${tag}`), 'the Connections page lists the bound app');
 
-  const chatPage = await checkChat({ base, page, browser, cookies, tag, expect, layoutOk, stubUrl, shots: process.env.MATAI_E2E_SHOTS });
+  const chatPage = await checkChat({ base, page, browser, cookies, tag, expect, layoutOk, stubUrl, shots: process.env.MATAI_E2E_SHOTS, chatModelId, expectedErrors });
 
   const agentPages = [];
   if (sshd !== 'off') {

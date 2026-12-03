@@ -207,4 +207,46 @@ public sealed class ChatTests
         Assert.Contains("__RequestVerificationToken", page, StringComparison.Ordinal);
         Assert.Equal("application/manifest+json", (await browser.GetAsync("/chat.webmanifest")).Content.Headers.ContentType?.MediaType);
     }
+
+    [Fact]
+    public async Task While_the_chat_is_switched_off_nothing_of_it_answers_also_not_edit_and_regenerate()
+    {
+        var tag = AiFactory.Tag();
+        var ok = await _site.ProfileAsync(tag, "openai");
+        await _site.ModelAsync(tag, [(ok, "gpt-test")]);
+        var (browser, token) = await UserAsync();
+        var id = (long)AiFactory.Objects(await (await PostAsync(browser, "/chat/api/send", new JsonObject { ["model"] = tag, ["content"] = "before" }, token)).Content.ReadAsStringAsync())[0]["conversationId"]!;
+
+        await SwitchChatAsync(false);
+        try
+        {
+            foreach (var (path, body) in new[]
+            {
+                ("/chat/api/send", new JsonObject { ["conversationId"] = id, ["model"] = tag, ["content"] = "now?" }),
+                ("/chat/api/edit", new JsonObject { ["conversationId"] = id, ["model"] = tag, ["content"] = "changed?" }),
+                ("/chat/api/regenerate", new JsonObject { ["conversationId"] = id }),
+            })
+            {
+                var response = await PostAsync(browser, path, body, token);
+                Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+                Assert.Contains("switched off", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+            }
+
+            var userId = await _site.WithScopeAsync(async sp => (await sp.GetRequiredService<MatAi.Core.Data.MatAiDbContext>().Conversations.FindAsync(id))!.UserId);
+            var conversation = await _site.WithScopeAsync(sp => sp.GetRequiredService<ConversationService>().GetAsync(userId, id));
+            Assert.Equal(["before", "echo: before"], conversation!.Messages.Select(m => m.Content).ToList());
+        }
+        finally
+        {
+            await SwitchChatAsync(true);
+        }
+    }
+
+    private Task SwitchChatAsync(bool on) => _site.WithScopeAsync(async sp =>
+    {
+        var settings = sp.GetRequiredService<MatAi.Core.Configuration.SystemConfigService>();
+        var config = await settings.GetAsync();
+        config.ChatEnabled = on;
+        Assert.Empty(await settings.SaveAsync(config, null));
+    });
 }

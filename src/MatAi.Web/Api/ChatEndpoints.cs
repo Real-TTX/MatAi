@@ -112,9 +112,14 @@ public static class ChatEndpoints
 
         MapAgentDecisions(api);
 
-        api.MapPost("/regenerate", async (HttpContext http, ConversationService conversations, VirtualModelService models, GatewayService gateway, CancellationToken ct) =>
+        api.MapPost("/regenerate", async (HttpContext http, ConversationService conversations, VirtualModelService models, GatewayService gateway, SystemConfigService config, CancellationToken ct) =>
         {
             var body = await ReadAsync<RegenerateBody>(http, ct);
+            if (!(await config.GetAsync(ct)).ChatEnabled)
+            {
+                return Problem("The chat is switched off.");
+            }
+
             var userId = http.User.GetUserId()!.Value;
             var conversation = body is null ? null : await conversations.GetAsync(userId, body.ConversationId, ct);
             if (conversation is null)
@@ -138,9 +143,14 @@ public static class ChatEndpoints
         });
 
         // Edit and resend: the last question changed, asked in its place (its images stay); its answer and what came after are gone.
-        api.MapPost("/edit", async (HttpContext http, ConversationService conversations, VirtualModelService models, GatewayService gateway, CancellationToken ct) =>
+        api.MapPost("/edit", async (HttpContext http, ConversationService conversations, VirtualModelService models, GatewayService gateway, SystemConfigService config, CancellationToken ct) =>
         {
             var body = await ReadAsync<SendBody>(http, ct);
+            if (!(await config.GetAsync(ct)).ChatEnabled)
+            {
+                return Problem("The chat is switched off.");
+            }
+
             var userId = http.User.GetUserId()!.Value;
             var conversation = body?.ConversationId is { } id ? await conversations.GetAsync(userId, id, ct) : null;
             if (conversation is null)

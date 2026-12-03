@@ -1,7 +1,9 @@
 // AI Chat in the browser (run.js calls it once the virtual model `${tag}-chat` answers through the stub): an app of its own without MatAi's menu, the starters,
 // the composer (Enter sends, Shift+Enter is a new line), a streamed answer in Markdown, copy, a code block with its language and its copy button, regenerate,
-// edit and resend, a long answer that is followed while the person is at the end ("Jump to latest" when they scrolled up) and stopped, the list at the side
-// (grouped by day, rename, pin, search, new chat, delete with its question), a phone (the list a drawer, the composer on the screen, the button sends) and, with
+// edit and resend (a refusal changes nothing), the live region, a long answer that is followed while the person is at the end ("Jump to latest" when they scrolled up) and stopped, the list at the side
+// (groups as headings, rename, pin, search, new chat, delete with its question, hidden on a wide screen and remembered, the focus kept), an agent as the
+// assistant, an image for a model that reads images (the model is changed to one), a phone (a modal drawer, Escape, the composer on the screen, the button
+// sends) and, with
 // MATAI_E2E_STUB_URL and the site started with MAT_FRAME_ANCESTORS=<that address>, the chat in a frame of another origin as in the window of MatOS.
 // It returns the address of the chat it leaves behind (the pages of run.js are checked light, dark and on a phone); sweep() in run.js removes it.
 
@@ -20,7 +22,7 @@ async function clipboard(page) {
   return page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
 }
 
-module.exports = async function checkChat({ base, page, browser, cookies, tag, expect, layoutOk, stubUrl, shots }) {
+module.exports = async function checkChat({ base, page, browser, cookies, tag, expect, layoutOk, stubUrl, shots, chatModelId, expectedErrors = [] }) {
   const model = `${tag}-chat`;
   const textarea = page.locator('#chat-composer textarea');
   const scroller = page.locator('[data-chat-log]');
@@ -46,8 +48,12 @@ module.exports = async function checkChat({ base, page, browser, cookies, tag, e
   expect(conversation, 'the new chat has its address');
   const item = page.locator(`li[data-conv="${conversation}"]`);
   expect(await item.count() === 1 && (await item.getAttribute('class')).includes('is-active'), 'the new chat is at the side, marked as the open one');
+  expect((await page.locator('[data-chat-status]').innerText()) === 'The answer is complete.', 'the live region says the answer is complete');
   const firstGroup = await page.locator('.ai-chat__group').first().innerText().catch(() => '');
   expect(['Today', 'Pinned'].includes(firstGroup.trim()), `the chats are grouped by day (${firstGroup})`);
+  const grouped = await page.locator(`h2.ai-chat__group + ul.ai-chat__sub li[data-conv="${conversation}"]`).count();
+  const labelled = await page.locator('ul.ai-chat__sub').first().evaluate(u => document.getElementById(u.getAttribute('aria-labelledby'))?.tagName);
+  expect(grouped === 1 && labelled === 'H2', 'each group is a heading over a list of its own, named by it');
   expect((await page.locator('#chat-title').innerText()).includes('Hello from the browser check'), 'the chat is named after its first question');
 
   console.log('copy, a code block, answer again, edit and resend');
@@ -71,6 +77,15 @@ module.exports = async function checkChat({ base, page, browser, cookies, tag, e
   await page.locator('[data-edit]').click();
   const edit = page.locator('.ai-edit textarea');
   expect((await edit.inputValue()) === 'code: python', 'Edit puts the question into a field in its place');
+  // A refusal of the server (here made by the browser: a model of another role, an old page …) changes nothing on the screen; the field stays with the reason.
+  expectedErrors.push('/chat/api/edit');
+  await page.route('**/chat/api/edit', route => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Refused for the browser check.' }) }), { times: 1 });
+  await edit.fill('code: go');
+  await edit.press('Enter');
+  const refusal = await page.locator('.ai-edit [role=alert]', { hasText: 'Refused for the browser check.' }).waitFor({ timeout: 5000 }).then(() => true, () => false);
+  expect(refusal, 'a refused edit says why in the field');
+  expect(await page.locator('.ai-code__lang', { hasText: 'python' }).count() === 1 && await page.locator('.ai-msg--assistant').count() === answers && await edit.isEnabled(),
+    'a refused edit keeps the old answer and the field');
   await edit.fill('code: rust');
   await edit.press('Enter');
   await page.locator('.ai-code .ai-code__lang', { hasText: 'rust' }).waitFor({ timeout: 15000 });
@@ -86,6 +101,7 @@ module.exports = async function checkChat({ base, page, browser, cookies, tag, e
   await textarea.press('Enter');
   await page.locator('.ai-msg--assistant .ai-msg__body', { hasText: 'Paragraph 12 ' }).last().waitFor({ timeout: 20000 });
   expect(await atEnd(scroller), 'while the answer streams, the conversation follows it');
+  expect((await page.locator('[data-chat-status]').innerText()) === 'Answering …', 'the live region says it answers');
   expect(await page.locator('[data-chat-jump]').isHidden(), 'at the end there is no "Jump to latest"');
   await scroller.evaluate(s => { s.scrollTop = 0; });
   await page.mouse.move(700, 300);
@@ -101,7 +117,28 @@ module.exports = async function checkChat({ base, page, browser, cookies, tag, e
   await idle(page);
   expect(await page.locator('.ai-msg--assistant').last().locator('.ai-msg__note', { hasText: 'Stopped' }).count() === 1, 'Stop ends the answer and says so');
   expect(!(await page.locator('.ai-msg--assistant').last().innerText()).includes('The end of the long answer'), 'the rest of the answer never came');
+  expect((await page.locator('[data-chat-status]').innerText()) === 'Stopped.', 'the live region says it was stopped, not complete');
+  // The view gets smaller (a composer of several lines; on a phone the keyboard): the end stays in view.
+  await page.locator('[data-chat-jump]:visible').click().catch(() => {});
+  await textarea.fill('one\ntwo\nthree\nfour\nfive\nsix\nseven');
+  await page.waitForTimeout(300);
+  expect(await atEnd(scroller), 'a composer that grows keeps the end of the conversation in view');
+  await textarea.fill('');
   await page.setViewportSize({ width: 1360, height: 900 });
+
+  console.log('the list beside the conversation: hidden and shown again, remembered, the focus kept');
+  const sideToggle = page.locator('.ai-chat__side-head [data-chat-side-toggle]');
+  const barToggle = page.locator('.ai-chat__bar [data-chat-side-toggle]');
+  expect((await sideToggle.getAttribute('aria-expanded')) === 'true', 'the list is shown, its button says so');
+  await sideToggle.focus();
+  await page.keyboard.press('Enter');
+  expect(await page.locator('.ai-chat__side').isHidden(), 'the list can be hidden on a wide screen');
+  expect(await barToggle.evaluate(b => b === document.activeElement) && (await barToggle.getAttribute('aria-expanded')) === 'false' && (await barToggle.getAttribute('aria-label')) === 'Show the chats',
+    'hidden, the focus goes to the button that shows it again, which says what it does');
+  await page.reload();
+  expect(await page.locator('.ai-chat__side').isHidden(), 'the browser keeps the list hidden');
+  await barToggle.click();
+  expect(await page.locator('.ai-chat__side').isVisible() && await page.locator('[data-chat-search]').evaluate(s => s === document.activeElement), 'shown again, the focus is in its search');
 
   console.log('the list at the side: rename, pin, search, a new chat, delete');
   await page.goto(`${base}/Chat?c=${conversation}`);
@@ -138,6 +175,54 @@ module.exports = async function checkChat({ base, page, browser, cookies, tag, e
   expect(await page.locator(`li[data-conv="${throwaway}"]`).count() === 0, 'the deleted chat is gone, and the open chat with it');
   if (shots) { await page.goto(`${base}/Chat?c=${conversation}`); await page.screenshot({ path: `${shots}/chat.png` }); }
 
+  console.log('the assistant picker: an agent instead of the model; images for a model that reads them');
+  await page.goto(base + '/Agents/Edit');
+  await page.fill('[name="Input.Name"]', `${tag}-helper`);
+  await page.selectOption('[name="Input.VirtualModel"]', model);
+  await Promise.all([page.waitForLoadState('networkidle'), page.click('.mat-btn-row button.mat-btn--primary')]);
+  await page.goto(base + '/Chat');
+  const agentPick = page.locator('#chat-composer [data-agent]');
+  const helper = await agentPick.locator('option', { hasText: `${tag}-helper` }).getAttribute('value').catch(() => null);
+  expect(helper, 'a new chat offers the agents as assistants');
+  if (helper) {
+    await agentPick.selectOption(helper);
+    expect(await page.locator('#chat-composer [data-model]').isHidden() && await page.locator('[data-chat-starters]').isHidden()
+      && (await textarea.getAttribute('placeholder')) === 'Tell the agent what to do', 'an agent chosen: no model picker, no starters, the composer asks for a task');
+    await agentPick.selectOption('');
+    expect(await page.locator('#chat-composer [data-model]').isVisible() && await page.locator('[data-chat-starters]').isVisible(), 'back to a plain chat: the model picker and the starters again');
+    // The agent goes again at once (run.js finds its own agent by the tag).
+    await page.goto(`${base}/Agents/Edit?id=${helper}`);
+    await page.click('button[formaction*="handler=Delete"]');
+    await Promise.all([page.waitForEvent('framenavigated', { predicate: f => f === page.mainFrame() }), page.locator('dialog[open] button[value=ok]').last().click()]);
+    await page.waitForLoadState('networkidle');
+  }
+  if (chatModelId) {
+    expect(await page.locator('[data-attach]').isHidden(), 'a model that reads no images offers no attachment');
+    await page.goto(`${base}/Models/Edit?id=${chatModelId}`);
+    await page.check('[name="Input.Vision"]');
+    await Promise.all([page.waitForLoadState('networkidle'), page.click('.mat-btn-row button.mat-btn--primary')]);
+    await page.goto(base + '/Chat');
+    await page.locator('#chat-composer [data-model]').selectOption(model);
+    expect(await page.locator('[data-attach]').isVisible(), 'a model that reads images offers to attach them');
+    // A PNG of one pixel.
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    await page.locator('#chat-composer input[type=file]').setInputFiles({ name: 'pixel.png', mimeType: 'image/png', buffer: png });
+    await page.locator('.ai-composer__files img').waitFor({ timeout: 5000 });
+    await textarea.fill(`Image ${tag}`);
+    await textarea.press('Enter');
+    expect(await answered(page, 'test server') && await page.locator('.ai-msg--user .ai-msg__images img').count() === 1, 'the image goes with the question and the model answers');
+    await idle(page);
+    expect(await page.locator('.ai-composer__files').isHidden(), 'the composer is empty again');
+    const imageChat = new URL(page.url()).searchParams.get('c');
+    if (imageChat) {
+      await page.evaluate(id => fetch('/chat/api/delete', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', RequestVerificationToken: document.querySelector('input[name="__RequestVerificationToken"]').value },
+        body: JSON.stringify({ conversationId: Number(id) }),
+      }), imageChat);
+    }
+  }
+
   console.log('AI Chat on a phone: the list is a drawer, the composer stays on the screen');
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await phone.addCookies(cookies);
@@ -147,13 +232,21 @@ module.exports = async function checkChat({ base, page, browser, cookies, tag, e
   expect(!(await side.isVisible()), 'phone: the list is put away');
   const composer = await p.locator('#chat-composer').boundingBox();
   expect(composer && composer.y + composer.height <= 844 + 1, 'phone: the composer is on the screen');
-  await p.locator('.ai-chat__bar [data-chat-side-toggle]').tap();
-  await side.waitFor({ state: 'visible' });
-  expect(await p.locator('[data-chat-scrim]').isVisible(), 'phone: the list opens as a drawer over the conversation');
+  const opener = p.locator('.ai-chat__bar [data-chat-side-toggle]');
+  const drawerOpens = async () => { await opener.tap(); return side.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false); };
+  const drawerCloses = () => side.waitFor({ state: 'hidden', timeout: 5000 }).then(() => true, () => false);
+  expect(await drawerOpens() && await p.locator('[data-chat-scrim]').isVisible(), 'phone: the list opens as a drawer over the conversation');
+  expect(await side.evaluate(s => s.contains(document.activeElement)), 'phone: the focus goes into the drawer');
+  expect((await side.getAttribute('role')) === 'dialog' && (await side.getAttribute('aria-modal')) === 'true' && await p.locator('.ai-chat__main').evaluate(m => m.inert),
+    'phone: the drawer is modal: a dialog, the conversation behind it inert');
   if (shots) { await p.screenshot({ path: `${shots}/chat-phone-drawer.png` }); }
+  await p.keyboard.press('Escape');
+  expect(await drawerCloses() && await opener.evaluate(b => b === document.activeElement), 'phone: Escape closes the drawer, the focus goes back to its button');
+  expect(!(await p.locator('.ai-chat__main').evaluate(m => m.inert)) && (await side.getAttribute('role')) === null && (await opener.getAttribute('aria-expanded')) === 'false',
+    'phone: closed, the conversation can be reached again');
+  expect(await drawerOpens(), 'phone: the drawer opens again');
   await p.locator('[data-chat-scrim]').click({ position: { x: 370, y: 400 } });
-  await side.waitFor({ state: 'hidden' });
-  expect(true, 'phone: a tap beside the drawer closes it');
+  expect(await drawerCloses(), 'phone: a tap beside the drawer closes it');
   const phoneText = p.locator('#chat-composer textarea');
   await phoneText.tap();
   await phoneText.fill('From the phone');

@@ -4,7 +4,7 @@
 @inject Toolkit Toolkit
 @{
     // A page fills these in: Title, PageSub (one line under the title), Crumbs (the breadcrumb below the name), Width ("narrow" or "wide"), ActiveHref (the menu item
-    // it belongs to when its address is not one of the menu). A page that draws its own head sets OwnHead; the chat sets Full (no padding, the full height).
+    // it belongs to when its address is not one of the menu). A page that draws its own head sets OwnHead (the chat, AI Chat, has a layout of its own: _ChatApp).
     var isAdmin = User.IsAdmin();
     var config = await ConfigSvc.GetAsync(Context.RequestAborted);
     var failing = isAdmin ? await ProfileSvc.CountFailingAsync(Context.RequestAborted) : 0;
@@ -120,7 +120,7 @@
                 </nav>
             </header>
 
-            <main class="mat-page @(width == "narrow" ? "mat-page--narrow" : width == "wide" ? "mat-page--wide" : width == "full" ? "ai-page--full" : "")" id="main">
+            <main class="mat-page @(width == "narrow" ? "mat-page--narrow" : width == "wide" ? "mat-page--wide" : "")" id="main">
                 @if (!string.IsNullOrEmpty(flash) && flashIsError)
                 {
                     <div class="mat-alert mat-alert--danger" role="alert">@Ui.Icon("x-circle")<div class="mat-alert__body">@flash</div></div>

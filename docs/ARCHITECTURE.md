@@ -186,17 +186,20 @@ and manifest (`chat.webmanifest`, so it installs as AI Chat), and its own icon o
 
 - **The past chats** at the side: pinned first (in the order they were pinned, `Conversation.PinnedUtc`), then the newest; the script groups them by the browser's day
   (Pinned, Today, Yesterday, Previous 7 days, Previous 30 days, then by month: the server sends the time in UTC, `data-when`), filters them by their name, and renames,
-  pins and deletes through `/chat/api/rename|pin|delete` (JSON, the person's own chats only; delete asks first). On a screen or a window narrower than 900 px the list
-  is a drawer; a wide screen can hide it (kept in the browser).
+  pins and deletes through `/chat/api/rename|pin|delete` (JSON, the person's own chats only; delete asks first). Each group is a heading over a list of its own. On a screen or a
+  window narrower than 900 px the list is a modal drawer (a dialog, the conversation behind it inert, Escape closes it and gives the focus back); a wide screen can
+  hide it (kept in the browser; the focus goes to the button that shows it again).
 - **The conversation** fills the height and scrolls on its own; it opens at the newest message and follows a streaming answer while the person is at its end. Only the
-  person going up stops that (a growing answer never does), and "Jump to latest" then appears.
+  person going up stops that (a growing answer never does), and "Jump to latest" then appears. A view that gets smaller (a growing composer, the keyboard of a
+  phone) keeps the end in view. A live region says how an answer ended: complete, stopped or the error; for an agent also that a step waits for approval.
 - **The composer** is always at the bottom: it grows with the text, Enter sends and Shift+Enter is a new line (on a touch screen Enter is a new line and the button
   sends), Stop while it answers, the model and (for a new chat) the assistant (a plain chat or one of the person's agents) as compact pickers, images for a model that
   reads them (attach, paste or drop), and starters in an empty chat.
 - **Messages**: copy on each, Answer again on the last answer, Edit on the last question (`/chat/api/edit`: the question and everything after it are replaced, its images
-  stay; not with an agent, whose tools may have changed things), code blocks with their language and a copy button, an agent's tool calls as cards that fold.
+  stay; not with an agent, whose tools may have changed things; the screen changes only once the server took the change, a refusal leaves the field open with
+  the reason), code blocks with their language and a copy button, an agent's tool calls as cards that fold.
 
-Sending, streaming, stopping, regenerating and editing are `fetch` calls to `/chat/api` with the anti-forgery token of the page, answered as server-sent events
+While the chat is switched off in the settings, send, regenerate and edit refuse. Sending, streaming, stopping, regenerating and editing are `fetch` calls to `/chat/api` with the anti-forgery token of the page, answered as server-sent events
 (`start`, `delta`, `done`, `error`). Stop is the browser aborting the request: the gateway sees the cancellation, records what was produced, and the chat saves the
 partial answer marked as stopped. Answers are rendered from Markdown into **elements with text** (`matai.js`): no model output is ever parsed as HTML, and links are
 only `http`, `https` or `mailto`. In the window of MatOS's home screen the page is framed by MatOS's origin (`MAT_FRAME_ANCESTORS`, MatPlatform).
