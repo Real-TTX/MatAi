@@ -108,6 +108,47 @@ public sealed class IdentityTests : IClassFixture<IdentityFactory>
         Assert.Equal(HttpStatusCode.OK, (await browser.Client.GetAsync("/Chat")).StatusCode);
     }
 
+    [Fact]
+    public async Task The_widget_of_the_last_chats_shows_a_persons_own_chats_to_that_persons_token_only()
+    {
+        var subject = AiFactory.Tag();
+        var browser = new Browser(_site);
+        await browser.SignInThroughIdentityAsync(Person(subject, subject + "@example.test", "sid-w", "user"));
+        var user = await FindBySubjectAsync(subject);
+        var chat = await _site.WithScopeAsync(sp => sp.GetRequiredService<MatAi.Core.Chat.ConversationService>().CreateAsync(user.Id, "default", "What did I ask last week?"));
+
+        using var asPerson = new HttpRequestMessage(HttpMethod.Get, "/api/widgets/recentChats");
+        asPerson.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", AccessToken(subject, "matos"));
+        var rows = System.Text.Json.Nodes.JsonNode.Parse(await (await _site.Engine(null).SendAsync(asPerson)).Content.ReadAsStringAsync())!["items"]!.AsArray();
+
+        var row = Assert.Single(rows)!;
+        Assert.Equal(("What did I ask last week?", $"/Chat?c={chat.Id}"), ((string?)row["title"], (string?)row["url"]));
+
+        // A machine (a client's token for itself) and another person see none of them.
+        foreach (var (sub, client) in new[] { ("matos", "matos"), (AiFactory.Tag(), "matos") })
+        {
+            using var other = new HttpRequestMessage(HttpMethod.Get, "/api/widgets/recentChats");
+            other.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", AccessToken(sub, client));
+            var answer = await _site.Engine(null).SendAsync(other);
+            Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+            Assert.Empty(System.Text.Json.Nodes.JsonNode.Parse(await answer.Content.ReadAsStringAsync())!["items"]!.AsArray());
+        }
+    }
+
+    /// <summary>An access token of MatIdentity for MatAi: of a person (<paramref name="subject"/> is not the client) or of a client for itself.</summary>
+    private static string AccessToken(string subject, string client)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        return new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false }.CreateToken(new SecurityTokenDescriptor
+        {
+            Claims = new Dictionary<string, object>
+            {
+                ["iss"] = IdentityFactory.IdentityAuthority, ["aud"] = "matai", ["sub"] = subject, ["client_id"] = client, ["iat"] = now, ["nbf"] = now, ["exp"] = now + 300,
+            },
+            SigningCredentials = AiFactory.IdentityKey,
+        });
+    }
+
     private static void AssertSignedOut(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);

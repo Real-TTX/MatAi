@@ -1,0 +1,51 @@
+@inject MatAi.Core.Configuration.SystemConfigService ConfigSvc
+@inject Toolkit Toolkit
+@{
+    // AI Chat: the chat as an app of its own, like ChatGPT. No menu of MatAi: the page is the whole screen (also in the window of MatOS's home screen, which frames it
+    // through MAT_FRAME_ANCESTORS), its list of conversations is the menu. The person's menu (the account, the theme, MatAi itself for an administrator, sign out)
+    // opens from the foot of that list (#chat-user-menu).
+    ViewData["HeadApp"] = "chat";
+    var config = await ConfigSvc.GetAsync(Context.RequestAborted);
+    var title = ViewData["Title"] as string;
+    var theme = User.GetTheme();
+    var displayName = User.GetDisplayName();
+    var flash = TempData["StatusMessage"] as string;
+}
+<!DOCTYPE html>
+<html lang="en" data-app="@Ui.App.Id" data-ai-view="chat" data-look="airy" @(theme is "light" or "dark" ? Html.Raw($"data-theme=\"{theme}\"") : null)>
+<partial name="_Head" model="@(string.IsNullOrEmpty(title) || title == Ui.Chat.Name ? Ui.Chat.Name : $"{title} · {Ui.Chat.Name}")" />
+<body class="ai-app-body">
+    <a class="mat-skip" href="#chat-composer">Skip to the message</a>
+    @Html.Raw(Toolkit.Sprite)
+    <main class="ai-app" id="main">
+        @RenderBody()
+    </main>
+
+    <div class="mat-menu" id="chat-user-menu" role="menu" aria-label="@displayName" hidden>
+        <div class="mat-menu__head">
+            <span class="mat-avatar" aria-hidden="true">@Ui.Initials(displayName)</span>
+            <div><strong>@displayName</strong><small>@User.GetUsername()</small></div>
+        </div>
+        @if (User.IsAdmin())
+        {
+            <a class="mat-menu__item" role="menuitem" href="/">@Ui.Icon("dashboard")<span>@config.InstanceName</span></a>
+            <a class="mat-menu__item" role="menuitem" href="/Agents">@Ui.Icon("wrench")<span>Agents</span></a>
+        }
+        <a class="mat-menu__item" role="menuitem" href="/Account/Profile">@Ui.Icon("user")<span>Account</span></a>
+        <div class="mat-menu__sep" role="separator"></div>
+        <form method="post" action="/Account/Logout">
+            @Html.AntiForgeryToken()
+            <button type="submit" class="mat-menu__item" role="menuitem">@Ui.Icon("logout")<span>Sign out</span></button>
+        </form>
+    </div>
+
+    @if (!string.IsNullOrEmpty(flash))
+    {
+        <div data-toast="@flash" data-tone="success" hidden></div>
+    }
+
+    <script src="~/matui/matui.js" asp-append-version="true"></script>
+    <script src="~/js/matai.js" asp-append-version="true"></script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

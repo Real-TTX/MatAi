@@ -17,6 +17,9 @@ public class Conversation : AuditableEntity
 
     public DateTime LastMessageUtc { get; set; }
 
+    /// <summary>When the person pinned it to the top of their list; null when it is not pinned.</summary>
+    public DateTime? PinnedUtc { get; set; }
+
     public List<ChatMessage> Messages { get; set; } = [];
 }
 

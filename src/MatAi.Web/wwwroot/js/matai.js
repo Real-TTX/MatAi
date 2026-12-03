@@ -8,8 +8,10 @@
                                 model is a list of the chosen profile's models (data-models-url, refilled when the profile or the kind changes)
    - data-model-pick            a list of a profile's models beside the field that is posted (data-model-name); "Another name …" opens the field
    - data-model-picker          such a list with a fixed address (data-models-url): the next step on a profile's page
-   - data-chat                  the chat of a signed-in person (/Chat): send, stream, stop, regenerate, copy, images; with an agent its tool calls and
-                                the approve / deny step (POST /chat/api/decide)
+   - data-chat                  AI Chat, the chat of a signed-in person (/Chat): send, stream (followed while the person is at the end, else "Jump to
+                                latest"), stop, regenerate, edit and resend the last question, copy, images (attach, paste, drop), the starters; the
+                                past chats at the side (grouped by day, search, rename, pin, delete; a drawer on a narrow screen); with an agent its
+                                tool calls and the approve / deny step (POST /chat/api/decide)
    - data-assistant-chat        the chat of a public assistant (/a/{slug}): the conversation stays in the visitor's tab only
    - data-markdown              text that is shown as Markdown; the Markdown becomes elements (never HTML from the text: no injection)
    - data-chatgpt               the sign-in of a ChatGPT account on its profile: OpenAI's code, the countdown, asking until it was confirmed */
@@ -91,11 +93,20 @@
         i++;
         while (i < all.length && all[i].trim().indexOf(fence[1]) !== 0) { code.push(all[i]); i++; }
         i++;
+        // A code block: its language and a copy button above the code (the button works through a click on the document: data-code-copy).
         var pre = el('pre');
         var c = el('code', null, code.join('\n'));
         if (fence[2]) { c.setAttribute('data-lang', fence[2]); }
         pre.appendChild(c);
-        target.appendChild(pre);
+        var block = el('div', 'ai-code');
+        var codeHead = el('div', 'ai-code__head');
+        codeHead.appendChild(el('span', 'ai-code__lang', fence[2] || 'code'));
+        var copy = iconButton('copy', 'Copy the code');
+        copy.setAttribute('data-code-copy', '');
+        codeHead.appendChild(copy);
+        block.appendChild(codeHead);
+        block.appendChild(pre);
+        target.appendChild(block);
         continue;
       }
       if (!line.trim()) { i++; continue; }
@@ -387,10 +398,10 @@
     return b;
   }
 
-  // A message of the log: who, the body (Markdown for an answer), the tools.
+  // A message of the log: who (an answer), the body (Markdown for an answer, plain text for a question), the tools.
   function message(log, role, text, who) {
     var box = el('div', 'ai-msg ai-msg--' + role);
-    box.appendChild(el('div', 'ai-msg__who', who));
+    if (role !== 'user' && who) { box.appendChild(el('div', 'ai-msg__who', who)); }
     var body = el('div', 'ai-msg__body');
     if (role === 'user') { body.textContent = text; } else { markdown(text, body); }
     box.appendChild(body);
@@ -400,44 +411,360 @@
   }
 
   function autoGrow(textarea) {
-    textarea.addEventListener('input', function () {
+    function fit() {
       textarea.style.height = 'auto';
       textarea.style.height = Math.min(textarea.scrollHeight, 224) + 'px';
-    });
+    }
+    textarea.addEventListener('input', fit);
+    return fit;
   }
 
   function scrollDown(scroller) { scroller.scrollTop = scroller.scrollHeight; }
 
-  // ------------------------------------------------------------------ the chat of a signed-in person
+  // The copy button of a code block (Markdown draws it, also while an answer streams): the code of its block.
+  document.addEventListener('click', function (e) {
+    var button = e.target.closest && e.target.closest('[data-code-copy]');
+    if (!button) { return; }
+    var code = button.closest('.ai-code').querySelector('pre');
+    copyText(code ? code.textContent : '', button);
+  });
+
+  function post(url, body) {
+    return fetch(url, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'RequestVerificationToken': antiforgery() },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      if (r.ok) { return r.status === 204 ? {} : r.json(); }
+      return r.json().catch(function () { return {}; }).then(function (d) { throw new Error(d.error || ('The request failed (' + r.status + ').')); });
+    });
+  }
+
+  function say(text, tone) {
+    if (window.MatUi && window.MatUi.toast) { window.MatUi.toast(text, tone ? { tone: tone } : undefined); }
+  }
+
+  // ------------------------------------------------------------------ the list of past chats: grouped by day in the browser's time, searched, renamed, pinned, deleted
+
+  // The group of a chat: Pinned, Today, Yesterday, Previous 7 days, Previous 30 days, then its month ("October 2026").
+  function groupOf(item, now) {
+    if (item.getAttribute('data-pinned') === 'true') { return 'Pinned'; }
+    var when = new Date(item.getAttribute('data-when'));
+    if (isNaN(when)) { return 'Older'; }
+    var day = function (d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+    var days = Math.round((day(now) - day(when)) / 86400000);
+    if (days <= 0) { return 'Today'; }
+    if (days === 1) { return 'Yesterday'; }
+    if (days < 7) { return 'Previous 7 days'; }
+    if (days < 30) { return 'Previous 30 days'; }
+    return when.toLocaleDateString('en', { month: 'long', year: 'numeric' });
+  }
+
+  function chatList(root, onDeleted) {
+    var items = root.querySelector('[data-chat-items]');
+    var search = root.querySelector('[data-chat-search]');
+    var none = root.querySelector('[data-chat-none]');
+    var menu = document.getElementById('chat-item-menu');
+    var target = null;
+    if (!items) { return null; }
+
+    // The chats in their order (pinned first, then the newest), wherever regroup() put them.
+    function all() { return $$('li[data-conv]', items); }
+
+    // The groups: per group (Pinned, Today, …) a heading over a list of its own, so a screen reader can jump from group to group; a group whose chats the search
+    // hides is hidden with them. Built again each time from the order of the chats: order, when a chat moves; else as they are. The focus stays where it was.
+    var groups = 0;
+    function regroup(order) {
+      var list = order || all();
+      var focused = items.contains(document.activeElement) ? document.activeElement : null;
+      var query = search ? search.value.trim().toLowerCase() : '';
+      var now = new Date();
+      var old = $$('.ai-chat__section', items);
+      var made = [];
+      var shown = 0;
+      list.forEach(function (item) {
+        var title = item.querySelector('.ai-chat__conv-title').textContent.toLowerCase();
+        var visible = !query || title.indexOf(query) >= 0;
+        item.hidden = !visible;
+        var group = groupOf(item, now);
+        var current = made[made.length - 1];
+        if (!current || current.group !== group) {
+          var section = el('li', 'ai-chat__section');
+          var head = el('h2', 'ai-chat__group', group);
+          head.id = 'chat-group-' + (++groups);
+          var sub = el('ul', 'ai-chat__sub');
+          sub.setAttribute('aria-labelledby', head.id);
+          section.appendChild(head);
+          section.appendChild(sub);
+          items.appendChild(section);
+          current = { group: group, section: section, sub: sub, shown: 0 };
+          made.push(current);
+        }
+        current.sub.appendChild(item);
+        if (visible) { current.shown++; shown++; }
+      });
+      old.forEach(function (s) { s.remove(); });
+      made.forEach(function (g) { g.section.hidden = g.shown === 0; });
+      if (none) { none.hidden = !query || shown > 0; }
+      if (focused && items.contains(focused) && document.activeElement !== focused) { focused.focus({ preventScroll: true }); }
+    }
+
+    // A chat moves to the top of the ones that are not pinned (a new chat, a new message); a pinned one stays where it is.
+    function toTop(item) {
+      item.setAttribute('data-when', new Date().toISOString());
+      var order = all().filter(function (i) { return i !== item; });
+      if (item.getAttribute('data-pinned') === 'true' && item.parentNode) {
+        regroup();
+        return;
+      }
+      var at = order.filter(function (i) { return i.getAttribute('data-pinned') === 'true'; }).length;
+      order.splice(at, 0, item);
+      regroup(order);
+    }
+
+    function add(id, title) {
+      var first = root.querySelector('[data-chat-first]');
+      if (first) { first.remove(); }
+      all().forEach(function (i) { i.classList.remove('is-active'); var a = i.querySelector('a'); if (a) { a.removeAttribute('aria-current'); } });
+      var item = el('li', 'ai-chat__item is-active');
+      item.setAttribute('data-conv', String(id));
+      var link = el('a', 'ai-chat__conv');
+      link.href = '/Chat?c=' + id;
+      link.setAttribute('aria-current', 'page');
+      link.appendChild(el('span', 'ai-chat__conv-title', title || 'New chat'));
+      item.appendChild(link);
+      var more = iconButton('more-horizontal', 'More for ' + (title || 'New chat'));
+      more.className += ' ai-chat__more';
+      more.setAttribute('data-chat-more', '');
+      more.setAttribute('data-menu-toggle', 'chat-item-menu');
+      more.setAttribute('aria-haspopup', 'menu');
+      more.setAttribute('aria-expanded', 'false');
+      item.appendChild(more);
+      toTop(item);
+      return item;
+    }
+
+    function find(id) { return items.querySelector('li[data-conv="' + id + '"]'); }
+
+    // The pinned chats keep the order they were pinned in: a new pin goes after the others; unpinned, a chat goes back among the others by its time.
+    function pin(item, pinned) {
+      var order = all().filter(function (i) { return i !== item; });
+      if (pinned) {
+        item.setAttribute('data-pinned', 'true');
+        order.splice(order.filter(function (i) { return i.getAttribute('data-pinned') === 'true'; }).length, 0, item);
+      } else {
+        item.removeAttribute('data-pinned');
+        var when = item.getAttribute('data-when');
+        var later = order.findIndex(function (i) { return i.getAttribute('data-pinned') !== 'true' && i.getAttribute('data-when') < when; });
+        order.splice(later < 0 ? order.length : later, 0, item);
+      }
+      regroup(order);
+    }
+
+    function titleOf(item) { return item.querySelector('.ai-chat__conv-title').textContent; }
+
+    function setTitle(item, title) {
+      item.querySelector('.ai-chat__conv-title').textContent = title;
+      var more = item.querySelector('[data-chat-more]');
+      if (more) { more.setAttribute('aria-label', 'More for ' + title); }
+    }
+
+    items.addEventListener('click', function (e) {
+      var more = e.target.closest('[data-chat-more]');
+      if (!more) { return; }
+      target = more.closest('li[data-conv]');
+      var label = menu && menu.querySelector('[data-chat-pin-label]');
+      if (label) { label.textContent = target.getAttribute('data-pinned') === 'true' ? 'Unpin' : 'Pin'; }
+    });
+
+    if (menu) {
+      menu.addEventListener('click', function (e) {
+        var action = e.target.closest('[data-chat-action]');
+        if (!action || !target) { return; }
+        var item = target;
+        var id = Number(item.getAttribute('data-conv'));
+        var kind = action.getAttribute('data-chat-action');
+        if (kind === 'rename') {
+          window.MatUi.prompt('Title', { title: 'Rename the chat', value: titleOf(item), ok: 'Save' }).then(function (value) {
+            if (value == null || !value.trim()) { return; }
+            post('/chat/api/rename', { conversationId: id, title: value.trim() }).then(function (d) {
+              setTitle(item, d.title);
+              if (root.getAttribute('data-conversation') === String(id)) {
+                var head = document.getElementById('chat-title');
+                if (head) { head.textContent = d.title; }
+                document.title = d.title + ' · AI Chat';
+              }
+              regroup();
+            }).catch(function (err) { say(err.message, 'danger'); });
+          });
+        } else if (kind === 'pin') {
+          var pinned = item.getAttribute('data-pinned') !== 'true';
+          post('/chat/api/pin', { conversationId: id, pinned: pinned }).then(function () {
+            pin(item, pinned);
+            say(pinned ? 'Pinned to the top.' : 'Unpinned.');
+          }).catch(function (err) { say(err.message, 'danger'); });
+        } else if (kind === 'delete') {
+          window.MatUi.confirm('Delete "' + titleOf(item) + '"? It is gone for good.', { title: 'Delete the chat', ok: 'Delete', danger: true }).then(function (ok) {
+            if (!ok) { return; }
+            post('/chat/api/delete', { conversationId: id }).then(function () {
+              var current = root.getAttribute('data-conversation') === String(id);
+              item.remove();
+              regroup();
+              if (current) { onDeleted(); } else { say('Chat deleted.'); }
+            }).catch(function (err) { say(err.message, 'danger'); });
+          });
+        }
+      });
+    }
+
+    if (search) {
+      search.addEventListener('input', function () { regroup(); });
+      search.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); search.value = ''; regroup(); }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          var first = all().filter(function (i) { return !i.hidden; })[0];
+          if (first) { first.querySelector('a').click(); }
+        }
+      });
+    }
+
+    regroup();
+    return { add: add, find: find, toTop: toTop, regroup: regroup };
+  }
+
+  // The list at the side: beside the conversation on a wide screen (hidden by the person's choice, kept in this browser), a drawer on a narrow one.
+  function chatSide(root) {
+    var narrow = window.matchMedia('(max-width: 900px)');
+    var scrim = root.querySelector('[data-chat-scrim]');
+    var side = root.querySelector('.ai-chat__side');
+    var toggles = $$('[data-chat-side-toggle]', root);
+    var key = 'matai.chat.side';
+    function hiddenWide() { try { return localStorage.getItem(key) === 'hidden'; } catch (err) { return false; } }
+    function shown() { return narrow.matches ? root.classList.contains('ai-chat--side-open') : !root.classList.contains('ai-chat--side-hidden'); }
+    function label() {
+      var open = shown();
+      toggles.forEach(function (t) {
+        t.setAttribute('aria-expanded', open ? 'true' : 'false');
+        t.setAttribute('aria-label', open ? 'Hide the chats' : 'Show the chats');
+        t.title = t.getAttribute('aria-label');
+      });
+    }
+    var main = root.querySelector('.ai-chat__main');
+    function opener() { return root.querySelector('.ai-chat__bar [data-chat-side-toggle]'); }
+    // The drawer is modal while it is open: a dialog, and the conversation behind the scrim is inert (Tab stays in the drawer, nothing behind it is read).
+    function modal(on) {
+      if (on) { side.setAttribute('role', 'dialog'); side.setAttribute('aria-modal', 'true'); } else { side.removeAttribute('role'); side.removeAttribute('aria-modal'); }
+      main.inert = on;
+    }
+    function close(focusBack) {
+      root.classList.remove('ai-chat--side-open');
+      if (scrim) { scrim.hidden = true; }
+      modal(false);
+      label();
+      if (focusBack && opener()) { opener().focus(); }
+    }
+    function open() {
+      root.classList.add('ai-chat--side-open');
+      if (scrim) { scrim.hidden = false; }
+      modal(true);
+      label();
+      var first = side.querySelector('.ai-chat__item.is-active a') || side.querySelector('[data-chat-new]');
+      if (first) { first.focus({ preventScroll: true }); }
+    }
+    toggles.forEach(function (t) {
+      t.addEventListener('click', function () {
+        if (narrow.matches) {
+          if (shown()) { close(true); } else { open(); }
+          return;
+        }
+        var hide = !root.classList.contains('ai-chat--side-hidden');
+        root.classList.toggle('ai-chat--side-hidden', hide);
+        try { localStorage.setItem(key, hide ? 'hidden' : 'shown'); } catch (err) { /* private mode */ }
+        label();
+        // The button that was pressed may be gone with the list: the focus goes to the one that shows it again, or into the list.
+        if (hide) {
+          if (opener()) { opener().focus(); }
+        } else {
+          var search = side.querySelector('[data-chat-search]');
+          if (search) { search.focus({ preventScroll: true }); }
+        }
+      });
+    });
+    if (scrim) { scrim.addEventListener('click', function () { close(false); }); }
+    root.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && narrow.matches && root.classList.contains('ai-chat--side-open') && !document.querySelector('dialog[open]')) { close(true); }
+    });
+    var change = function () { close(false); };
+    if (narrow.addEventListener) { narrow.addEventListener('change', change); }
+    root.classList.toggle('ai-chat--side-hidden', hiddenWide());
+    label();
+  }
+
+  // ------------------------------------------------------------------ AI Chat: the chat of a signed-in person
 
   $$('[data-chat]').forEach(function (root) {
     var log = root.querySelector('.ai-chat__inner');
-    var scroller = root.querySelector('.ai-chat__log');
+    var scroller = root.querySelector('[data-chat-log]');
     var form = root.querySelector('form[data-composer]');
+    var box = form.querySelector('.ai-composer__box');
     var textarea = form.querySelector('textarea');
     var send = form.querySelector('[data-send]');
     var stop = form.querySelector('[data-stop]');
     var model = root.querySelector('[data-model]');
+    var agentPick = root.querySelector('[data-agent]');
     var attach = form.querySelector('[data-attach]');
     var fileInput = form.querySelector('input[type=file]');
     var files = form.querySelector('.ai-composer__files');
-    var title = root.querySelector('.ai-chat__title');
-    var empty = root.querySelector('.ai-chat__empty');
+    var title = document.getElementById('chat-title');
+    var empty = root.querySelector('[data-chat-empty]');
+    var status = root.querySelector('[data-chat-status]');
+    var jump = root.querySelector('[data-chat-jump]');
     var conversationId = root.getAttribute('data-conversation') || null;
+    var agentConversation = root.getAttribute('data-agent-conversation') === 'true';
+    var admin = root.getAttribute('data-admin') === 'true';
+    var touch = window.matchMedia('(pointer: coarse)').matches;
     var images = [];
     var controller = null;
+    var list = chatList(root, function () { location.href = '/Chat'; });
+    chatSide(root);
+    var fit = autoGrow(textarea);
+
+    // ---- scrolling: the conversation follows a streaming answer while the person is at its end; scrolled up, it stays and "Jump to latest" appears
+
+    // Only the person going up stops the following (the wheel, a key, the scroll bar: the position goes back); a growing answer never does, even when a scroll
+    // event arrives after the answer grew again. Back at the end, it follows again.
+    var stick = true;
+    var lastTop = 0;
+    function atEnd() { return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40; }
+    function showJump() { jump.hidden = atEnd(); }
+    function follow() { if (stick) { scroller.scrollTop = scroller.scrollHeight; lastTop = scroller.scrollTop; } showJump(); }
+    function toEnd() { stick = true; follow(); }
+    scroller.addEventListener('scroll', function () {
+      var top = scroller.scrollTop;
+      if (atEnd()) { stick = true; } else if (top < lastTop - 1) { stick = false; }
+      lastTop = top;
+      showJump();
+    }, { passive: true });
+    scroller.addEventListener('wheel', function (e) { if (e.deltaY < 0) { stick = false; } }, { passive: true });
+    // The conversation grows (log) or its view shrinks (the keyboard of a phone, a growing composer: scroller): both keep the end in view while following.
+    if (window.ResizeObserver) { var watch = new ResizeObserver(follow); watch.observe(log); watch.observe(scroller); }
+    jump.addEventListener('click', function () { toEnd(); textarea.focus({ preventScroll: true }); });
 
     function busy(on) {
       send.hidden = on;
       stop.hidden = !on;
-      textarea.disabled = on;
+      status.textContent = on ? 'Answering …' : '';
+      refreshTools();
     }
 
+    function chosenAgent() { return agentPick && agentPick.value ? Number(agentPick.value) : null; }
+
     function updateAttach() {
-      var option = model && model.options[model.selectedIndex];
-      var vision = option && option.getAttribute('data-vision') === 'true';
+      var option = model && !model.hidden && model.options[model.selectedIndex];
+      var vision = !agentConversation && !chosenAgent() && !!option && option.getAttribute('data-vision') === 'true';
       attach.hidden = !vision;
-      if (!vision) { images = []; drawFiles(); }
+      if (!vision && images.length) { images = []; drawFiles(); }
     }
 
     function drawFiles() {
@@ -450,62 +777,107 @@
       });
       if (images.length) {
         var clear = iconButton('x', 'Remove the images');
-        clear.addEventListener('click', function () { images = []; drawFiles(); });
+        clear.addEventListener('click', function () { images = []; drawFiles(); textarea.focus(); });
         files.appendChild(clear);
       }
       files.hidden = images.length === 0;
     }
 
-    function tools(box, last) {
-      var bar = el('div', 'ai-msg__tools');
-      var copy = iconButton('copy', 'Copy the answer');
-      copy.addEventListener('click', function () { copyText(box._raw || '', copy); });
-      bar.appendChild(copy);
-      if (last) {
+    function addImages(picked) {
+      if (attach.hidden) { return false; }
+      var taken = false;
+      Array.prototype.slice.call(picked || []).forEach(function (file) {
+        if (images.length >= 4 || !/^image\/(png|jpeg|gif|webp)$/.test(file.type) || file.size > 4 * 1024 * 1024) { return; }
+        taken = true;
+        var reader = new FileReader();
+        reader.onload = function () { if (images.length < 4) { images.push(String(reader.result)); drawFiles(); } };
+        reader.readAsDataURL(file);
+      });
+      return taken;
+    }
+
+    // ---- the tools of the messages: copy each, Answer again on the last answer, Edit on the last question (not with an agent: its tools may have changed things)
+
+    function bar(m) {
+      var tools = m.querySelector(':scope > .ai-msg__tools');
+      if (!tools) {
+        tools = el('div', 'ai-msg__tools');
+        var copy = iconButton('copy', m.classList.contains('ai-msg--user') ? 'Copy the question' : 'Copy the answer');
+        copy.addEventListener('click', function () { copyText(m._raw || '', copy); });
+        tools.appendChild(copy);
+        m.appendChild(tools);
+      }
+      return tools;
+    }
+
+    function refreshTools() {
+      $$('[data-regenerate], [data-edit]', log).forEach(function (b) { b.remove(); });
+      $$('.ai-msg', log).forEach(function (m) {
+        if (m.querySelector('.ai-edit') || m.classList.contains('is-streaming')) { return; }
+        if (m._raw == null) { var md = m.querySelector('[data-markdown]'); var b = m.querySelector('.ai-msg__body'); m._raw = md ? md._raw : (b ? b.textContent : ''); }
+        if (m._raw) { bar(m); }
+        m.removeAttribute('data-question');
+      });
+      var questions = $$('.ai-msg--user', log);
+      var question = questions[questions.length - 1];
+      if (question) { question.setAttribute('data-question', 'last'); }
+      if (agentConversation || controller) { return; }
+      var lastAnswer = log.lastElementChild;
+      if (lastAnswer && lastAnswer.classList.contains('ai-msg--assistant') && lastAnswer._raw) {
         var again = iconButton('refresh', 'Answer again');
         again.setAttribute('data-regenerate', '');
-        again.addEventListener('click', function () { regenerate(box); });
-        bar.appendChild(again);
+        again.addEventListener('click', function () { regenerate(lastAnswer); });
+        bar(lastAnswer).appendChild(again);
       }
-      box.appendChild(bar);
+      if (question && conversationId && !question.querySelector('.ai-edit')) {
+        var edit = iconButton('edit', 'Edit the question');
+        edit.setAttribute('data-edit', '');
+        edit.addEventListener('click', function () { editQuestion(question); });
+        bar(question).appendChild(edit);
+      }
     }
 
-    function clearRegenerate() {
-      $$('[data-regenerate]', log).forEach(function (b) { b.remove(); });
-    }
-
-    // A new conversation: its address, its title, its row at the top of the list at the side.
+    // A new chat: its address, its title, its row at the top of the list at the side.
     function started(ev) {
       conversationId = String(ev.conversationId);
       root.setAttribute('data-conversation', conversationId);
       history.replaceState(null, '', '/Chat?c=' + conversationId);
       if (title && ev.title) { title.textContent = ev.title; }
-      var list = root.querySelector('.ai-chat__list');
-      if (list) {
-        $$('.ai-chat__conv.is-active', list).forEach(function (a) { a.classList.remove('is-active'); a.removeAttribute('aria-current'); });
-        $$('li.mat-hint', list).forEach(function (li) { li.remove(); });
-        var item = el('li');
-        var link = el('a', 'ai-chat__conv is-active');
-        link.href = '/Chat?c=' + conversationId;
-        link.setAttribute('aria-current', 'page');
-        link.appendChild(el('span', 'ai-chat__conv-title', ev.title || ''));
-        link.appendChild(el('span', 'ai-chat__conv-when', 'just now'));
-        item.appendChild(link);
-        list.insertBefore(item, list.firstChild);
+      if (ev.title) { document.title = ev.title + ' · AI Chat'; }
+      if (list) { list.add(conversationId, ev.title); }
+    }
+
+    function moved() {
+      if (list && conversationId) {
+        var item = list.find(conversationId);
+        if (item) { list.toTop(item); }
       }
     }
 
-    function stream(url, payload, answer) {
-      busy(true);
+    // hooks (edit and resend): started() when the server took the question (its start event), refused(text) when it refused it before it began; without
+    // refused a refusal is drawn in the answer. The live region says how it ended: complete, stopped, or the error.
+    function stream(url, payload, answer, hooks) {
       controller = new AbortController();
+      busy(true);
+      answer.classList.add('is-streaming');
       var body = answer.querySelector('.ai-msg__body');
       body.classList.add('ai-typing');
       var text = '';
       var frame = 0;
-      function draw() { frame = 0; markdown(text, body); answer._raw = text; scrollDown(scroller); }
+      var begun = false;
+      var refused = false;
+      var outcome = '';
+      function draw() { frame = 0; markdown(text, body); answer._raw = text; follow(); }
       function fail(messageText) {
+        outcome = messageText;
+        if (!begun && hooks && hooks.refused) {
+          refused = true;
+          answer.remove();
+          hooks.refused(messageText);
+          return;
+        }
         answer.classList.add('is-error');
-        if (!text) { body.textContent = messageText; } else { answer.appendChild(el('div', 'ai-msg__note', messageText)); }
+        if (!text) { body.textContent = messageText; } else { answer.appendChild(el('div', 'ai-msg__note ai-msg__note--error', messageText)); }
       }
       return fetch(url, {
         method: 'POST', credentials: 'same-origin', signal: controller.signal,
@@ -517,7 +889,9 @@
         }
         return readEvents(response, function (ev) {
           if (ev.type === 'start') {
-            if (!conversationId) { started(ev); }
+            begun = true;
+            if (hooks && hooks.started) { hooks.started(); }
+            if (!conversationId) { started(ev); } else { moved(); }
           } else if (ev.type === 'delta') {
             text += ev.text;
             if (!frame) { frame = requestAnimationFrame(draw); }
@@ -526,49 +900,49 @@
             fail(ev.message);
           } else if (ev.type === 'done') {
             draw();
-            tools(answer, true);
           }
         });
       }).catch(function (err) {
         if (err && err.name === 'AbortError') {
-          answer.appendChild(el('div', 'ai-msg__note', 'Stopped.'));
-          if (text) { tools(answer, true); }
+          if (!begun && hooks && hooks.refused) {
+            fail('Stopped before the server answered: nothing was changed.');
+          } else {
+            outcome = 'Stopped.';
+            answer.appendChild(el('div', 'ai-msg__note', 'Stopped.'));
+          }
         } else {
           fail('The connection broke off. Try again.');
         }
       }).then(function () {
         if (frame) { cancelAnimationFrame(frame); draw(); }
         body.classList.remove('ai-typing');
+        answer.classList.remove('is-streaming');
+        if (!text) { answer._raw = ''; }
         controller = null;
         busy(false);
-        textarea.focus();
+        // A refused edit says why where the person is (role=alert in the field); everything else is said here.
+        status.textContent = refused ? '' : (outcome || (text ? 'The answer is complete.' : ''));
+        follow();
+        if (!touch && !refused) { textarea.focus({ preventScroll: true }); }
       });
     }
 
     // ---- an agent: its turn as events (text, tool, approval, notice), the tool calls drawn like Pages/Chat/_ToolRun and _Approval
-
-    var agentConversation = root.getAttribute('data-agent-conversation') === 'true';
-    var admin = root.getAttribute('data-admin') === 'true';
-
-    function chosenAgent() {
-      var value = model ? model.value : '';
-      return value.indexOf('agent:') === 0 ? Number(value.slice(6)) : null;
-    }
 
     function pill(run) {
       return el('span', 'mat-pill ' + (run.tone || 'mat-pill--plain') + ' ai-tool__state', run.label || run.status);
     }
 
     function drawRun(run) {
-      var box = el('details', 'ai-tool');
-      box.setAttribute('data-run', String(run.id));
+      var card = el('details', 'ai-tool');
+      card.setAttribute('data-run', String(run.id));
       var head = el('summary', 'ai-tool__head');
       head.appendChild(icon(run.icon || 'wrench'));
       head.appendChild(el('span', 'ai-tool__name mat-mono', run.tool));
       if (run.credential) { head.appendChild(el('span', 'ai-tool__where mat-mono', run.credential)); }
       head.appendChild(el('span', 'ai-tool__input mat-mono', run.input || ''));
       head.appendChild(pill(run));
-      box.appendChild(head);
+      card.appendChild(head);
       var body = el('div', 'ai-tool__body');
       if (run.target) { body.appendChild(el('div', 'mat-hint mat-mono', run.target)); }
       if (run.reason) { body.appendChild(el('div', 'mat-hint', run.reason)); }
@@ -579,8 +953,8 @@
         link.href = '/Agents/Run?id=' + run.id;
         body.appendChild(link);
       }
-      box.appendChild(body);
-      return box;
+      card.appendChild(body);
+      return card;
     }
 
     function drawApproval(run, agent) {
@@ -589,9 +963,9 @@
       card.setAttribute('aria-labelledby', 'approval-' + run.id);
       var head = el('div', 'ai-approval__head');
       head.appendChild(icon('shield'));
-      var title = el('h2', 'ai-approval__title', (agent || 'The agent') + ' wants to use ' + run.tool + (run.credential ? ' on ' + run.credential : ''));
-      title.id = 'approval-' + run.id;
-      head.appendChild(title);
+      var heading = el('h2', 'ai-approval__title', (agent || 'The agent') + ' wants to use ' + run.tool + (run.credential ? ' on ' + run.credential : ''));
+      heading.id = 'approval-' + run.id;
+      head.appendChild(heading);
       card.appendChild(head);
       card.appendChild(el('pre', 'ai-output mat-mono', run.input || ''));
       if (run.target) { card.appendChild(el('div', 'mat-hint mat-mono', run.target)); }
@@ -611,17 +985,21 @@
     }
 
     function agentStream(url, payload) {
-      busy(true);
       controller = new AbortController();
+      busy(true);
       var agent = null;
       var thinking = el('div', 'ai-msg__note ai-typing', 'The agent is working …');
       log.appendChild(thinking);
-      function place(node) { log.insertBefore(node, thinking); scrollDown(scroller); }
+      function place(node) { log.insertBefore(node, thinking); follow(); }
       function swap(run, node) {
-        var old = log.querySelector('[data-run="' + run.id + '"]');
+        var old = log.querySelector('[data-run="' + run.id + '"]:not(button)');
         if (old) { old.replaceWith(node); } else { place(node); }
       }
-      function note(text, error) { place(el('div', 'ai-msg__note' + (error ? ' ai-msg__note--error' : ''), text)); }
+      var failed = '';
+      function note(text, error) {
+        if (error) { failed = text; }
+        place(el('div', 'ai-msg__note' + (error ? ' ai-msg__note--error' : ''), text));
+      }
       return fetch(url, {
         method: 'POST', credentials: 'same-origin', signal: controller.signal,
         headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'RequestVerificationToken': antiforgery() },
@@ -633,16 +1011,14 @@
         return readEvents(response, function (ev) {
           if (ev.type === 'start') {
             agent = ev.agent || agent;
-            if (!conversationId && ev.conversationId) { started(ev); }
+            if (!conversationId && ev.conversationId) { started(ev); } else { moved(); }
             if (!agentConversation) {
               agentConversation = true;
               root.setAttribute('data-agent-conversation', 'true');
-              if (model) { model.disabled = true; }
+              if (agentPick) { agentPick.disabled = true; }
             }
           } else if (ev.type === 'text') {
-            var box = message(log, 'assistant', ev.text, agent || 'Agent');
-            place(box);
-            tools(box, false);
+            place(message(log, 'assistant', ev.text, agent || 'Agent'));
           } else if (ev.type === 'tool') {
             swap(ev.run, drawRun(ev.run));
           } else if (ev.type === 'approval') {
@@ -654,13 +1030,18 @@
           }
         });
       }).catch(function (err) {
-        note(err && err.name === 'AbortError' ? 'Stopped. What ran is in the log.' : 'The connection broke off. Look at the conversation again.', !(err && err.name === 'AbortError'));
+        var stopped = !!(err && err.name === 'AbortError');
+        note(stopped ? 'Stopped. What ran is in the log.' : 'The connection broke off. Look at the conversation again.', !stopped);
+        if (stopped) { failed = 'Stopped. What ran is in the log.'; }
       }).then(function () {
         thinking.remove();
         controller = null;
         busy(false);
+        follow();
         var waiting = log.querySelector('.ai-approval [data-decide="approve"]');
-        if (waiting) { waiting.focus(); } else { textarea.focus(); }
+        // The live region says how the turn ended: the error or Stop, a step that waits for the person, or done.
+        status.textContent = failed || (waiting ? 'The agent waits for your approval.' : 'The agent is done.');
+        if (waiting) { waiting.focus(); } else if (!touch) { textarea.focus({ preventScroll: true }); }
       });
     }
 
@@ -672,72 +1053,164 @@
       agentStream('/chat/api/decide', { runId: Number(button.getAttribute('data-run')), approve: button.getAttribute('data-decide') === 'approve' });
     });
 
-    function regenerate(box) {
+    function modelName() { return model ? model.value : null; }
+
+    function regenerate(answerBox) {
       if (!conversationId || controller) { return; }
-      clearRegenerate();
-      box.remove();
-      var answer = message(log, 'assistant', '', model.value);
-      stream('/chat/api/regenerate', { conversationId: Number(conversationId), model: model.value }, answer);
+      answerBox.remove();
+      toEnd();
+      stream('/chat/api/regenerate', { conversationId: Number(conversationId), model: modelName() }, message(log, 'assistant', '', modelName() || 'Answer'));
+    }
+
+    // Edit and resend: the last question becomes a field in its place; Send asks it instead (the answer and what came after it go), Cancel puts it back.
+    function editQuestion(question) {
+      if (controller || question.querySelector('.ai-edit')) { return; }
+      var parts = $$(':scope > *', question);
+      parts.forEach(function (p) { p.hidden = true; });
+      var editor = el('form', 'ai-edit');
+      var field = el('textarea', 'mat-textarea');
+      field.value = question._raw || '';
+      field.setAttribute('aria-label', 'The question');
+      field.maxLength = 32000;
+      var row = el('div', 'mat-btn-row mat-btn-row--plain');
+      var cancel = el('button', 'mat-btn mat-btn--secondary mat-btn--sm', 'Cancel');
+      cancel.type = 'button';
+      var resend = el('button', 'mat-btn mat-btn--primary mat-btn--sm', 'Send');
+      resend.type = 'submit';
+      row.appendChild(cancel);
+      row.appendChild(resend);
+      editor.appendChild(field);
+      editor.appendChild(row);
+      question.appendChild(editor);
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+      function close() { editor.remove(); parts.forEach(function (p) { p.hidden = false; }); refreshTools(); }
+      cancel.addEventListener('click', close);
+      field.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') { e.preventDefault(); close(); }
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) { e.preventDefault(); editor.requestSubmit(); }
+      });
+      editor.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var content = field.value.trim();
+        var hasImages = !!question.querySelector('.ai-msg__images');
+        if ((!content && !hasImages) || controller) { return; }
+        // Nothing changes on the screen until the server took the change: a refusal (a model that reads no images, a model of another role, too long, an old
+        // page) leaves the conversation as it is on the server, and the field stays open with the reason.
+        var before = editor.querySelector('.ai-msg__note--error');
+        if (before) { before.remove(); }
+        $$('textarea, button', editor).forEach(function (c) { c.disabled = true; });
+        var answer = message(log, 'assistant', '', modelName() || 'Answer');
+        answer.hidden = true;
+        stream('/chat/api/edit', { conversationId: Number(conversationId), model: modelName(), content: content }, answer, {
+          started: function () {
+            while (question.nextSibling && question.nextSibling !== answer) { question.parentNode.removeChild(question.nextSibling); }
+            editor.remove();
+            parts.forEach(function (p) { p.hidden = false; });
+            var body = question.querySelector(':scope > .ai-msg__body');
+            if (!body) { body = el('div', 'ai-msg__body'); question.insertBefore(body, question.querySelector(':scope > .ai-msg__tools')); }
+            body.textContent = content;
+            body.hidden = !content;
+            question._raw = content;
+            answer.hidden = false;
+            toEnd();
+          },
+          refused: function (reason) {
+            $$('textarea, button', editor).forEach(function (c) { c.disabled = false; });
+            var why = el('p', 'ai-msg__note ai-msg__note--error', reason);
+            why.setAttribute('role', 'alert');
+            editor.insertBefore(why, editor.lastChild);
+            field.focus();
+          }
+        });
+      });
+      refreshTools();
     }
 
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var content = textarea.value.trim();
-      if ((!content && !images.length) || controller || !model) { return; }
+      var agentId = agentConversation ? null : chosenAgent();
+      if ((!content && !images.length) || controller || (!model && !agentConversation && !agentId)) { return; }
       if (empty) { empty.remove(); empty = null; }
-      clearRegenerate();
-      var question = message(log, 'user', content, 'You');
+      var question = message(log, 'user', content, null);
       if (images.length) {
         var strip = el('div', 'ai-msg__images');
         images.forEach(function (src) { var img = el('img'); img.src = src; img.alt = 'Attached image'; strip.appendChild(img); });
-        question.appendChild(strip);
+        question.insertBefore(strip, question.firstChild);
       }
-      var agentId = agentConversation ? null : chosenAgent();
-      var payload = { conversationId: conversationId ? Number(conversationId) : null, model: agentConversation || agentId ? null : model.value, content: content, images: images };
+      if (!content) { question.querySelector('.ai-msg__body').hidden = true; }
+      var payload = { conversationId: conversationId ? Number(conversationId) : null, model: agentConversation || agentId ? null : modelName(), content: content, images: images };
       if (agentId) { payload.agentId = agentId; }
       textarea.value = '';
-      textarea.style.height = '';
+      fit();
       images = [];
       drawFiles();
-      scrollDown(scroller);
+      toEnd();
       if (agentConversation || agentId) {
         agentStream('/chat/api/send', payload);
         return;
       }
-      var answer = message(log, 'assistant', '', model.value);
-      stream('/chat/api/send', payload, answer);
+      stream('/chat/api/send', payload, message(log, 'assistant', '', modelName()));
     });
 
+    // Enter sends, Shift+Enter is a new line; on a touch screen Enter is a new line and the button sends.
     textarea.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) { e.preventDefault(); form.requestSubmit(); }
     });
     stop.addEventListener('click', function () { if (controller) { controller.abort(); } });
     if (model) { model.addEventListener('change', updateAttach); }
-    attach.addEventListener('click', function () { fileInput.click(); });
-    fileInput.addEventListener('change', function () {
-      Array.prototype.slice.call(fileInput.files || []).slice(0, 4 - images.length).forEach(function (file) {
-        if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type) || file.size > 4 * 1024 * 1024) { return; }
-        var reader = new FileReader();
-        reader.onload = function () { images.push(String(reader.result)); drawFiles(); };
-        reader.readAsDataURL(file);
+    if (agentPick) {
+      agentPick.addEventListener('change', function () {
+        var agent = chosenAgent();
+        if (model) { model.hidden = !!agent; }
+        textarea.placeholder = agent ? 'Tell the agent what to do' : 'Ask anything';
+        var starters = root.querySelector('[data-chat-starters]');
+        if (starters) { starters.hidden = !!agent; }
+        history.replaceState(null, '', agent ? '/Chat?agent=' + agent : '/Chat');
+        updateAttach();
+        textarea.focus();
       });
-      fileInput.value = '';
+    }
+    attach.addEventListener('click', function () { fileInput.click(); });
+    fileInput.addEventListener('change', function () { addImages(fileInput.files); fileInput.value = ''; });
+    textarea.addEventListener('paste', function (e) {
+      var pasted = e.clipboardData && Array.prototype.slice.call(e.clipboardData.files || []);
+      if (pasted && pasted.length && addImages(pasted)) { e.preventDefault(); }
+    });
+    box.addEventListener('dragover', function (e) {
+      if (attach.hidden || !e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') < 0) { return; }
+      e.preventDefault();
+      box.classList.add('ai-composer__box--drop');
+    });
+    box.addEventListener('dragleave', function () { box.classList.remove('ai-composer__box--drop'); });
+    box.addEventListener('drop', function (e) {
+      box.classList.remove('ai-composer__box--drop');
+      if (attach.hidden || !e.dataTransfer) { return; }
+      e.preventDefault();
+      addImages(e.dataTransfer.files);
     });
 
-    // The answers the server drew: tools for each, Regenerate for the last.
-    var answers = $$('.ai-msg--assistant', log);
-    answers.forEach(function (box, n) {
-      var md = box.querySelector('[data-markdown]');
-      box._raw = md ? md._raw : '';
-      tools(box, !agentConversation && n === answers.length - 1 && box === log.lastElementChild);
+    // The starters of an empty chat: a click writes the beginning of the question, the person finishes it.
+    root.addEventListener('click', function (e) {
+      var starter = e.target.closest('[data-starter]');
+      if (!starter) { return; }
+      textarea.value = starter.getAttribute('data-starter');
+      fit();
+      textarea.focus();
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     });
-    autoGrow(textarea);
+
+    // A new chat from anywhere: Ctrl+Shift+O (as in ChatGPT).
+    document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'o' || e.key === 'O')) { e.preventDefault(); location.href = '/Chat'; }
+    });
+
     updateAttach();
     drawFiles();
-    scrollDown(scroller);
-
-    var listToggle = root.querySelector('[data-chat-list]');
-    if (listToggle) { listToggle.addEventListener('click', function () { root.classList.toggle('is-listing'); }); }
+    refreshTools();
+    toEnd();
+    if (!touch && !textarea.disabled) { textarea.focus({ preventScroll: true }); }
   });
 
   // ------------------------------------------------------------------ the chat of a public assistant

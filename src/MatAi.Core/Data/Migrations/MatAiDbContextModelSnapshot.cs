@@ -682,6 +682,9 @@ namespace MatAi.Core.Data.Migrations
                     b.Property<DateTime>("LastMessageUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("PinnedUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(200)

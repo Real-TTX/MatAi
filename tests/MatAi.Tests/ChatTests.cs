@@ -120,4 +120,133 @@ public sealed class ChatTests
         Assert.NotNull(record.UserId);
         Assert.Null(record.ClientId);
     }
+
+    [Fact]
+    public async Task Edit_replaces_the_last_question_and_its_answer_and_keeps_what_came_before()
+    {
+        var tag = AiFactory.Tag();
+        var ok = await _site.ProfileAsync(tag, "openai");
+        await _site.ModelAsync(tag, [(ok, "gpt-test")]);
+        var (browser, token) = await UserAsync();
+        var first = AiFactory.Objects(await (await PostAsync(browser, "/chat/api/send", new JsonObject { ["model"] = tag, ["content"] = "one" }, token)).Content.ReadAsStringAsync());
+        var id = (long)first[0]["conversationId"]!;
+        await PostAsync(browser, "/chat/api/send", new JsonObject { ["conversationId"] = id, ["model"] = tag, ["content"] = "two" }, token);
+
+        var edited = await PostAsync(browser, "/chat/api/edit", new JsonObject { ["conversationId"] = id, ["model"] = tag, ["content"] = "two, changed" }, token);
+
+        var events = AiFactory.Objects(await edited.Content.ReadAsStringAsync());
+        Assert.Equal("echo: two, changed", string.Concat(events.Where(e => (string?)e["type"] == "delta").Select(e => (string?)e["text"])));
+        Assert.Equal("done", (string?)events[^1]["type"]);
+        var userId = await _site.WithScopeAsync(async sp => (await sp.GetRequiredService<MatAi.Core.Data.MatAiDbContext>().Conversations.FindAsync(id))!.UserId);
+        var conversation = await _site.WithScopeAsync(sp => sp.GetRequiredService<ConversationService>().GetAsync(userId, id));
+        Assert.Equal(["one", "echo: one", "two, changed", "echo: two, changed"], conversation!.Messages.Select(m => m.Content).ToList());
+
+        // Only the person's own, never an empty question, never another person's conversation.
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(browser, "/chat/api/edit", new JsonObject { ["conversationId"] = id, ["model"] = tag, ["content"] = " " }, token)).StatusCode);
+        var (other, otherToken) = await UserAsync();
+        Assert.Equal(HttpStatusCode.NotFound, (await PostAsync(other, "/chat/api/edit", new JsonObject { ["conversationId"] = id, ["model"] = tag, ["content"] = "mine?" }, otherToken)).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_list_at_the_side_renames_pins_and_deletes_the_persons_own_chats_only()
+    {
+        var tag = AiFactory.Tag();
+        var ok = await _site.ProfileAsync(tag, "openai");
+        await _site.ModelAsync(tag, [(ok, "gpt-test")]);
+        var (browser, token) = await UserAsync();
+        var older = (long)AiFactory.Objects(await (await PostAsync(browser, "/chat/api/send", new JsonObject { ["model"] = tag, ["content"] = "older" }, token)).Content.ReadAsStringAsync())[0]["conversationId"]!;
+        var newer = (long)AiFactory.Objects(await (await PostAsync(browser, "/chat/api/send", new JsonObject { ["model"] = tag, ["content"] = "newer" }, token)).Content.ReadAsStringAsync())[0]["conversationId"]!;
+        var (other, otherToken) = await UserAsync();
+
+        // Another person changes nothing.
+        Assert.Equal(HttpStatusCode.NotFound, (await PostAsync(other, "/chat/api/rename", new JsonObject { ["conversationId"] = older, ["title"] = "taken" }, otherToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await PostAsync(other, "/chat/api/pin", new JsonObject { ["conversationId"] = older, ["pinned"] = true }, otherToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await PostAsync(other, "/chat/api/delete", new JsonObject { ["conversationId"] = older }, otherToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(browser, "/chat/api/rename", new JsonObject { ["conversationId"] = older, ["title"] = "x" }, null)).StatusCode);
+
+        var renamed = await PostAsync(browser, "/chat/api/rename", new JsonObject { ["conversationId"] = older, ["title"] = "  Kept on top  " }, token);
+        Assert.Equal("Kept on top", (string?)JsonNode.Parse(await renamed.Content.ReadAsStringAsync())!["title"]);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(browser, "/chat/api/rename", new JsonObject { ["conversationId"] = older, ["title"] = " " }, token)).StatusCode);
+        Assert.True((bool)JsonNode.Parse(await (await PostAsync(browser, "/chat/api/pin", new JsonObject { ["conversationId"] = older, ["pinned"] = true }, token)).Content.ReadAsStringAsync())!["pinned"]!);
+
+        // The page draws the pinned one first, marked so, and the newer one after it.
+        var page = await browser.GetStringAsync("/Chat");
+        var pinned = page.IndexOf($"data-conv=\"{older}\"", StringComparison.Ordinal);
+        var other2 = page.IndexOf($"data-conv=\"{newer}\"", StringComparison.Ordinal);
+        Assert.True(pinned > 0 && other2 > pinned, "the pinned chat comes first");
+        // The time of the last message in UTC, marked so: the browser groups the chats by its own day.
+        Assert.Matches($"data-conv=\"{older}\" data-when=\"[0-9T:.-]+Z\"", page);
+        Assert.Matches($"data-conv=\"{older}\"[^>]*data-pinned=\"true\"", page);
+        Assert.Contains("Kept on top", page, StringComparison.Ordinal);
+
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(browser, "/chat/api/pin", new JsonObject { ["conversationId"] = older, ["pinned"] = false }, token)).StatusCode);
+        Assert.DoesNotMatch($"data-conv=\"{older}\"[^>]*data-pinned=\"true\"", await browser.GetStringAsync("/Chat"));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await PostAsync(browser, "/chat/api/delete", new JsonObject { ["conversationId"] = older }, token)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await browser.GetAsync("/Chat?c=" + older)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/Chat?c=" + newer)).StatusCode);
+    }
+
+    [Fact]
+    public async Task AI_Chat_is_an_app_of_its_own_with_the_composer_the_starters_and_its_icon()
+    {
+        var tag = AiFactory.Tag();
+        var ok = await _site.ProfileAsync(tag, "openai");
+        await _site.ModelAsync(tag, [(ok, "gpt-test")]);
+        var (browser, _) = await UserAsync();
+
+        var page = await browser.GetStringAsync("/chat");
+
+        Assert.Contains("data-ai-view=\"chat\"", page, StringComparison.Ordinal);
+        Assert.Contains("<link rel=\"manifest\" href=\"/chat.webmanifest\" />", page, StringComparison.Ordinal);
+        Assert.Contains("href=\"/img/chat.svg\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("class=\"mat-nav\"", page, StringComparison.Ordinal);
+        Assert.Contains("data-starter=", page, StringComparison.Ordinal);
+        Assert.Contains("id=\"chat-composer\"", page, StringComparison.Ordinal);
+        Assert.Contains($"<option value=\"{tag}\"", page, StringComparison.Ordinal);
+        Assert.Contains("__RequestVerificationToken", page, StringComparison.Ordinal);
+        Assert.Equal("application/manifest+json", (await browser.GetAsync("/chat.webmanifest")).Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task While_the_chat_is_switched_off_nothing_of_it_answers_also_not_edit_and_regenerate()
+    {
+        var tag = AiFactory.Tag();
+        var ok = await _site.ProfileAsync(tag, "openai");
+        await _site.ModelAsync(tag, [(ok, "gpt-test")]);
+        var (browser, token) = await UserAsync();
+        var id = (long)AiFactory.Objects(await (await PostAsync(browser, "/chat/api/send", new JsonObject { ["model"] = tag, ["content"] = "before" }, token)).Content.ReadAsStringAsync())[0]["conversationId"]!;
+
+        await SwitchChatAsync(false);
+        try
+        {
+            foreach (var (path, body) in new[]
+            {
+                ("/chat/api/send", new JsonObject { ["conversationId"] = id, ["model"] = tag, ["content"] = "now?" }),
+                ("/chat/api/edit", new JsonObject { ["conversationId"] = id, ["model"] = tag, ["content"] = "changed?" }),
+                ("/chat/api/regenerate", new JsonObject { ["conversationId"] = id }),
+            })
+            {
+                var response = await PostAsync(browser, path, body, token);
+                Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+                Assert.Contains("switched off", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+            }
+
+            var userId = await _site.WithScopeAsync(async sp => (await sp.GetRequiredService<MatAi.Core.Data.MatAiDbContext>().Conversations.FindAsync(id))!.UserId);
+            var conversation = await _site.WithScopeAsync(sp => sp.GetRequiredService<ConversationService>().GetAsync(userId, id));
+            Assert.Equal(["before", "echo: before"], conversation!.Messages.Select(m => m.Content).ToList());
+        }
+        finally
+        {
+            await SwitchChatAsync(true);
+        }
+    }
+
+    private Task SwitchChatAsync(bool on) => _site.WithScopeAsync(async sp =>
+    {
+        var settings = sp.GetRequiredService<MatAi.Core.Configuration.SystemConfigService>();
+        var config = await settings.GetAsync();
+        config.ChatEnabled = on;
+        Assert.Empty(await settings.SaveAsync(config, null));
+    });
 }

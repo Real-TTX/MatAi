@@ -74,4 +74,16 @@ public static partial class Ui
         /// <summary>The accent: a deep orchid (in MatDesign's registry since 2026-11-29); white text on it is 6.3:1. A unit test compares it with <c>matai.css</c>.</summary>
         public const string Accent = "#a21caf";
     }
+
+    /// <summary>
+    /// AI Chat: the chat of MatAi as an app of its own (<c>/Chat</c>), with its own icon on the home screen of MatOS (a launcher of MatAi's <c>/api</c>) and its own
+    /// accent, a violet beside MatAi's orchid. A unit test compares it with <c>matai.css</c>, the icon and its manifest.
+    /// </summary>
+    public static class Chat
+    {
+        public const string Name = "AI Chat";
+        public const string Path = "/Chat";
+        public const string Icon = "/img/chat.svg";
+        public const string Accent = "#7c3aed";
+    }
 }

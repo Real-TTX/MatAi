@@ -68,6 +68,41 @@ public sealed class ConversationService
         return await _db.Conversations.Where(c => c.Id == id && c.UserId == userId).ExecuteUpdateAsync(s => s.SetProperty(c => c.Title, title), ct) > 0;
     }
 
+    /// <summary>Pins the conversation to the top of the person's list, or takes the pin off. False when it is not theirs.</summary>
+    public async Task<bool> PinAsync(long userId, long id, bool pinned, CancellationToken ct = default)
+    {
+        var mine = _db.Conversations.Where(c => c.Id == id && c.UserId == userId && c.AutomationId == null);
+        if (!pinned)
+        {
+            return await mine.ExecuteUpdateAsync(s => s.SetProperty(c => c.PinnedUtc, (DateTime?)null), ct) > 0;
+        }
+
+        // Pinned again, it keeps its place among the pinned ones.
+        DateTime? now = DateTime.UtcNow;
+        return await mine.ExecuteUpdateAsync(s => s.SetProperty(c => c.PinnedUtc, c => c.PinnedUtc ?? now), ct) > 0;
+    }
+
+    /// <summary>The person's last conversations (the newest first, pinned or not), for the widget of the home screen of MatOS.</summary>
+    public Task<List<Conversation>> RecentAsync(long userId, int count, CancellationToken ct = default)
+        => _db.Conversations.AsNoTracking().Where(c => c.UserId == userId && c.AutomationId == null).OrderByDescending(c => c.LastMessageUtc).Take(count).ToListAsync(ct);
+
+    /// <summary>
+    /// Edit and resend: takes away the person's last question and everything after it (the answer, an agent's steps), so that the changed question is asked in its
+    /// place. Returns the question that was taken away, or null when there is none (an empty conversation) or the conversation is not the person's.
+    /// </summary>
+    public async Task<ChatMessage?> RemoveLastQuestionAsync(long userId, long id, CancellationToken ct = default)
+    {
+        var conversation = await GetAsync(userId, id, ct);
+        var question = conversation?.Messages.LastOrDefault(m => m.Role == "user");
+        if (question is null)
+        {
+            return null;
+        }
+
+        await _db.ChatMessages.Where(m => m.ConversationId == id && m.Id >= question.Id).ExecuteDeleteAsync(ct);
+        return question;
+    }
+
     public async Task<bool> SetModelAsync(long userId, long id, string model, CancellationToken ct = default)
         => await _db.Conversations.Where(c => c.Id == id && c.UserId == userId).ExecuteUpdateAsync(s => s.SetProperty(c => c.VirtualModel, model), ct) > 0;
 
