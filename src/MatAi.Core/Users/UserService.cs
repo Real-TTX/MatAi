@@ -57,6 +57,10 @@ public sealed class UserService
 
     public Task<User?> FindAsync(long id, CancellationToken ct = default) => _db.Users.FirstOrDefaultAsync(u => u.Id == id, ct);
 
+    /// <summary>The active person MatIdentity knows by <paramref name="subject"/> (linked at their sign-in through MatIdentity), or null.</summary>
+    public Task<User?> FindByExternalSubjectAsync(string subject, CancellationToken ct = default)
+        => _db.Users.FirstOrDefaultAsync(u => u.ExternalSubject == subject && u.IsActive, ct);
+
     public Task<bool> UsernameExistsAsync(string username, CancellationToken ct = default)
         => _db.Users.AnyAsync(u => u.Username.ToLower() == username.Trim().ToLower(), ct);
 

@@ -1,108 +1,113 @@
 @page
 @model MatAi.Web.Pages.Chat.IndexModel
 @{
-    ViewData["Title"] = Model.Current?.Title ?? "Chat";
-    ViewData["OwnHead"] = true;
-    ViewData["Width"] = "full";
-    ViewData["ActiveHref"] = "/Chat";
-    ViewData["Crumbs"] = Crumbs.Of(("Chat", "/Chat"), (Model.Current?.Title ?? "New conversation", null));
+    Layout = "_ChatApp";
+    ViewData["Title"] = Model.Current?.Title ?? Ui.Chat.Name;
     var current = Model.Current;
-    var vision = !Model.IsAgentConversation && Model.AgentChoice is null && Model.Models.FirstOrDefault(m => m.Name == Model.SelectedModel)?.Vision == true;
+    var agentConversation = Model.IsAgentConversation;
+    var vision = !agentConversation && Model.AgentChoice is null && Model.Models.FirstOrDefault(m => m.Name == Model.SelectedModel)?.Vision == true;
     var agentName = Model.Agent?.Name ?? "Agent";
+    var displayName = User.GetDisplayName();
+    var offerAgents = current is null && Model.Agents.Count > 0;
+    var noModel = Model.Models.Count == 0 && !agentConversation && !offerAgents;
 }
 
 @if (!Model.Enabled)
 {
-    <div class="mat-page mat-page--narrow">
+    <div class="ai-chat-off">
         <div class="mat-empty mat-empty--framed">
             <span class="mat-empty__icon"><icon name="message-square" /></span>
             <div class="mat-empty__title">The chat is switched off</div>
-            <p>An administrator can switch it on in the settings.</p>
+            <p>An administrator can switch it on in the settings of MatAi.</p>
+            @if (User.IsAdmin())
+            {
+                <a class="mat-btn mat-btn--primary" href="/Settings"><icon name="settings" /><span>Settings</span></a>
+            }
         </div>
     </div>
 }
 else
 {
-    <div class="ai-chat" data-chat data-conversation="@current?.Id" data-agent-conversation="@(Model.IsAgentConversation ? "true" : null)" data-admin="@(User.IsAdmin() ? "true" : null)">
-        <aside class="ai-chat__side" aria-label="Conversations">
+    <div class="ai-chat" data-chat data-conversation="@current?.Id" data-agent-conversation="@(agentConversation ? "true" : null)" data-admin="@(User.IsAdmin() ? "true" : null)">
+        @* The past chats: grouped by day in the browser's time by the script (Pinned, Today, Yesterday, Previous 7 days, Previous 30 days, then by month). *@
+        <aside class="ai-chat__side" id="chat-side" aria-label="Chats">
             <div class="ai-chat__side-head">
-                <a class="mat-btn mat-btn--primary mat-btn--block" href="/Chat"><icon name="plus" /><span>New conversation</span></a>
+                <a class="ai-chat__brand" href="@Ui.Chat.Path">
+                    <img class="ai-chat__brand-icon" src="@Ui.Chat.Icon" alt="" width="128" height="128" />
+                    <span>@Ui.Chat.Name</span>
+                </a>
+                <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-chat-side-toggle aria-controls="chat-side" aria-label="Hide the chats" title="Hide the chats"><icon name="sidebar" /></button>
             </div>
-            <ul class="ai-chat__list">
-                @foreach (var c in Model.Conversations)
-                {
-                    <li>
-                        <a class="ai-chat__conv @(c.Id == current?.Id ? "is-active" : "")" href="/Chat?c=@c.Id" aria-current="@(c.Id == current?.Id ? "page" : null)">
-                            <span class="ai-chat__conv-title">@c.Title</span>
-                            <span class="ai-chat__conv-when">@Format.Ago(c.LastMessageUtc)</span>
-                        </a>
-                    </li>
-                }
+            <div class="ai-chat__side-tools">
+                <a class="mat-btn mat-btn--secondary mat-btn--block ai-chat__new" href="@Ui.Chat.Path" data-chat-new><icon name="edit" /><span>New chat</span></a>
+                <div class="mat-input-icon">
+                    <icon name="search" />
+                    <input class="mat-input mat-input--sm" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" enterkeyhint="search" data-chat-search />
+                </div>
+            </div>
+            <nav class="ai-chat__list" aria-label="Past chats">
+                <ul class="ai-chat__items" data-chat-items>
+                    @foreach (var c in Model.Conversations)
+                    {
+                        var active = c.Id == current?.Id;
+                        <li class="ai-chat__item @(active ? "is-active" : "")" data-conv="@c.Id" data-when="@DateTime.SpecifyKind(c.LastMessageUtc, DateTimeKind.Utc).ToString("o")" data-pinned="@(c.PinnedUtc is null ? null : "true")">
+                            <a class="ai-chat__conv" href="@Ui.Chat.Path?c=@c.Id" aria-current="@(active ? "page" : null)">
+                                @if (c.AgentId is not null) { <icon name="wrench" /> }
+                                <span class="ai-chat__conv-title">@c.Title</span>
+                            </a>
+                            <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm ai-chat__more" data-chat-more data-menu-toggle="chat-item-menu" aria-haspopup="menu" aria-expanded="false" aria-label="More for @c.Title"><icon name="more-horizontal" /></button>
+                        </li>
+                    }
+                </ul>
+                <p class="mat-hint ai-chat__none" data-chat-none hidden>No chat matches.</p>
                 @if (Model.Conversations.Count == 0)
                 {
-                    <li class="mat-hint">Your conversations appear here.</li>
+                    <p class="mat-hint ai-chat__none" data-chat-first>Your chats appear here.</p>
                 }
-            </ul>
-        </aside>
-
-        <section class="ai-chat__main">
-            <div class="ai-chat__bar">
-                <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon ai-chat__list-toggle" data-chat-list aria-label="Conversations"><icon name="list" /></button>
-                <h1 class="ai-chat__title">@(current?.Title ?? "New conversation")</h1>
-                @if (Model.IsAgentConversation)
-                {
-                    <select class="mat-select mat-select--sm" data-model aria-label="Agent" disabled>
-                        <option value="agent:@current!.AgentId" selected>@(Model.Agent is null ? "Agent (deleted)" : "Agent " + Model.Agent.Name)</option>
-                    </select>
-                }
-                else if (Model.Models.Count > 0 || (current is null && Model.Agents.Count > 0))
-                {
-                    <select class="mat-select mat-select--sm" data-model aria-label="@(current is null && Model.Agents.Count > 0 ? "Model or agent" : "Model")">
-                        @if (current is null && Model.Agents.Count > 0)
-                        {
-                            <optgroup label="Models">
-                                @foreach (var m in Model.Models)
-                                {
-                                    <option value="@m.Name" data-vision="@(m.Vision ? "true" : "false")" selected="@(Model.AgentChoice is null && m.Name == Model.SelectedModel)">@m.Name</option>
-                                }
-                            </optgroup>
-                            <optgroup label="Agents">
-                                @foreach (var a in Model.Agents)
-                                {
-                                    <option value="agent:@a.Id" data-vision="false" selected="@(a.Id == Model.AgentChoice)">@a.Name</option>
-                                }
-                            </optgroup>
-                        }
-                        else
-                        {
-                            @foreach (var m in Model.Models)
-                            {
-                                <option value="@m.Name" data-vision="@(m.Vision ? "true" : "false")" selected="@(m.Name == Model.SelectedModel)">@m.Name</option>
-                            }
-                        }
-                    </select>
-                }
-                @if (current is not null)
-                {
-                    <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-dialog-open="rename-dialog" aria-haspopup="dialog" aria-label="Rename" title="Rename"><icon name="edit" /></button>
-                    <form method="post" asp-page-handler="Delete" asp-route-c="@current.Id" data-confirm="Delete this conversation? It is gone for good." data-confirm-ok="Delete" data-confirm-danger>
-                        <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" aria-label="Delete" title="Delete"><icon name="trash" /></button>
-                    </form>
-                }
+            </nav>
+            <div class="ai-chat__side-foot">
+                <button type="button" class="mat-user" data-menu-toggle="chat-user-menu" data-menu-place="top" aria-haspopup="menu" aria-expanded="false">
+                    <span class="mat-avatar" aria-hidden="true">@Ui.Initials(displayName)</span>
+                    <span class="mat-user__text">
+                        <span class="mat-user__name">@displayName</span>
+                        <span class="mat-user__role">@(User.IsAdmin() ? "Administrator" : "User")</span>
+                    </span>
+                    @Ui.Icon("chevron-up", "mat-user__chev")
+                </button>
+                <button type="button" class="mat-theme" data-theme-toggle data-theme-save-url="/account/theme" data-theme-state="system" aria-label="Theme: System. Click for Light." title="Theme: System. Click for Light.">
+                    <svg class="mat-icon" data-theme-icon="system" aria-hidden="true" focusable="false"><use href="#mat-i-monitor"></use></svg>
+                    <svg class="mat-icon" data-theme-icon="light" aria-hidden="true" focusable="false"><use href="#mat-i-sun"></use></svg>
+                    <svg class="mat-icon" data-theme-icon="dark" aria-hidden="true" focusable="false"><use href="#mat-i-moon"></use></svg>
+                </button>
             </div>
+        </aside>
+        <div class="ai-chat__scrim" data-chat-scrim hidden></div>
 
-            <div class="ai-chat__log" aria-live="polite">
+        <section class="ai-chat__main" aria-labelledby="chat-title">
+            <header class="ai-chat__bar">
+                <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon ai-chat__open" data-chat-side-toggle aria-controls="chat-side" aria-label="Show the chats" title="Show the chats"><icon name="sidebar" /></button>
+                <h1 class="ai-chat__title" id="chat-title">@(current?.Title ?? "New chat")</h1>
+                @if (agentConversation)
+                {
+                    <span class="mat-pill mat-pill--plain ai-chat__agent"><icon name="wrench" /><span>@(Model.Agent is null ? "Agent (deleted)" : Model.Agent.Name)</span></span>
+                }
+                <a class="mat-btn mat-btn--ghost mat-btn--icon ai-chat__open" href="@Ui.Chat.Path" aria-label="New chat" title="New chat"><icon name="edit" /></a>
+            </header>
+
+            <div class="ai-chat__log" data-chat-log tabindex="-1">
                 <div class="ai-chat__inner">
                     @if (current is null || current.Messages.Count == 0)
                     {
-                        <div class="ai-chat__empty">
-                            @Ui.Logo("lg")
-                            @if (Model.IsAgentConversation || Model.AgentChoice is not null)
+                        <div class="ai-chat__empty" data-chat-empty>
+                            <img class="ai-chat__empty-icon" src="@Ui.Chat.Icon" alt="" width="128" height="128" />
+                            @if (agentConversation || Model.AgentChoice is not null)
                             {
-                                <p>Tell the agent what to do. Its tools run on real servers: what changes something waits here for you to approve it.</p>
+                                <h2 class="ai-chat__hello">What should the agent do?</h2>
+                                <p>Its tools run on real servers: what changes something waits here for you to approve it.</p>
                             }
-                            else if (Model.Models.Count == 0)
+                            else if (noModel)
                             {
+                                <h2 class="ai-chat__hello">No model yet</h2>
                                 @if (User.IsAdmin())
                                 {
                                     <p>There is no model for the chat yet. Give a virtual model a route under <a href="/Models">Virtual models</a>, or route them all on the page of a <a href="/Profiles">profile</a>.</p>
@@ -114,7 +119,13 @@ else
                             }
                             else
                             {
-                                <p>Ask anything. The answer streams in as it is written; Stop ends it, the arrow asks again.</p>
+                                <h2 class="ai-chat__hello">What can I help with?</h2>
+                                <div class="ai-starters" data-chat-starters>
+                                    @foreach (var s in IndexModel.Starters)
+                                    {
+                                        <button type="button" class="ai-starter" data-starter="@s.Prompt"><icon name="@s.Icon" /><span>@s.Title</span></button>
+                                    }
+                                </div>
                             }
                         </div>
                     }
@@ -125,15 +136,14 @@ else
                             if (m.Role == "user")
                             {
                                 var images = MatAi.Core.Chat.ConversationService.ImagesOf(m);
-                                <div class="ai-msg ai-msg--user">
-                                    <div class="ai-msg__who">You</div>
-                                    @if (!string.IsNullOrEmpty(m.Content)) { <div class="ai-msg__body">@m.Content</div> }
+                                <div class="ai-msg ai-msg--user" data-question="@(m.Id == Model.LastQuestionId ? "last" : null)">
                                     @if (images.Count > 0)
                                     {
                                         <div class="ai-msg__images">
                                             @foreach (var src in images) { <img src="@src" alt="Attached image" /> }
                                         </div>
                                     }
+                                    @if (!string.IsNullOrEmpty(m.Content)) { <div class="ai-msg__body">@m.Content</div> }
                                 </div>
                             }
                             else if (m.Role == "tool")
@@ -150,7 +160,7 @@ else
                             else
                             {
                                 <div class="ai-msg ai-msg--assistant">
-                                    <div class="ai-msg__who">@(Model.IsAgentConversation ? agentName : m.VirtualModel ?? "Answer")</div>
+                                    <div class="ai-msg__who">@(agentConversation ? agentName : m.VirtualModel ?? "Answer")</div>
                                     <div class="ai-msg__body" data-markdown>@m.Content</div>
                                     @if (m.Incomplete) { <div class="ai-msg__note">Stopped before the end.</div> }
                                 </div>
@@ -165,43 +175,51 @@ else
                 </div>
             </div>
 
-            <form method="post" class="ai-composer" data-composer>
-                <div class="ai-composer__inner">
+            <div class="ai-chat__jump-row">
+                <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm ai-chat__jump" data-chat-jump hidden><icon name="arrow-down" /><span>Jump to latest</span></button>
+            </div>
+            <div class="mat-sr-only" aria-live="polite" data-chat-status></div>
+
+            <form method="post" class="ai-composer" id="chat-composer" data-composer>
+                <div class="ai-composer__box">
                     <div class="ai-composer__files" hidden></div>
-                    <div class="ai-composer__row">
-                        <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon" data-attach aria-label="Attach images" title="Attach images" hidden="@(!vision)"><icon name="paperclip" /></button>
+                    <textarea class="ai-composer__text" rows="1" placeholder="@(agentConversation || Model.AgentChoice is not null ? "Tell the agent what to do" : "Ask anything")" aria-label="Message" maxlength="32000" enterkeyhint="send" disabled="@noModel"></textarea>
+                    <div class="ai-composer__tools">
+                        <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-attach aria-label="Attach images" title="Attach images (or paste them)" hidden="@(!vision)"><icon name="paperclip" /></button>
                         <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden aria-label="Images" />
-                        <textarea class="mat-input" rows="1" placeholder="Write a message" aria-label="Message" maxlength="32000" disabled="@(Model.Models.Count == 0)"></textarea>
-                        <button type="submit" class="mat-btn mat-btn--primary mat-btn--icon" data-send aria-label="Send" title="Send (Enter)"><icon name="arrow-up" /></button>
-                        <button type="button" class="mat-btn mat-btn--secondary mat-btn--icon" data-stop aria-label="Stop" title="Stop" hidden><icon name="stop" /></button>
+                        @if (offerAgents)
+                        {
+                            <select class="mat-select mat-select--sm ai-composer__pick" data-agent aria-label="Assistant" title="Assistant: a plain chat or one of your agents">
+                                <option value="">Chat</option>
+                                @foreach (var a in Model.Agents)
+                                {
+                                    <option value="@a.Id" selected="@(a.Id == Model.AgentChoice)">@a.Name</option>
+                                }
+                            </select>
+                        }
+                        @if (!agentConversation && Model.Models.Count > 0)
+                        {
+                            <select class="mat-select mat-select--sm ai-composer__pick" data-model aria-label="Model" title="Model" hidden="@(Model.AgentChoice is not null)">
+                                @foreach (var m in Model.Models)
+                                {
+                                    <option value="@m.Name" data-vision="@(m.Vision ? "true" : "false")" selected="@(m.Name == Model.SelectedModel)">@m.Name</option>
+                                }
+                            </select>
+                        }
+                        <span class="ai-composer__spacer"></span>
+                        <button type="submit" class="mat-btn mat-btn--primary mat-btn--icon ai-composer__send" data-send aria-label="Send" title="Send (Enter)" disabled="@noModel"><icon name="arrow-up" /></button>
+                        <button type="button" class="mat-btn mat-btn--secondary mat-btn--icon ai-composer__send" data-stop aria-label="Stop" title="Stop" hidden><icon name="stop" /></button>
                     </div>
-                    <span class="ai-composer__hint">Enter sends, Shift+Enter is a new line. Answers can be wrong: check what matters.</span>
                 </div>
+                <p class="ai-composer__hint">Answers can be wrong: check what matters. <span class="ai-composer__keys">Enter sends, Shift+Enter is a new line.</span></p>
             </form>
         </section>
     </div>
 
-    @if (current is not null)
-    {
-        <dialog class="mat-dialog mat-dialog--sm" id="rename-dialog" aria-labelledby="rename-title">
-            <form method="post" asp-page-handler="Rename" asp-route-c="@current.Id" class="mat-dialog__form mat-form" novalidate>
-                <div class="mat-dialog__head">
-                    <icon name="edit" />
-                    <h2 class="mat-dialog__title" id="rename-title">Rename</h2>
-                    <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-dialog__close" data-dialog-close aria-label="Close"><icon name="x" /></button>
-                </div>
-                <div class="mat-dialog__body">
-                    <mat-field label="Title" for-id="rename-input" required="true">
-                        <input id="rename-input" name="title" class="mat-input" value="@current.Title" required maxlength="200" data-msg-required="Please enter a title." />
-                    </mat-field>
-                </div>
-                <div class="mat-dialog__foot">
-                    <div class="mat-btn-row mat-btn-row--plain">
-                        <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
-                        <button type="button" class="mat-btn mat-btn--secondary" data-dialog-close>Cancel</button>
-                    </div>
-                </div>
-            </form>
-        </dialog>
-    }
+    <div class="mat-menu" id="chat-item-menu" role="menu" aria-label="Chat" hidden>
+        <button type="button" class="mat-menu__item" role="menuitem" data-chat-action="rename"><icon name="edit" /><span>Rename</span></button>
+        <button type="button" class="mat-menu__item" role="menuitem" data-chat-action="pin"><icon name="pin" /><span data-chat-pin-label>Pin</span></button>
+        <div class="mat-menu__sep" role="separator"></div>
+        <button type="button" class="mat-menu__item mat-menu__item--danger" role="menuitem" data-chat-action="delete"><icon name="trash" /><span>Delete</span></button>
+    </div>
 }

@@ -1,19 +1,24 @@
 @model string
 @*
     The <head> of every page: the toolkit (the boot script applies the saved theme before the first paint, so the page does not flash in the wrong colours),
-    the few styles of this app (ai-*, and its accent) and the details of an installable app (manifest, icons, colour of the browser bar).
+    the few styles of this app (ai-*, and its accent) and the details of an installable app (manifest, icons, colour of the browser bar). AI Chat is an app of its own
+    (Pages/Shared/_ChatApp): its layout sets ViewData["HeadApp"] to "chat", so it is installed as AI Chat with its own icon and colour.
 *@
+@{
+    var chat = ViewData["HeadApp"] as string == "chat";
+    var appName = chat ? Ui.Chat.Name : Ui.App.Name;
+}
 <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="@Ui.App.Accent" />
+    <meta name="theme-color" content="@(chat ? Ui.Chat.Accent : Ui.App.Accent)" />
     <title>@Model</title>
-    <link rel="icon" href="~/img/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="@(chat ? Ui.Chat.Icon : "/img/favicon.svg")" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="~/img/apple-touch-icon.png" />
-    <link rel="manifest" href="~/manifest.webmanifest" />
-    <meta name="application-name" content="MatAi" />
-    <meta name="apple-mobile-web-app-title" content="MatAi" />
+    <link rel="manifest" href="@(chat ? "/chat.webmanifest" : "/manifest.webmanifest")" />
+    <meta name="application-name" content="@appName" />
+    <meta name="apple-mobile-web-app-title" content="@appName" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />

@@ -7,6 +7,7 @@ using MatAi.Core.Configuration;
 using MatAi.Core.Data;
 using MatAi.Core.Entities;
 using MatAi.Core.Gateway;
+using MatAi.Core.Users;
 using MatAi.Web.Support;
 using MatPlatform;
 
@@ -26,8 +27,12 @@ public sealed class AiPlatform(
     SystemConfigService config,
     DatabaseService database,
     ActivityService activity,
-    VirtualModelService models) : IMatPlatformState, IMatPlatformConfiguration, IMatPlatformActions, IMatPlatformHealth
+    VirtualModelService models,
+    UserService users) : IMatPlatformState, IMatPlatformConfiguration, IMatPlatformActions, IMatPlatformHealth, IMatPlatformWidgets
 {
+    /// <summary>The widget of the home screen with the person's last chats (a <c>list</c>).</summary>
+    public const string RecentChatsWidget = "recentChats";
+
     public static void Describe(MatPlatformBuilder o)
     {
         var T = o.T;
@@ -37,7 +42,7 @@ public sealed class AiPlatform(
         o.Page("overview", T("Übersicht", "Overview"), "dashboard",
             MatSection.Tiles("requests24h", "tokensMonth", "costMonth", "failingProfiles"),
             new MatSection("tiles", ["clients", "conversations", "assistants"], T("Nutzung", "In use")),
-            MatSection.Actions("open", "profilesPage", "modelsPage", "usagePage", "chatPage", "testProfiles"));
+            MatSection.Actions("open", "chatPage", "profilesPage", "modelsPage", "usagePage", "testProfiles"));
         o.Page("settings", T("Einstellungen", "Settings"), "settings",
             MatSection.Form(T("Allgemein", "General"), "instanceName", "publicUrl", "defaultChatModel"),
             MatSection.Form(T("Funktionen", "Features"), "chatEnabled", "assistantsEnabled"),
@@ -84,8 +89,22 @@ public sealed class AiPlatform(
         o.LinkAction("profilesPage", T("Profile", "Profiles"), "plug", "/Profiles");
         o.LinkAction("modelsPage", T("Virtuelle Modelle", "Virtual models"), "layers", "/Models");
         o.LinkAction("usagePage", T("Nutzung", "Usage"), "bar-chart", "/Usage");
-        o.LinkAction("chatPage", "Chat", "message-square", "/Chat");
+        o.LinkAction("chatPage", Ui.Chat.Name, "message-square", Ui.Chat.Path);
         o.PostAction("testProfiles", T("Alle Profile testen", "Test all profiles"), "refresh");
+
+        // The home screen of MatOS (contract 2, contributes): two icons instead of MatAi's one. AI Chat, the chat as an app of its own with its own picture and
+        // accent, for everyone who may use MatAi; MatAi itself, the gateway, for its administrators. A shell that knows the person's role reads roles, one that does
+        // not reads audience. The person's last chats are a list widget for the person who looks (MatOS shows it once it asks an app on a person's behalf).
+        o.Launcher("chat", Ui.Chat.Name, Ui.Chat.Icon, Ui.Chat.Path, accent: Ui.Chat.Accent);
+        o.QuickAction("chat", T("Neuer Chat", "New chat"), "edit", Ui.Chat.Path);
+        o.Launcher("matai", Ui.App.Name, "/img/logo.svg", "/", audience: MatAudience.Admin, accent: Ui.App.Accent, roles: ["admin"]);
+        o.QuickAction("matai", T("Virtuelle Modelle", "Virtual models"), "layers", "/Models");
+        o.QuickAction("matai", T("Nutzung", "Usage"), "bar-chart", "/Usage");
+        o.QuickAction("matai", T("Agenten", "Agents"), "wrench", "/Agents");
+        o.Widget(new MatWidget(RecentChatsWidget, T("Letzte Chats", "Recent chats"), MatWidgetKinds.List, "medium")
+        {
+            Icon = "message-square", Url = Ui.Chat.Path, Audience = MatAudience.Person,
+        });
 
         o.Role("admin", T("Administrator", "Administrator"));
         o.Role("user", T("Benutzer (Chat)", "User (chat)"));
@@ -96,6 +115,32 @@ public sealed class AiPlatform(
         o.Consumes(MatCapabilities.IdentityOidc, optional: true);
         // The reports of the automations by mail (MATSMTP_*): without it they are only on the run's page.
         o.Consumes(MatCapabilities.MailSmtp, optional: true);
+    }
+
+    /// <summary>
+    /// The person's last chats (newest first) for the widget <see cref="RecentChatsWidget"/>: only for a person's own token of MatIdentity, whose subject names a person
+    /// of MatAi; a machine (the key of the platform, a client's own token) gets an empty list, never anyone's chats.
+    /// </summary>
+    public async Task<IReadOnlyList<MatWidgetItem>?> GetWidgetAsync(string id, MatPlatformCall call, CancellationToken ct)
+    {
+        if (id != RecentChatsWidget)
+        {
+            return null;
+        }
+
+        if (MatApiAccess.IsMachine(call.Http) || await users.FindByExternalSubjectAsync(call.Caller, ct) is not { } person)
+        {
+            return [];
+        }
+
+        return (await conversations.RecentAsync(person.Id, 8, ct))
+            .Select(c => new MatWidgetItem(c.Title)
+            {
+                Icon = c.AgentId is null ? "message-square" : "wrench",
+                Url = $"{Ui.Chat.Path}?c={c.Id}",
+                Time = new DateTimeOffset(DateTime.SpecifyKind(c.LastMessageUtc, DateTimeKind.Utc)),
+            })
+            .ToList();
     }
 
     public async Task<IReadOnlyList<MatHealthCheck>> CheckHealthAsync(MatPlatformCall call, CancellationToken ct)

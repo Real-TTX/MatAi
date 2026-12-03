@@ -20,7 +20,10 @@
 // Without Docker (a `dotnet run` of the site on its own port and the stub started with node): MATAI_E2E_STUB_URL=http://127.0.0.1:<stub port> is where both
 // MatAi and this check reach the stub (the profile is then OpenAI-compatible at that address, the ChatGPT sign-in is confirmed over HTTP); start the site with
 // MatAi__ChatGpt__Issuer=<that address> and MatAi__ChatGpt__BackendBase=<that address>/backend-api/codex, and run with MATAI_E2E_SSHD=off MATAI_E2E_MAIL=off.
+// With MAT_FRAME_ANCESTORS=<that address> too, AI Chat is checked in a frame of the stub's origin, as in the window of MatOS's home screen (chat.js).
+// AI Chat (/Chat) has its own check: chat.js. MATAI_E2E_SHOTS=<folder> keeps pictures.
 const { chromium } = require('playwright-core');
+const checkChat = require('./chat');
 const { execFileSync } = require('child_process');
 
 const base = (process.argv[2] || 'http://localhost:2310').replace(/\/$/, '');
@@ -97,12 +100,17 @@ async function idOf(page, list, text) {
 // Removes what this check makes (also what a run that stopped halfway left): the conversations of the check, then every policy, client, virtual model and profile
 // whose name or id starts with "e2e", each through its page.
 async function sweep(page) {
-  for (;;) {
-    await page.goto(base + '/Chat');
-    const link = page.locator('a[href*="/Chat?c="]', { hasText: /Hello from the browser check|run: uptime/ }).first();
-    if (!(await link.count())) { break; }
-    await page.goto(new URL(await link.getAttribute('href'), base).href);
-    await confirmed(page, 'form[action*="handler=Delete"] button');
+  // The chats of the check (by their first question or the name it gave them), through the chat's own API with the token of the page.
+  await page.goto(base + '/Chat');
+  const chats = await page.$$eval('li[data-conv]', items => items
+    .filter(li => /Hello from the browser check|run: uptime|Renamed e2e|Throwaway e2e/.test(li.textContent))
+    .map(li => Number(li.getAttribute('data-conv'))));
+  for (const id of chats) {
+    await page.evaluate(conversationId => fetch('/chat/api/delete', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', RequestVerificationToken: document.querySelector('input[name="__RequestVerificationToken"]').value },
+      body: JSON.stringify({ conversationId }),
+    }), id);
   }
   for (const list of ['Automations', 'Agents', 'Credentials', 'Policies', 'Clients', 'Models', 'Profiles']) {
     for (let i = 0; i < 20; i++) {
@@ -122,7 +130,7 @@ async function layoutOk(page, label) {
 
 (async () => {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
-  const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await ctx.newPage();
   page.on('pageerror', e => problems.push('JS: ' + e.message));
   page.on('console', m => { if (m.type() === 'error') { problems.push('console: ' + m.text()); } });
@@ -250,17 +258,7 @@ async function layoutOk(page, label) {
   await page.goto(base + '/Connections');
   expect((await page.locator('main').innerText()).includes(`Bound ${tag}`), 'the Connections page lists the bound app');
 
-  console.log('the chat: a streamed answer');
-  await page.goto(base + '/Chat');
-  const picker = page.locator('.ai-chat__bar select');
-  if (await picker.count()) { await picker.selectOption(`${tag}-chat`); }
-  await page.fill('.ai-composer textarea', 'Hello from the browser check');
-  await page.click('[data-send]');
-  await page.locator('.ai-msg--assistant .ai-msg__body', { hasText: 'test server' }).last().waitFor({ timeout: 15000 });
-  // While it streams the text is plain; at its end the answer is drawn from Markdown (elements with text, never HTML).
-  const strong = await page.locator('.ai-msg--assistant strong', { hasText: 'No real model' }).last().waitFor({ timeout: 15000 }).then(() => true, () => false);
-  expect(strong, 'the answer is drawn from Markdown once it is complete');
-  await page.waitForLoadState('networkidle');
+  const chatPage = await checkChat({ base, page, browser, cookies, tag, expect, layoutOk, stubUrl, shots: process.env.MATAI_E2E_SHOTS });
 
   const agentPages = [];
   if (sshd !== 'off') {
@@ -511,7 +509,7 @@ async function layoutOk(page, label) {
     const said = (await viaAccount.json()).choices?.[0]?.message?.content || '';
     expect(viaAccount.status() === 200 && said === 'ChatGPT stub: ping', `/v1 answers through the ChatGPT account (${viaAccount.status()}: ${said})`);
     await page.goto(base + '/Chat');
-    const chatPick = page.locator('.ai-chat__bar select');
+    const chatPick = page.locator('#chat-composer [data-model]');
     expect(await chatPick.locator(`option[value="${tag}-gpt"]`).count() === 1, 'the chat offers the model');
     await chatPick.selectOption(`${tag}-gpt`);
     await page.fill('.ai-composer textarea', 'Hello from the browser check via ChatGPT');
@@ -524,7 +522,7 @@ async function layoutOk(page, label) {
   }
 
   console.log('every page: light, dark, phone');
-  const pages = [...agentPages, ...chatgptPages, '/', '/Chat', '/Profiles', `/Profiles/Edit?id=${profileId}`, '/Models', `/Models/Edit?id=${localModelId}`, '/Models/Edit', '/Agents/Edit',
+  const pages = [...agentPages, ...chatgptPages, '/', '/Chat', chatPage, '/Profiles', `/Profiles/Edit?id=${profileId}`, '/Models', `/Models/Edit?id=${localModelId}`, '/Models/Edit', '/Agents/Edit',
     '/Assistants/Edit', '/Policies/Edit', '/Policies', policyHref, '/Clients', '/Clients/Edit',
     '/Usage', '/Usage?by=model', '/Prices', '/Assistants', '/Users', '/Activity', '/Connections', '/Settings', '/Account/Profile', '/Account/Security'];
   for (const [label, options] of views) {

@@ -24,7 +24,7 @@ MatDesign's AppRegistry, the compose files of the repositories and `docker ps`).
 The look and the controls are **MatUi**, the toolkit of [MatDesign](https://github.com/Real-TTX/MatDesign) (a copy in `wwwroot/matui`, rule CODE-03). The accent is
 `#a21caf` (a deep orchid; white text 6.3:1, the dark theme's dark text 5.3:1; close to MatDrive's purple, kept on purpose). MatAi is in MatDesign's `AppRegistry` and
 `matui.apps.css` since 2026-11-29 (Real-TTX/MatDesign#3); until this copy of the toolkit has it, the accent is also set in `css/matai.css` (`[data-app="matai"]`),
-the only literal colour of that file: drop the line with the next `update-matui.ps1`. The look is `airy` (`data-look="airy"` on `<html>` in every layout, MatDesign rule COLOR-12).
+drop the line with the next `update-matui.ps1`. AI Chat has its own accent `#7c3aed` (`[data-ai-view="chat"]`, `Ui.Chat`, `img/chat.svg`, `chat.webmanifest`); the two accents are the only literal colours of that file. The look is `airy` (`data-look="airy"` on `<html>` in every layout, MatDesign rule COLOR-12).
 
 ## Build / run / test
 
@@ -33,7 +33,7 @@ the only literal colour of that file: drop the line with the next `update-matui.
   parameters, caps, limits, errors, `RateCounterTests`, `AdapterTests`: the translation to Anthropic and Gemini and back, SSE, `RulesTests`: assistants, conversations,
   settings, passwords, `WebUiTests`: the rules of the pages) and the whole site in memory (`AiFactory`, a `WebApplicationFactory` on its own temp data folder,
   Development, engine key `engine-key-…`, platform key `platform-key-…`): `GatewayApiTests`, `LimitTests`, `EngineApiTests` (+ without a key, + `MATAI_ADMIN_PASSWORD`),
-  `PlatformApiTests`, `PagesTests`, `ChatTests`, `AssistantTests`, `RoutingRulesTests` + `RoutingApiTests` (policies, tags, the order of the instructions, the bindings of
+  `PlatformApiTests` (also the launchers AI Chat and MatAi and the widget of the last chats), `PagesTests`, `ChatTests` (also edit and resend, rename, pin and delete, the page of AI Chat), `AssistantTests`, `RoutingRulesTests` + `RoutingApiTests` (policies, tags, the order of the instructions, the bindings of
   `ai.openai`), `IdentityTests` (`IdentityFactory`: a fixed OpenID configuration, logout tokens signed by the test). Choosing a model: `ModelChoiceRulesTests` (pure: what a
   model lacks, the model a new agent starts on, the models that suit a kind (no babbage, no aqa), a profile's name in the route form, the price of a model), `PagesTests` (a profile without a model is an error,
   a model without a route says so, `?handler=ProfileModels` (no model preferred for a key, none listed for Azure), the selects, a policy that only matches a model, an assistant's spelling, the prices' suggestions), `FirstStepsTests` (`FreshFactory`, a MatAi of its own: a ChatGPT account connected,
@@ -59,7 +59,7 @@ the only literal colour of that file: drop the line with the next `update-matui.
   `MATAI_DEV_SUBNET` overrides). In `Development` the account `admin@example.com` / `Start12345` exists and `MATAI_API_KEY` is `dev-key`.
 - **Browser check:** `tests/e2e/run.js` (Playwright, installed Edge) against the dev stack with the fake OpenAI server `tests/e2e/stub` on its network as `ollama`
   (`docker run -d --name matai-dev-stub --network matai-dev_default --network-alias ollama -v <tests/e2e/stub>:/stub:ro node:22-alpine node /stub/server.js`, then
-  `cd tests/e2e && npm install && node run.js`): the forms, `/v1` with a policy, a binding, the chat, an agent against a real SSH server, every page light, dark and
+  `cd tests/e2e && npm install && node run.js`): the forms, `/v1` with a policy, a binding, AI Chat (`tests/e2e/chat.js`: the starters, the composer, streaming, copy, a code block, regenerate, edit, a long answer followed and stopped with "Jump to latest", rename, pin, search, delete, a phone; with `MATAI_E2E_STUB_URL` and the site started with `MAT_FRAME_ANCESTORS=<that address>` in a frame of the stub's origin as in MatOS's window), an agent against a real SSH server, every page light, dark and
   on a phone (the automations too: by hand, the webhook, a run that waits and is approved on its page); it sweeps everything named `e2e…` before and after. The SSH server is a throwaway sshd on the dev network (alias `sshd`, user `deploy`; the command is
   in the head of `run.js` and in the README; `MATAI_E2E_SSHD=off` leaves the agents out). The stub is also the SMTP server (port 2025, `GET /mail`): start the stack with
   `MATSMTP_HOST=ollama MATSMTP_PORT=2025 MATSMTP_USERNAME=matai MATSMTP_PASSWORD=x MATSMTP_FROM=matai@example.test MAT_PUBLIC_URL=http://localhost:2310` and the
@@ -107,16 +107,16 @@ src/MatAi.Core             domain, no web types
   Users/ Activity/ Security/ UserService (passwords, lockout, TOTP, MatIdentity link), SessionService, ActivityService, ClientKeys, Totp, PBKDF2
   Configuration/ Maintenance/ AppPaths, JsonConfigStore, SystemConfig(+Service); MaintenanceWorker (prunes prompts, transcripts, usage, sessions, activity hourly)
 src/MatAi.Web              Razor Pages, controls, endpoints, Program.cs (cookie, rate limits, forwarded headers, security headers)
-  Api/                       OpenAiEndpoints (/v1), EngineApi (/api/v1), ChatEndpoints (/chat/api), AssistantEndpoints (/a/{slug}/api), AutomationHooks (/hooks/automations/{id}), Sse
-  Platform/                  AiPlatform (the MatApiDefinition and its values), AiIdentityUsers (sign-in and back-channel logout through MatIdentity)
+  Api/                       OpenAiEndpoints (/v1), EngineApi (/api/v1), ChatEndpoints (/chat/api: send, regenerate, edit, decide, rename, pin, delete), AssistantEndpoints (/a/{slug}/api), AutomationHooks (/hooks/automations/{id}), Sse
+  Platform/                  AiPlatform (the MatApiDefinition and its values; contributes: the launchers AI Chat and MatAi, the widget recentChats), AiIdentityUsers (sign-in and back-channel logout through MatIdentity)
   MatPlatform/               the copy of MatDesign's MatPlatform 2.4.0
   Platform/AiBindings        the bindings of ai.openai (a binding is a client: ClientService.BindClientAsync / UnbindClientAsync)
   Platform/AiToolBindings    the bindings of ai.tools (a binding is an MCP server credential of the vault, fixed while it lasts: CredentialService.BindToolsAsync / UnbindToolsAsync)
   Infrastructure/            Auth (claims, SignInFlow, SessionValidation), Guards (setup, password change), RateLimits, DbBootstrapper, SecurityHeaders, HealthCheck
-  Pages/                     Index (overview), Chat/ (+ _ToolRun, _Approval), Profiles/ (Edit: the card of a ChatGPT account: Connect, Account, Cancel, Disconnect; Use the profile: RouteModels), Models/ (Edit: ?handler=ProfileModels, the JSON of the route form; ?profile=&model=), Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
+  Pages/                     Index (overview), Chat/ (AI Chat in the layout Shared/_ChatApp; + _ToolRun, _Approval), Profiles/ (Edit: the card of a ChatGPT account: Connect, Account, Cancel, Disconnect; Use the profile: RouteModels), Models/ (Edit: ?handler=ProfileModels, the JSON of the route form; ?profile=&model=), Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
                              Agents/ (+ Runs, Run: the tool log), Automations/ (+ Runs, Run: a run with its approval), Credentials/ (the vault), Users/, Activity/, Connections/ (MatPlatform's <mat-connections />),
                              Settings/, Account/ (Login, TwoFactor, Logout, Profile, Security), Public/Assistant (/a/{slug}), Setup, StatusCode, Error
-  wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (chat, assistant, Markdown into elements, the sign-in of a ChatGPT account, the routes and the lists of a profile's models), widget.js, img/, manifest
+  wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (AI Chat, assistant, Markdown into elements, the sign-in of a ChatGPT account, the routes and the lists of a profile's models), widget.js, img/ (chat.svg: the icon of AI Chat), manifest (+ chat.webmanifest)
 tests/MatAi.Tests          unit tests + the site in memory + FakeProvider + FakeChatGpt
 tests/e2e                  run.js (the browser check against the dev stack), stub/server.js (a fake OpenAI-compatible server for it and for screenshots, also OpenAI for a ChatGPT account)
 ```

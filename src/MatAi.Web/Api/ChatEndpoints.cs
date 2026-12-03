@@ -18,6 +18,8 @@ namespace MatAi.Web.Api;
 /// A conversation with an agent (<c>agentId</c> with its first question) is the agent's turn instead (<see cref="AgentRunner"/>): <c>{"type":"text"}</c> for what it
 /// says, <c>{"type":"tool","run"}</c> as a tool call runs and ends, <c>{"type":"approval","run"}</c> when one waits; <c>POST /chat/api/decide</c> approves or denies it
 /// and the turn goes on in the same events.
+/// <c>POST /chat/api/edit</c> changes the last question and asks it again (the same events as send); <c>rename</c>, <c>pin</c> and <c>delete</c> change the list at the
+/// side and answer JSON. Every call reaches only the person's own conversations.
 /// </summary>
 public static class ChatEndpoints
 {
@@ -26,6 +28,12 @@ public static class ChatEndpoints
     public sealed record DecideBody(long RunId, bool Approve);
 
     public sealed record RegenerateBody(long ConversationId, string? Model);
+
+    public sealed record RenameBody(long ConversationId, string? Title);
+
+    public sealed record PinBody(long ConversationId, bool Pinned);
+
+    public sealed record ConversationBody(long ConversationId);
 
     public static void MapChatApi(this IEndpointRouteBuilder app)
     {
@@ -127,6 +135,91 @@ public static class ChatEndpoints
 
             await conversations.RemoveLastAnswerAsync(userId, conversation.Id, ct);
             return await AnswerAsync(http, conversations, gateway, userId, conversation.Id, model.Name, ct);
+        });
+
+        // Edit and resend: the last question changed, asked in its place (its images stay); its answer and what came after are gone.
+        api.MapPost("/edit", async (HttpContext http, ConversationService conversations, VirtualModelService models, GatewayService gateway, CancellationToken ct) =>
+        {
+            var body = await ReadAsync<SendBody>(http, ct);
+            var userId = http.User.GetUserId()!.Value;
+            var conversation = body?.ConversationId is { } id ? await conversations.GetAsync(userId, id, ct) : null;
+            if (conversation is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (conversation.AgentId is not null)
+            {
+                return Problem("An agent's question is not asked again: its tools may have changed things. Write what you want instead.");
+            }
+
+            var content = body!.Content?.Trim() ?? string.Empty;
+            if (content.Length > ConversationService.MaxMessageChars)
+            {
+                return Problem($"Please write at most {ConversationService.MaxMessageChars} characters.");
+            }
+
+            var model = await AllowedModelAsync(http, models, body.Model ?? conversation.VirtualModel, ct);
+            if (model is null)
+            {
+                return Problem("You may not use this model.");
+            }
+
+            var before = conversation.Messages.LastOrDefault(m => m.Role == "user");
+            if (before is null)
+            {
+                return Problem("There is no question to change.");
+            }
+
+            var images = ConversationService.ImagesOf(before);
+            if (content.Length == 0 && images.Count == 0)
+            {
+                return Problem("Write a question.");
+            }
+
+            if (images.Count > 0 && !model.Vision)
+            {
+                return Problem($"The model '{model.Name}' does not read images. Choose a model for images.");
+            }
+
+            await conversations.RemoveLastQuestionAsync(userId, conversation.Id, ct);
+            if (conversation.VirtualModel != model.Name)
+            {
+                await conversations.SetModelAsync(userId, conversation.Id, model.Name, ct);
+            }
+
+            await conversations.AddMessageAsync(conversation.Id, "user", content, images);
+            return await AnswerAsync(http, conversations, gateway, userId, conversation.Id, model.Name, ct);
+        });
+
+        api.MapPost("/rename", async (HttpContext http, ConversationService conversations, CancellationToken ct) =>
+        {
+            var body = await ReadAsync<RenameBody>(http, ct);
+            var title = body?.Title?.Trim() ?? string.Empty;
+            if (title.Length is 0 or > 200)
+            {
+                return Problem("Please enter a title of at most 200 characters.");
+            }
+
+            return body is not null && await conversations.RenameAsync(http.User.GetUserId()!.Value, body.ConversationId, title, ct)
+                ? Results.Json(new { title })
+                : Results.NotFound();
+        });
+
+        api.MapPost("/pin", async (HttpContext http, ConversationService conversations, CancellationToken ct) =>
+        {
+            var body = await ReadAsync<PinBody>(http, ct);
+            return body is not null && await conversations.PinAsync(http.User.GetUserId()!.Value, body.ConversationId, body.Pinned, ct)
+                ? Results.Json(new { pinned = body.Pinned })
+                : Results.NotFound();
+        });
+
+        api.MapPost("/delete", async (HttpContext http, ConversationService conversations, CancellationToken ct) =>
+        {
+            var body = await ReadAsync<ConversationBody>(http, ct);
+            return body is not null && await conversations.DeleteAsync(http.User.GetUserId()!.Value, body.ConversationId, ct)
+                ? Results.NoContent()
+                : Results.NotFound();
         });
     }
 

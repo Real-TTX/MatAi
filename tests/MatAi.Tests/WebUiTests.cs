@@ -76,10 +76,24 @@ public partial class WebUiTests
     }
 
     [Fact]
-    public void The_accent_carries_white_text_and_the_dark_text_of_the_dark_theme()
+    public void AI_Chat_has_its_own_accent_in_the_code_the_stylesheet_its_icon_and_its_manifest()
     {
-        // IDENT-02: white on the accent reaches AA (4.5:1); dark mode mixes 74 % of it with white and writes #0b1020 on it.
-        var accent = Rgb("#a21caf");
+        // AI Chat is an app of its own on the home screen of MatOS: its icon is a tile in its violet, its page and its manifest use the same.
+        var inCode = Regex.Match(Read("Support", "Ui.cs"), @"class Chat\b[\s\S]*?Accent = ""(#[0-9a-f]{6})""").Groups[1].Value;
+        var inCss = Regex.Match(Read("wwwroot", "css", "matai.css"), @"\[data-ai-view=""chat""\]\s*\{\s*--mat-app-accent:\s*(#[0-9a-f]{6})").Groups[1].Value;
+        Assert.Equal("#7c3aed", inCode);
+        Assert.Equal(inCode, inCss);
+        Assert.Contains($"<rect width=\"128\" height=\"128\" rx=\"28\" fill=\"{inCode}\"/>", Read("wwwroot", "img", "chat.svg"), StringComparison.Ordinal);
+        Assert.Contains($"\"theme_color\": \"{inCode}\"", Read("wwwroot", "chat.webmanifest"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("#a21caf")]
+    [InlineData("#7c3aed")]
+    public void The_accent_carries_white_text_and_the_dark_text_of_the_dark_theme(string hex)
+    {
+        // IDENT-02: white on the accent reaches AA (4.5:1); dark mode mixes 74 % of it with white and writes #0b1020 on it. MatAi's orchid and AI Chat's violet.
+        var accent = Rgb(hex);
         Assert.True(Contrast(Luminance(accent), 1.0) >= 4.5);
         var dark = Mix(accent, (1, 1, 1), 0.74);
         Assert.True(Contrast(Luminance(dark), Luminance(Rgb("#0b1020"))) >= 4.5);
@@ -161,7 +175,8 @@ public partial class WebUiTests
     public void The_stylesheet_of_the_app_uses_tokens_and_no_literal_colours_except_its_accent()
     {
         var css = Regex.Replace(Read("wwwroot", "css", "matai.css"), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
-        css = Regex.Replace(css, @"\[data-app=""matai""\]\s*\{[^}]*\}", string.Empty);
+        // The two accents: MatAi's and AI Chat's.
+        css = Regex.Replace(css, @"\[data-(app=""matai""|ai-view=""chat"")\]\s*\{[^}]*\}", string.Empty);
         Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", css);
     }
 

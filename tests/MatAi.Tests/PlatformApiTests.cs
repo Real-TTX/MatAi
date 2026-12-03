@@ -36,6 +36,36 @@ public sealed class PlatformApiTests
     }
 
     [Fact]
+    public async Task The_home_screen_gets_AI_Chat_as_an_icon_of_its_own_and_MatAi_for_its_administrators()
+    {
+        var api = JsonNode.Parse(await _site.Engine(null).GetStringAsync("/api"))!["contributes"]!;
+        var launchers = api["launchers"]!.AsArray();
+
+        // An app with launchers has one icon per launcher instead of its own: AI Chat for everyone, MatAi itself only for its administrators.
+        Assert.Equal(["chat", "matai"], launchers.Select(l => (string?)l!["id"]).ToList());
+        var chat = launchers[0]!;
+        Assert.Equal(("AI Chat", "/img/chat.svg", "/Chat", "#7c3aed"), ((string?)chat["label"], (string?)chat["icon"], (string?)chat["url"], (string?)chat["accent"]));
+        Assert.Null(chat["audience"]);
+        Assert.Null(chat["roles"]);
+        var matai = launchers[1]!;
+        Assert.Equal(("admin", "/", "#a21caf"), ((string?)matai["audience"], (string?)matai["url"], (string?)matai["accent"]));
+        Assert.Equal(["admin"], matai["roles"]!.AsArray().Select(r => (string?)r).ToList());
+
+        var quick = api["quickActions"]!.AsArray();
+        Assert.Contains(quick, q => (string?)q!["launcher"] == "chat" && (string?)q["url"] == "/Chat");
+        Assert.All(quick, q => Assert.Contains((string?)q!["launcher"], new[] { "chat", "matai" }));
+
+        var widget = Assert.Single(api["widgets"]!.AsArray())!;
+        Assert.Equal(("recentChats", "list", "person", "/Chat"), ((string?)widget["id"], (string?)widget["kind"], (string?)widget["audience"], (string?)widget["url"]));
+
+        // The picture is there, and the key of the platform (a machine) never reads anyone's chats.
+        Assert.Equal("image/svg+xml", (await _site.Engine(null).GetAsync("/img/chat.svg")).Content.Headers.ContentType?.MediaType);
+        var rows = JsonNode.Parse(await Platform().GetStringAsync("/api/widgets/recentChats"))!["items"]!.AsArray();
+        Assert.Empty(rows);
+        Assert.Equal(HttpStatusCode.NotFound, (await Platform().GetAsync("/api/widgets/nothing")).StatusCode);
+    }
+
+    [Fact]
     public async Task The_definition_and_the_health_are_anonymous_and_the_rest_needs_the_key()
     {
         var anonymous = _site.Engine(null);

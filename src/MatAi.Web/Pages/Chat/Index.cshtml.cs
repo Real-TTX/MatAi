@@ -9,12 +9,23 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 namespace MatAi.Web.Pages.Chat;
 
 /// <summary>
-/// The chat of a signed-in person: the conversations at the side, the open one in the middle, the composer at the bottom. Sending, streaming, stop and regenerate
-/// are the script's (<c>/chat/api</c>); renaming and deleting are posts of this page. Only the virtual models the person's role may use are offered, and for a new
-/// conversation the agents the role may talk to (<c>?agent=</c> chooses one); a conversation with an agent shows its tool calls and the one that waits.
+/// AI Chat: the chat of a signed-in person as an app of its own, like ChatGPT (its own layout <c>_ChatApp</c>, its own icon on the home screen of MatOS). The past
+/// conversations at the side (grouped by day in the browser's time, pinned ones first, a search, rename, pin and delete), the open one in the middle, the composer
+/// at the bottom. Sending, streaming, stop, regenerate, edit and the changes of the list are the script's (<c>/chat/api</c>). Only the virtual models the person's
+/// role may use are offered, and for a new conversation the agents the role may talk to (<c>?agent=</c> chooses one); a conversation with an agent shows its tool
+/// calls and the one that waits.
 /// </summary>
 public class IndexModel : PageModel
 {
+    /// <summary>What an empty chat offers to ask (a click sends it).</summary>
+    public static readonly IReadOnlyList<(string Icon, string Title, string Prompt)> Starters =
+    [
+        ("edit", "Write an e-mail", "Help me write a short, friendly e-mail that "),
+        ("sparkles", "Explain something", "Explain in simple words how "),
+        ("code", "Write code", "Write a function that "),
+        ("list-checks", "Make a plan", "Make a step-by-step plan for "),
+    ];
+
     private readonly ConversationService _conversations;
     private readonly VirtualModelService _models;
     private readonly SystemConfigService _config;
@@ -51,6 +62,7 @@ public class IndexModel : PageModel
     [BindProperty(SupportsGet = true, Name = "c")]
     public long? ConversationId { get; set; }
 
+    /// <summary>The person's conversations, pinned ones first (the oldest pin on top), then the newest first.</summary>
     public IReadOnlyList<Conversation> Conversations { get; private set; } = [];
 
     public Conversation? Current { get; private set; }
@@ -61,13 +73,17 @@ public class IndexModel : PageModel
 
     public bool Enabled { get; private set; }
 
+    /// <summary>The id of the last question of the open conversation (it can be changed and asked again).</summary>
+    public long? LastQuestionId { get; private set; }
+
     public async Task<IActionResult> OnGetAsync()
     {
         var userId = User.GetUserId()!.Value;
         var config = await _config.GetAsync(HttpContext.RequestAborted);
         Enabled = config.ChatEnabled;
         Models = await _models.ChatModelsForAsync(User.GetRole(), HttpContext.RequestAborted);
-        Conversations = await _conversations.ListAsync(userId, HttpContext.RequestAborted);
+        var all = await _conversations.ListAsync(userId, HttpContext.RequestAborted);
+        Conversations = [.. all.Where(c => c.PinnedUtc is not null).OrderBy(c => c.PinnedUtc), .. all.Where(c => c.PinnedUtc is null)];
         if (ConversationId is { } id)
         {
             Current = await _conversations.GetAsync(userId, id, HttpContext.RequestAborted);
@@ -75,6 +91,8 @@ public class IndexModel : PageModel
             {
                 return NotFound();
             }
+
+            LastQuestionId = Current.Messages.LastOrDefault(m => m.Role == "user")?.Id;
         }
 
         Agents = await _agents.ForChatAsync(User.GetRole(), HttpContext.RequestAborted);
@@ -92,26 +110,5 @@ public class IndexModel : PageModel
         var wanted = Current?.VirtualModel ?? config.DefaultChatModel;
         SelectedModel = Models.FirstOrDefault(m => string.Equals(m.Name, wanted, StringComparison.OrdinalIgnoreCase))?.Name ?? Models.FirstOrDefault()?.Name ?? string.Empty;
         return Page();
-    }
-
-    public async Task<IActionResult> OnPostRenameAsync(string? title)
-    {
-        if (ConversationId is { } id && !string.IsNullOrWhiteSpace(title))
-        {
-            await _conversations.RenameAsync(User.GetUserId()!.Value, id, title, HttpContext.RequestAborted);
-        }
-
-        return Redirect("/Chat?c=" + ConversationId);
-    }
-
-    public async Task<IActionResult> OnPostDeleteAsync()
-    {
-        if (ConversationId is { } id)
-        {
-            await _conversations.DeleteAsync(User.GetUserId()!.Value, id, HttpContext.RequestAborted);
-            TempData["StatusMessage"] = "Conversation deleted.";
-        }
-
-        return Redirect("/Chat");
     }
 }

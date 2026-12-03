@@ -9,9 +9,23 @@ const http = require('http');
 const port = Number(process.env.PORT || 11434);
 const models = ['llama3.1:8b', 'qwen2.5:7b', 'nomic-embed-text'];
 
-function reply(messages) {
+// The answer: "code: <language>" answers with a code block in that language, "long: <n>" with n paragraphs (a long answer to scroll; it streams slowly, so
+// that Stop and "Jump to latest" can be tried), anything else with a short text that says what it saw.
+function questionOf(messages) {
   const last = [...messages].reverse().find(m => m.role === 'user');
-  const question = typeof last?.content === 'string' ? last.content : 'your question';
+  return typeof last?.content === 'string' ? last.content : 'your question';
+}
+
+function reply(messages) {
+  const question = questionOf(messages);
+  const code = /^code:\s*(\w+)/.exec(question);
+  if (code) {
+    return `Here is a small ${code[1]} example:\n\n\`\`\`${code[1]}\nfunction greet(name) {\n  return 'Hello, ' + name;\n}\n\`\`\`\n\nCopy it with the button above the code.`;
+  }
+  const long = /^long:\s*(\d+)/.exec(question);
+  if (long) {
+    return Array.from({ length: Math.min(200, Number(long[1])) }, (_, i) => `Paragraph ${i + 1} of a long answer from the test server.`).join('\n\n') + '\n\nThe end of the long answer.';
+  }
   const system = messages.filter(m => m.role === 'system').length;
   return `This is the test server answering "${question.slice(0, 80)}".\n\n- It saw ${messages.length} message(s), ${system} of them instructions.\n- **No real model** was asked.`;
 }
@@ -143,6 +157,13 @@ http.createServer((req, res) => {
     if (req.method === 'GET' && path === '/mail') {
       return json(res, 200, mails); // what the SMTP server below kept
     }
+    // A stand-in for the window of MatOS's home screen: a page of another origin that frames ?src= (MatAi allows it when MAT_FRAME_ANCESTORS names this origin).
+    if (req.method === 'GET' && path === '/frame') {
+      const src = new URLSearchParams(req.url.split('?')[1] || '').get('src') || '';
+      if (!/^https?:\/\/[\w.:-]+\/[\w/?=&%.-]*$/.test(src)) { return json(res, 400, { error: 'src must be an address' }); }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<!DOCTYPE html><html><head><title>Window</title><link rel="icon" href="data:,"><style>body{margin:0}iframe{display:block;width:720px;height:640px;border:0}</style></head><body><iframe id="window" src="${src}"></iframe></body></html>`);
+    }
     let body = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { return json(res, 400, { error: { message: 'Not JSON.' } }); }
     if (req.method === 'POST' && path === '/v1/embeddings') {
@@ -168,7 +189,7 @@ http.createServer((req, res) => {
         clearInterval(timer);
         res.write(`data: ${JSON.stringify({ id: 'chatcmpl-stub', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage })}\n\n`);
         res.end('data: [DONE]\n\n');
-      }, 25);
+      }, /^long:/.test(questionOf(body.messages || [])) ? 60 : 25);
       res.on('close', () => clearInterval(timer));
       return;
     }
