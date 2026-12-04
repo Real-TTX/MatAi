@@ -12,7 +12,7 @@ public static class RunView
     public static string Tone(ToolRunStatus status, string tool, int? exitCode) => status switch
     {
         ToolRunStatus.Done when tool == AgentRunner.SshExec && exitCode is { } code && code != 0 => "mat-pill--warn",
-        ToolRunStatus.Done when tool == AgentRunner.HttpRequest && exitCode is >= 400 => "mat-pill--warn",
+        ToolRunStatus.Done when tool is AgentRunner.HttpRequest or "web_fetch" or "browser_open" && exitCode is >= 400 => "mat-pill--warn",
         ToolRunStatus.Done => "mat-pill--ok",
         ToolRunStatus.Failed or ToolRunStatus.TimedOut => "mat-pill--error",
         ToolRunStatus.Denied or ToolRunStatus.Refused => "mat-pill--warn",
@@ -27,6 +27,10 @@ public static class RunView
         AgentRunner.SshReadFile => "file-text",
         AgentRunner.HttpRequest => "globe",
         AgentRunner.Mcp => "plug",
+        _ when tool.StartsWith("mail_", StringComparison.Ordinal) => "mail",
+        _ when tool.StartsWith("whatsapp_", StringComparison.Ordinal) => "smartphone",
+        _ when tool.StartsWith("web_", StringComparison.Ordinal) => "globe",
+        _ when tool.StartsWith("browser_", StringComparison.Ordinal) => "compass",
         _ => "wrench",
     };
 

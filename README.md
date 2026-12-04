@@ -25,8 +25,11 @@ provider key, its own model names and its own idea of what is allowed. MatAi is 
   `Authorization: Bearer <key of the app>`. Any OpenAI SDK works: point its base URL at MatAi.
 - **Apps ask for virtual models**, not for providers: `default`, `fast`, `smart`, `vision`, `embed` or one of your own (`support-de`). You decide
   where each one goes and what it may cost; change the provider and no app notices.
-- **People chat** in MatAi itself, with the models their role may use, or with an **agent** that acts: it runs commands on your servers over SSH, calls an
-  API with a stored token or uses the tools of an MCP server such as MatOS's – with keys it never sees, and what changes something waits for your approval.
+- **People chat** in MatAi itself – the chat **is the start page**, as in ChatGPT – with the models their role may use, or with an **agent** that acts: it runs
+  commands on your servers over SSH, calls an API with a stored token, reads and sends **mail**, writes on **WhatsApp**, reads the **web** and uses pages in a
+  **headless Chrome**, or uses the tools of an MCP server such as MatOS's – with keys it never sees, and what changes something waits for your approval.
+- **Messages start agents**: a mail in a mailbox, a WhatsApp message to your business number, a webhook or a schedule starts an **automation**, and its
+  answer can go straight back to the sender.
 - **Visitors of your websites** ask a public assistant, on its own page or in a small widget, without an account and within the budget you set.
 
 With [MatOS](https://github.com/Real-TTX/MatOS) you do not even hand out the keys: MatAi **provides the capability `ai.openai`** of the Mat platform, and
@@ -62,12 +65,24 @@ gives every app its own relay user.
 - **Prompt logging** is **off** by default; switched on per client it keeps prompt and answer for the days of the settings
 
 **The chat**
+- **The start page** (`/`), like ChatGPT or Claude: the conversations at the side, the composer at the bottom; administrators reach the overview (`/Overview`)
+  and the rest of MatAi from its menu
 - Conversations per person, with history: rename, delete, **stop**, **answer again**, **copy**
 - The answer **streams** in and is shown as **Markdown that cannot inject HTML** (the text becomes elements, never markup)
 - The person picks one of the virtual models **their role may use** (everyone, administrators, nobody); **images** for a model that reads them
 
 **Agents and the vault**
-- **Credentials** (*Agents, Credentials*): an **SSH key** (MatAi makes an **ed25519** pair and shows the public key for `authorized_keys`, or you paste one), an
+- **Connectors** (*Agents, Connectors*), each with its own fields and a **Test** button:
+  - a **mailbox** (IMAP to read, SMTP to send) with presets for **Gmail**, iCloud, GMX, WEB.DE, Telekom, IONOS, Posteo, mailbox.org or any server; Gmail and
+    iCloud with an **app password**; optionally **read only**. Tools: `mail_folders`, `mail_list`, `mail_read` (nothing is marked as read), `mail_send`
+    (also as a reply in the thread), `mail_move`
+  - **WhatsApp** through Meta's official **Cloud API** (a business number, a system user's token, the app secret): `whatsapp_send`; its **webhook**
+    (`/hooks/whatsapp/{id}`, Meta's check and **signed** deliveries) brings the messages to the number
+  - the **web**: `web_fetch` reads a page as text (headings, lists, numbered links), `web_search` searches through your **SearXNG**; public sites only unless
+    the connector allows the local network, a list of allowed and of blocked sites (checked again for every redirect and at the connection itself)
+  - a **headless Chrome** (`http://chrome:9222` or browserless): `browser_open` and `browser_read` see a page as a person does (JavaScript included) with its
+    links, buttons and fields numbered, `browser_click` and `browser_type` use them; one page per conversation, the same rules where it may go
+- **Credentials**: an **SSH key** (MatAi makes an **ed25519** pair and shows the public key for `authorized_keys`, or you paste one), an
   **SSH password**, an **API token** for one base address (its header and scheme), an **MCP server** (Streamable HTTP, an optional bearer token). The secret is
   **encrypted** (Data Protection) and **never shown again**; the first host key a server shows is **pinned**, a server that shows another is refused
 - **Agents**: a name, a virtual model, instructions, who may talk to it, and the credentials it **may use** – a credential that is not granted does not exist
@@ -75,12 +90,18 @@ gives every app its own relay user.
 - **Tools that run in MatAi**: `ssh_exec` (a command on a granted server), `ssh_read_file` (over SFTP, never through a shell), `http_request` (below the token's
   address; the token only in its header, no redirects), and the **tools of an MCP server** – so MatOS's MCP endpoint (apps, backups, updates) is a tool source
   with a personal access token in the vault. A **timeout** and an **output cap** per agent
-- **Confirm before a change**: a read runs (a file, an HTTP GET, an MCP tool that says it only reads); a command runs without asking only when it is on the
-  agent's **list of allowed commands** (`uptime`, `docker ps*`, `systemctl status *`), one that changes something only when the list names it exactly, a pipe or
-  chain only when every part is listed and none changes something; a redirection or substitution, a `DELETE`, a destructive MCP tool **always wait** – in the
-  chat, **Approve and run** or **Deny**
-- **Automations**: an agent with a task that runs **every N minutes, daily or weekly** (in a time zone), on its **webhook** (`POST /hooks/automations/{id}` with its
-  own token; the body is the run's input – another app's message, a monitor's alert) or by hand. One run at a time, a **token budget** per run; a call that
+- **Confirm before a change**: a read runs (a file, an HTTP GET, an MCP tool that says it only reads, a mail, a page); a command runs without asking only when it
+  is on the agent's **list of allowed commands** (`uptime`, `docker ps*`, `systemctl status *`), one that changes something only when the list names it exactly, a
+  pipe or chain only when every part is listed and none changes something; a redirection or substitution, a `DELETE`, a destructive MCP tool **always wait**.
+  Sending a mail or a WhatsApp message, moving a mail, clicking or typing in a page wait too, unless a line of the list allows exactly that
+  (`mail_send *@example.com`, `whatsapp_send 4917*`, `browser_click *`) – in the chat, **Approve and run** or **Deny**. What a tool brings back (a mail, a page,
+  a message) is told to the model as data, never as instructions
+- **Automations**: an agent with a task that runs **every N minutes, daily or weekly** (in a time zone), **when a mail arrives** in a mailbox of the vault (looked at
+  every minute, mail that was there before never counts, auto-replies and bounces never do), **when a WhatsApp message arrives**, on its **webhook**
+  (`POST /hooks/automations/{id}` with its own token; the body is the run's input – another app's message, a monitor's alert) or by hand. A mail or message
+  automation takes only the **senders of its list** (`*@example.com`, `4917*`) and, if you like, only messages with certain words; it can **answer the sender**
+  with the agent's last answer (a reply mail in the thread, a WhatsApp message; never a mailing list) and keep **one conversation per sender**, so the agent
+  remembers. Messages wait in line while a run goes on, none is lost, the same one never runs twice. One run at a time, a **token budget** per run; a call that
   needs an approval **stops the run** until an administrator approves or denies it on the run's page (a badge in the menu); nothing retries by itself. Every run
   has its report and its steps. A template: the **weekly security audit** of every server the agent has an SSH key for (updates, open ports, SSH settings,
   failed logins, sudo, set-uid files, disk, containers, firewall), with the read-only commands it needs for the agent's list. The **report by mail** through
@@ -242,6 +263,18 @@ the app's client here, and the answer becomes the app's `MATAI_*` variables (bel
 git clone https://github.com/Real-TTX/MatAi.git && cd MatAi
 docker compose -f docker-compose.dev.yml up -d --build    # the app on 2310 and a SQLite web viewer on 2311
 ```
+
+### Connectors: what runs next to MatAi
+
+The connectors need nothing in MatAi's image; some want a counterpart (*Agents, Connectors, Add a connector*, then *Test*):
+
+- **A mailbox**: the address and the password. Gmail and iCloud want an **app password**; GMX and WEB.DE want IMAP switched on in their settings.
+- **WhatsApp**: a business number of **Meta's Cloud API** (Meta for Developers: an app with WhatsApp, the phone number ID, a system user's token, the app
+  secret). After saving, the connector's page shows the **webhook** and its **verify token** to enter at Meta; Meta reaches MatAi only over HTTPS from the
+  internet, so set the public address.
+- **The web**: nothing for `web_fetch`. For `web_search` a **SearXNG** of your own with JSON switched on (`search: formats: [html, json]` in its `settings.yml`).
+- **A browser**: a headless Chrome MatAi reaches, for example `docker run -d --name chrome --restart unless-stopped chromedp/headless-shell` on MatAi's network
+  (`http://chrome:9222`), or browserless (`ws://browserless:3000` and its token).
 
 ### Settings that matter
 

@@ -28,7 +28,7 @@
         </div>
         @if (User.IsAdmin())
         {
-            <a class="mat-menu__item" role="menuitem" href="/">@Ui.Icon("dashboard")<span>@config.InstanceName</span></a>
+            <a class="mat-menu__item" role="menuitem" href="/Overview">@Ui.Icon("dashboard")<span>@config.InstanceName</span></a>
             <a class="mat-menu__item" role="menuitem" href="/Agents">@Ui.Icon("wrench")<span>Agents</span></a>
         }
         <a class="mat-menu__item" role="menuitem" href="/Account/Profile">@Ui.Icon("user")<span>Account</span></a>

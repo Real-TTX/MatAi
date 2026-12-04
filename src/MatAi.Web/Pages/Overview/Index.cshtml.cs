@@ -6,11 +6,11 @@ using MatAi.Core.Gateway;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
-namespace MatAi.Web.Pages;
+namespace MatAi.Web.Pages.Overview;
 
 /// <summary>
-/// The start: for an administrator the overview of the gateway (the figures, what still has to be set up, failing profiles, the latest requests); a person who
-/// only chats goes straight to the chat.
+/// The overview of the gateway for an administrator (<c>/Overview</c>): the figures, what still has to be set up, failing profiles, the latest requests. The start
+/// page <c>/</c> is AI Chat, as in ChatGPT; MatAi's own icon on MatOS's home screen opens this page.
 /// </summary>
 public class IndexModel : PageModel
 {
@@ -55,11 +55,6 @@ public class IndexModel : PageModel
     {
         var ct = HttpContext.RequestAborted;
         ChatEnabled = (await _config.GetAsync(ct)).ChatEnabled;
-        if (!User.IsAdmin())
-        {
-            return ChatEnabled ? Redirect("/Chat") : Page();
-        }
-
         Summary = await _usage.SummaryAsync(ct);
         Profiles = await _profiles.ListAsync(ct);
         Models = await _models.ListAsync(ct);

@@ -84,6 +84,16 @@ public class RunModel : PageModel
         return RedirectToPage(new { id = Id });
     }
 
+    /// <summary>Sends the report to the sender of the message that started the run (again).</summary>
+    public async Task<IActionResult> OnPostReplyAsync()
+    {
+        var error = await _automations.ReplyAgainAsync(Id, HttpContext.RequestAborted);
+        var run = await _automations.RunAsync(Id, HttpContext.RequestAborted);
+        TempData["StatusMessage"] = error ?? $"Answered {run?.ReplyTo}.";
+        TempData["IsError"] = error is not null;
+        return RedirectToPage(new { id = Id });
+    }
+
     public async Task<IActionResult> OnPostStopAsync()
     {
         var stopped = await _automations.StopAsync(Id, User.GetUserId()!.Value, HttpContext.RequestAborted);

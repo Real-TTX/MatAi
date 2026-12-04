@@ -48,6 +48,8 @@ public static class AutomationSchedule
         },
         AutomationTrigger.Daily => $"Daily at {Clock(automation.AtMinute)} ({automation.TimeZone})",
         AutomationTrigger.Weekly => $"{automation.OnDay}s at {Clock(automation.AtMinute)} ({automation.TimeZone})",
+        AutomationTrigger.Mail => "When a mail arrives",
+        AutomationTrigger.WhatsApp => "When a WhatsApp message arrives",
         _ => "By hand",
     };
 

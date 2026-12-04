@@ -15,6 +15,9 @@ public class Conversation : AuditableEntity
     /// <summary>The automation whose run this is (its transcript); the chat does not list it.</summary>
     public long? AutomationId { get; set; }
 
+    /// <summary>An automation that keeps one conversation per sender: the sender (a mail address, a WhatsApp number) whose conversation this is.</summary>
+    public string? ThreadKey { get; set; }
+
     public DateTime LastMessageUtc { get; set; }
 
     /// <summary>When the person pinned it to the top of their list; null when it is not pinned.</summary>

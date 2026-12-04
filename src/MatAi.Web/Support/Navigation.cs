@@ -32,7 +32,7 @@ public static class Navigation
 {
     /// <summary>
     /// What the signed-in person sees: the chat (when it is on); an administrator also the gateway (overview, profiles, virtual models, clients, usage, prices),
-    /// the agents (agents, automations with a badge for the runs that wait for an approval, credentials, the tool log), the public assistants and the administration (people, activity, settings). A badge warns about failing profiles.
+    /// the agents (agents, automations with a badge for the runs that wait for an approval, the connectors of the vault, the tool log), the public assistants and the administration (people, activity, settings). A badge warns about failing profiles.
     /// </summary>
     public static IReadOnlyList<NavGroup> For(bool isAdmin, bool chatEnabled, int failingProfiles, int waitingRuns = 0)
     {
@@ -40,12 +40,12 @@ public static class Navigation
         var top = new List<NavItem>();
         if (isAdmin)
         {
-            top.Add(new("Overview", "/", "dashboard"));
+            top.Add(new("Overview", "/Overview", "dashboard"));
         }
 
         if (chatEnabled)
         {
-            top.Add(new("Chat", "/Chat", "message-square"));
+            top.Add(new("Chat", "/", "message-square"));
         }
 
         groups.Add(new(null, top));
@@ -62,7 +62,7 @@ public static class Navigation
             groups.Add(new("Agents", [
                 new("Agents", "/Agents", "wrench"),
                 new("Automations", "/Automations", "clock", waitingRuns > 0 ? NavBadge.Count(waitingRuns, "warn", waitingRuns == 1 ? "run waits for approval" : "runs wait for approval") : null),
-                new("Credentials", "/Credentials", "lock"),
+                new("Connectors", "/Credentials", "network"),
                 new("Tool log", "/Agents/Runs", "terminal"),
             ]));
             groups.Add(new("Public", [new("Assistants", "/Assistants", "sparkles")]));
@@ -80,7 +80,7 @@ public static class Navigation
     /// <summary>The menu address that belongs to <paramref name="path"/>: the same, or the longest one the path continues (<c>/Clients/Edit</c> belongs to <c>/Clients</c>).</summary>
     public static string? ActiveHref(IEnumerable<NavGroup> groups, string path)
         => groups.SelectMany(g => g.Items).Select(i => i.Href!)
-            .Where(h => h == "/" ? path == "/" : path.Equals(h, StringComparison.OrdinalIgnoreCase) || path.StartsWith(h + "/", StringComparison.OrdinalIgnoreCase))
+            .Where(h => h == "/" ? path is "/" || path.StartsWith("/Chat", StringComparison.OrdinalIgnoreCase) : path.Equals(h, StringComparison.OrdinalIgnoreCase) || path.StartsWith(h + "/", StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(h => h.Length)
             .FirstOrDefault();
 }

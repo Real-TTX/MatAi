@@ -32,13 +32,27 @@
             {
                 <span>Mailed</span><strong>@Format.DateTimeLocal(mailed) to @r.MailedTo</strong>
             }
+            @if (r.RepliedUtc is { } replied)
+            {
+                <span>Answered</span><strong>@Format.DateTimeLocal(replied) to @(r.Start == MatAi.Core.Entities.AutomationStart.WhatsApp ? "+" + r.ReplyTo : r.ReplyTo)</strong>
+            }
         </div>
+        @if (r.ReplyError is { } replyError)
+        {
+            <div class="mat-alert mat-alert--warning" role="status"><icon name="message-square" /><div class="mat-alert__body">The answer to the sender did not go out: @replyError</div></div>
+        }
+        @if (r.EventId is not null && r.Status == MatAi.Core.Entities.AutomationRunStatus.Done && r.Result is not null)
+        {
+            <form method="post" class="mat-btn-row mat-btn-row--plain">
+                <button type="submit" class="mat-btn mat-btn--secondary" asp-page-handler="Reply" asp-route-id="@r.Id" data-confirm="Send the report to @r.ReplyTo@(r.RepliedUtc is null ? string.Empty : " again")?" data-confirm-ok="Send"><icon name="message-square" /><span>@(r.RepliedUtc is null ? "Answer the sender" : "Answer again")</span></button>
+            </form>
+        }
         @if (r.MailError is { } mailError) { <div class="mat-alert mat-alert--warning" role="status"><icon name="mail" /><div class="mat-alert__body">@mailError</div></div> }
         @if (r.Error is { } error) { <div class="mat-alert mat-alert--danger" role="alert"><icon name="alert" /><div class="mat-alert__body">@error</div></div> }
         @if (r.Input is { } input)
         {
             <details class="mat-collapse">
-                <summary>What the webhook sent <icon name="chevron-down" class="mat-accordion__chev" /></summary>
+                <summary>@(r.Start switch { MatAi.Core.Entities.AutomationStart.Mail => "The mail that started it", MatAi.Core.Entities.AutomationStart.WhatsApp => "The WhatsApp message that started it", _ => "What the webhook sent" }) <icon name="chevron-down" class="mat-accordion__chev" /></summary>
                 <div class="mat-accordion__body"><pre class="ai-output mat-mono">@input</pre></div>
             </details>
         }

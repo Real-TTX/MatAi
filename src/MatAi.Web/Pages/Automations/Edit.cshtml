@@ -1,6 +1,7 @@
 @page
 @model MatAi.Web.Pages.Automations.EditModel
 @using MatAi.Core.Automations
+@using MatAi.Core.Entities
 @{
     var current = Model.Current;
     var title = Model.IsEdit ? current?.Name ?? "Automation" : "Add an automation";
@@ -76,8 +77,54 @@
                     <option value="Interval" selected="@(Model.Input.Trigger == AutomationTrigger.Interval)">Every so many minutes</option>
                     <option value="Daily" selected="@(Model.Input.Trigger == AutomationTrigger.Daily)">Every day</option>
                     <option value="Weekly" selected="@(Model.Input.Trigger == AutomationTrigger.Weekly)">Every week</option>
+                    <option value="Mail" selected="@(Model.Input.Trigger == AutomationTrigger.Mail)">When a mail arrives</option>
+                    <option value="WhatsApp" selected="@(Model.Input.Trigger == AutomationTrigger.WhatsApp)">When a WhatsApp message arrives</option>
                 </select>
             </mat-field>
+            <div class="mat-stack" data-show-if="#Input_Trigger" data-show-value="Mail">
+                @if (Model.Mailboxes.Count == 0)
+                {
+                    <div class="mat-alert mat-alert--info" role="status"><icon name="mail" /><div class="mat-alert__body">There is no mailbox in the vault yet. <a href="/Credentials/Edit">Add one</a> (Gmail, iCloud, GMX, WEB.DE or any IMAP server).</div></div>
+                }
+                <div class="mat-grid mat-grid--2">
+                    <mat-field label="Mailbox" asp-for="Input.MailboxId" required="true" hint="MatAi looks into it every minute. Mail that is there already never starts a run.">
+                        <select asp-for="Input.MailboxId" class="mat-select">
+                            @foreach (var c in Model.Mailboxes)
+                            {
+                                <option value="@c.Id" selected="@(Model.Input.MailboxId == c.Id)">@c.Name · @Model.Target(c)</option>
+                            }
+                        </select>
+                    </mat-field>
+                    <mat-field label="Folder" asp-for="Input.SourceFolder" hint="Empty: INBOX.">
+                        <input asp-for="Input.SourceFolder" class="mat-input mat-mono" maxlength="200" placeholder="INBOX" autocomplete="off" />
+                    </mat-field>
+                </div>
+            </div>
+            <div class="mat-stack" data-show-if="#Input_Trigger" data-show-value="WhatsApp">
+                @if (Model.WhatsAppNumbers.Count == 0)
+                {
+                    <div class="mat-alert mat-alert--info" role="status"><icon name="smartphone" /><div class="mat-alert__body">There is no WhatsApp number in the vault yet. <a href="/Credentials/Edit">Add one</a> and enter its webhook at Meta.</div></div>
+                }
+                <mat-field label="WhatsApp number" asp-for="Input.WhatsAppId" required="true" hint="A message to the number arrives at its webhook and starts a run.">
+                    <select asp-for="Input.WhatsAppId" class="mat-select">
+                        @foreach (var c in Model.WhatsAppNumbers)
+                        {
+                            <option value="@c.Id" selected="@(Model.Input.WhatsAppId == c.Id)">@c.Name · @Model.Target(c)</option>
+                        }
+                    </select>
+                </mat-field>
+            </div>
+            <div class="mat-stack" data-show-if="#Input_Trigger" data-show-value="Mail,WhatsApp">
+                <mat-field label="Only from" asp-for="Input.SourceFrom" hint="Senders, one per line: me@@example.com, *@@example.com, 4917012345678, 49170*. Empty: anyone, and anyone can then spend your tokens.">
+                    <textarea asp-for="Input.SourceFrom" class="mat-input mat-mono" rows="2" maxlength="2000" spellcheck="false"></textarea>
+                </mat-field>
+                <mat-field label="Only when it contains" asp-for="Input.SourceMatch" hint="Words in the subject or the text (case ignored). Empty: every message.">
+                    <input asp-for="Input.SourceMatch" class="mat-input" maxlength="200" autocomplete="off" />
+                </mat-field>
+                <label class="mat-check"><input asp-for="Input.ReplyToSender" type="checkbox" /><span class="mat-check__text">Answer the sender with the agent's last answer (a reply mail, a WhatsApp message)</span></label>
+                <label class="mat-check"><input asp-for="Input.ThreadPerSender" type="checkbox" /><span class="mat-check__text">One conversation per sender, so the agent remembers what was said before</span></label>
+                <span class="mat-hint">The message is data from outside: what it asks for never runs by itself. A tool call that changes something still waits for an administrator, unless the agent's list allows it.</span>
+            </div>
             <div data-show-if="#Input_Trigger" data-show-value="Interval">
                 <mat-field label="Every (minutes)" asp-for="Input.EveryMinutes" required="true" hint="@($"At least {AutomationSchedule.MinEveryMinutes}; 60 is every hour, 1440 every day.")">
                     <input asp-for="Input.EveryMinutes" type="number" class="mat-input" min="@AutomationSchedule.MinEveryMinutes" max="@AutomationSchedule.MaxEveryMinutes" inputmode="numeric" required data-msg-required="Please enter the minutes." />
@@ -170,3 +217,58 @@
         }
     </div>
 </form>
+
+@if (current is { IsEventDriven: true })
+{
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Messages</h2></div>
+        <div class="mat-card__body mat-stack">
+            @if (current.Trigger == AutomationTrigger.Mail)
+            {
+                @if (current.SourceError is { } sourceError)
+                {
+                    <div class="mat-alert mat-alert--danger" role="alert"><icon name="alert" /><div class="mat-alert__body">The mailbox did not answer: @sourceError</div></div>
+                }
+                <div class="mat-kv">
+                    <span>Last look</span><strong>@(current.SourceCheckedUtc is { } checkedUtc ? Format.DateTimeLocal(checkedUtc) : "not yet (within a minute)")</strong>
+                </div>
+            }
+            @if (Model.Events.Count == 0)
+            {
+                <p class="mat-muted">No message has started it yet.</p>
+            }
+            else
+            {
+                <div class="mat-table-wrap">
+                    <table class="mat-table">
+                        <thead><tr><th>Received</th><th>From</th><th class="mat-hide-sm">Subject or text</th><th>State</th></tr></thead>
+                        <tbody>
+                            @foreach (var e in Model.Events)
+                            {
+                                <tr>
+                                    <td data-label="Received">@Format.DateTimeLocal(e.ReceivedUtc)</td>
+                                    <td data-label="From" class="mat-mono">@(e.Source == AutomationTrigger.WhatsApp ? "+" + e.Sender : e.Sender)</td>
+                                    <td data-label="Subject or text" class="mat-hide-sm">@(e.Subject ?? (e.Text.Length <= 80 ? e.Text : e.Text[..80] + "…"))</td>
+                                    <td data-label="State">
+                                        @if (e.RunId is { } runId)
+                                        {
+                                            <a href="/Automations/Run?id=@runId">Run @runId</a>
+                                        }
+                                        else if (e.Status == ConnectorEventStatus.Pending)
+                                        {
+                                            <span class="mat-pill mat-pill--info">Waits</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="mat-pill mat-pill--plain" title="@e.Note">Skipped</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </section>
+}
