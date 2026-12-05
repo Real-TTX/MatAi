@@ -1,5 +1,6 @@
 @page
 @model MatAi.Web.Pages.Agents.EditModel
+@inject MatAi.Core.Agents.CredentialService Vault
 @using MatAi.Core.Agents
 @{
     var title = Model.IsEdit ? Model.Current?.Name ?? "Agent" : "Add an agent";
@@ -45,18 +46,18 @@
         <div class="mat-card__body mat-stack">
             @if (Model.Credentials.Count == 0)
             {
-                <p class="mat-muted">The vault is empty. <a href="/Credentials/Edit">Add a credential</a> for a server, an API or an MCP server first.</p>
+                <p class="mat-muted">The vault is empty. <a href="/Credentials/Edit">Add a connector</a> first: a mailbox, WhatsApp, the web, a browser, a server, an API or an MCP server.</p>
             }
             else
             {
                 <fieldset class="mat-field mat-fieldset">
-                    <legend class="mat-legend">Credentials</legend>
+                    <legend class="mat-legend">Connectors</legend>
                     <div class="mat-checks">
                         @foreach (var c in Model.Credentials)
                         {
                             <label class="mat-check">
                                 <input type="checkbox" name="Input.CredentialIds" value="@c.Id" checked="@Model.Input.CredentialIds.Contains(c.Id)" />
-                                <span class="mat-check__text"><span class="mat-mono">@c.Name</span> <span class="mat-muted">@CredentialService.KindLabel(c.Kind), @CredentialService.TargetOf(c)</span></span>
+                                <span class="mat-check__text"><span class="mat-mono">@c.Name</span> <span class="mat-muted">@CredentialService.KindLabel(c.Kind), @Vault.Target(c)</span></span>
                             </label>
                         }
                     </div>

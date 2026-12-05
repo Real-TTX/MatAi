@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using MatAi.Core.Connectors;
 using MatAi.Core.Data;
 using MatAi.Core.Entities;
 using MatAi.Core.Security;
@@ -7,7 +8,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MatAi.Core.Agents;
 
-/// <summary>What a person enters for a credential. <see cref="Secret"/> empty on a change keeps the stored one; <see cref="Generate"/> makes a new SSH key.</summary>
+/// <summary>
+/// What a person enters for a credential. <see cref="Secret"/> empty on a change keeps the stored one; <see cref="Generate"/> makes a new SSH key. A connector's
+/// fields are <see cref="Settings"/> by their keys, its secrets among them (an empty secret keeps the stored one).
+/// </summary>
 public sealed record CredentialInput(
     string Name,
     CredentialKind Kind,
@@ -20,13 +24,14 @@ public sealed record CredentialInput(
     string? Secret = null,
     string? Passphrase = null,
     bool Generate = false,
-    string? Note = null);
+    string? Note = null,
+    IReadOnlyDictionary<string, string?>? Settings = null);
 
 /// <summary>What an <c>ai.tools</c> binding did to the vault: the credential, the key when it was made now, whether the credential is new.</summary>
 public sealed record ToolBinding(Credential Credential, string? Key, bool Created);
 
 /// <summary>A credential with its secret in plain text, for a tool that is about to use it; never leaves MatAi.Core's tools.</summary>
-public sealed record UnlockedCredential(Credential Credential, string? Secret, string? Passphrase);
+public sealed record UnlockedCredential(Credential Credential, string? Secret, string? Passphrase, string? Secret2 = null);
 
 /// <summary>
 /// The vault: credentials that agents may use without seeing them. A secret is encrypted with the app's Data Protection keys (<see cref="ISecretProtector"/>) when
@@ -37,12 +42,16 @@ public sealed partial class CredentialService
 {
     private readonly MatAiDbContext _db;
     private readonly ISecretProtector _protector;
+    private readonly ConnectorRegistry _connectors;
 
-    public CredentialService(MatAiDbContext db, ISecretProtector protector)
+    public CredentialService(MatAiDbContext db, ISecretProtector protector, ConnectorRegistry connectors)
     {
         _db = db;
         _protector = protector;
+        _connectors = connectors;
     }
+
+    public ConnectorRegistry Connectors => _connectors;
 
     public Task<List<Credential>> ListAsync(CancellationToken ct = default)
         => _db.Credentials.AsNoTracking().OrderBy(c => c.Name).ToListAsync(ct);
@@ -56,7 +65,11 @@ public sealed partial class CredentialService
             .GroupBy(g => g.CredentialId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
 
     /// <summary>The checks of <paramref name="input"/>, by field (an empty key is about the whole form).</summary>
-    public async Task<List<(string Field, string Message)>> ValidateAsync(long? id, CredentialInput input, Credential? current, CancellationToken ct = default)
+    public Task<List<(string Field, string Message)>> ValidateAsync(long? id, CredentialInput input, Credential? current, CancellationToken ct = default)
+        => ValidateAsync(id, input, current, new ConnectorSettings(input.Settings), ct);
+
+    /// <summary>The checks; a connector also completes <paramref name="settings"/> (a preset's servers, a made verify token), which the save then keeps.</summary>
+    private async Task<List<(string Field, string Message)>> ValidateAsync(long? id, CredentialInput input, Credential? current, ConnectorSettings settings, CancellationToken ct)
     {
         var errors = new List<(string, string)>();
         var name = input.Name?.Trim() ?? string.Empty;
@@ -141,6 +154,16 @@ public sealed partial class CredentialService
                 }
 
                 break;
+
+            default:
+                if (_connectors.For(input.Kind) is not { } connector)
+                {
+                    errors.Add(("Kind", "Choose a kind."));
+                    break;
+                }
+
+                ValidateConnector(connector, settings, current, errors);
+                break;
         }
 
         if (hasSecret && (input.Secret!.Length > 16_000 || input.Secret.Contains('\0')))
@@ -165,7 +188,8 @@ public sealed partial class CredentialService
             return (null, [(string.Empty, "The credential no longer exists.")]);
         }
 
-        var errors = await ValidateAsync(id, input, credential, ct);
+        var settings = new ConnectorSettings(input.Settings);
+        var errors = await ValidateAsync(id, input, credential, settings, ct);
         if (errors.Count > 0)
         {
             return (null, errors);
@@ -189,6 +213,25 @@ public sealed partial class CredentialService
             credential.Port = port == 22 ? null : port;
             credential.Username = input.Username!.Trim();
         }
+        else if (_connectors.For(credential.Kind) is { } connector)
+        {
+            credential.Settings = settings.ToJson(connector.Fields);
+            foreach (var field in connector.Fields.Where(f => f.Type == ConnectorFieldType.Secret))
+            {
+                if (settings[field.Key] is { } secret)
+                {
+                    var protectedSecret = _protector.Protect(secret);
+                    if (field.SecretSlot == 2)
+                    {
+                        credential.Secret2Protected = protectedSecret;
+                    }
+                    else
+                    {
+                        credential.SecretProtected = protectedSecret;
+                    }
+                }
+            }
+        }
         else
         {
             credential.BaseUrl = input.BaseUrl!.Trim();
@@ -209,7 +252,7 @@ public sealed partial class CredentialService
             credential.PublicKey = pair.PublicKey;
             credential.Fingerprint = pair.Fingerprint;
         }
-        else if (credential.Kind != CredentialKind.SshKey && !string.IsNullOrWhiteSpace(input.Secret))
+        else if (credential.Kind != CredentialKind.SshKey && !credential.IsConnector && !string.IsNullOrWhiteSpace(input.Secret))
         {
             credential.SecretProtected = _protector.Protect(input.Secret.Trim());
         }
@@ -305,6 +348,7 @@ public sealed partial class CredentialService
         await _db.AgentCredentials.IgnoreQueryFilters().Where(g => g.CredentialId == id).ExecuteDeleteAsync(ct);
         credential.SecretProtected = null;
         credential.PassphraseProtected = null;
+        credential.Secret2Protected = null;
         _db.Credentials.Remove(credential);
         await _db.SaveChangesAsync(ct);
     }
@@ -319,8 +363,34 @@ public sealed partial class CredentialService
     public async Task<UnlockedCredential?> UnlockAsync(long agentId, long credentialId, CancellationToken ct = default)
     {
         var credential = await _db.AgentCredentials.AsNoTracking().Where(g => g.AgentId == agentId && g.CredentialId == credentialId).Select(g => g.Credential!).FirstOrDefaultAsync(ct);
-        return credential is null ? null : new UnlockedCredential(credential, _protector.UnprotectNullable(credential.SecretProtected), _protector.UnprotectNullable(credential.PassphraseProtected));
+        return credential is null ? null : Unlocked(credential);
     }
+
+    /// <summary>
+    /// Whether a connector answers with what is stored (the Test button of its page, an administrator's): it runs without a grant and without an agent. Null for a
+    /// credential that is not a connector.
+    /// </summary>
+    public async Task<ConnectorTest?> TestAsync(long id, CancellationToken ct = default)
+    {
+        var credential = await _db.Credentials.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id, ct);
+        if (credential is null || _connectors.For(credential.Kind) is not { } connector)
+        {
+            return null;
+        }
+
+        return await connector.TestAsync(Unlocked(credential), ct);
+    }
+
+    /// <summary>A connector with its secrets, for its webhook or an automation's reply (not for an agent: those go through <see cref="UnlockAsync"/>).</summary>
+    public async Task<UnlockedCredential?> UnlockConnectorAsync(long id, CredentialKind kind, CancellationToken ct = default)
+    {
+        var credential = await _db.Credentials.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id && c.Kind == kind, ct);
+        return credential is null ? null : Unlocked(credential);
+    }
+
+    private UnlockedCredential Unlocked(Credential credential)
+        => new(credential, _protector.UnprotectNullable(credential.SecretProtected), _protector.UnprotectNullable(credential.PassphraseProtected),
+            _protector.UnprotectNullable(credential.Secret2Protected));
 
     /// <summary>Counts a use and, the first time a host answers, pins its host key.</summary>
     public async Task RecordUseAsync(long credentialId, string? hostKey, CancellationToken ct = default)
@@ -333,7 +403,11 @@ public sealed partial class CredentialService
         }
     }
 
-    /// <summary>Where a credential reaches: <c>user@host:port</c>, or its address.</summary>
+    /// <summary>Where a credential reaches, also a connector (its own words: <c>me@gmail.com</c>, <c>WhatsApp 1234</c>).</summary>
+    public string Target(Credential credential)
+        => _connectors.For(credential.Kind) is { } connector ? connector.TargetOf(credential) : TargetOf(credential);
+
+    /// <summary>Where a credential of SSH, an API or an MCP server reaches: <c>user@host:port</c>, or its address.</summary>
     public static string TargetOf(Credential credential)
         => credential.IsSsh
             ? $"{credential.Username}@{credential.Host}{(credential.Port is { } p && p != 22 ? ":" + p : string.Empty)}"
@@ -346,8 +420,68 @@ public sealed partial class CredentialService
         CredentialKind.SshPassword => "SSH password",
         CredentialKind.ApiToken => "API token",
         CredentialKind.McpServer => "MCP server",
+        CredentialKind.Mailbox => "Mailbox",
+        CredentialKind.WhatsApp => "WhatsApp",
+        CredentialKind.Web => "Web",
+        CredentialKind.Browser => "Browser",
         _ => kind.ToString(),
     };
+
+    /// <summary>
+    /// The checks of a connector's form that every connector shares (a required field that is shown and empty, a number, the length), then its own; the errors
+    /// by field key.
+    /// </summary>
+    private static void ValidateConnector(IConnector connector, ConnectorSettings settings, Credential? current, List<(string Field, string Message)> errors)
+    {
+        var secretKeys = connector.Fields.Where(f => f.Type == ConnectorFieldType.Secret).ToDictionary(f => f.SecretSlot, f => f.Key);
+        var secrets = new SecretState(
+            current is null,
+            secretKeys.TryGetValue(1, out var k1) && settings[k1] is not null,
+            secretKeys.TryGetValue(2, out var k2) && settings[k2] is not null,
+            current?.SecretProtected is not null,
+            current?.Secret2Protected is not null);
+        foreach (var field in connector.Fields)
+        {
+            var shown = field.ShowIf is null || (field.ShowValues ?? string.Empty).Split(',').Contains(settings[field.ShowIf] ?? connector.Fields.FirstOrDefault(f => f.Key == field.ShowIf)?.Default ?? string.Empty);
+            if (!shown)
+            {
+                settings[field.Key] = null;
+                continue;
+            }
+
+            var value = settings[field.Key];
+            if (value is null && field.Default is not null && field.Type is not (ConnectorFieldType.Secret or ConnectorFieldType.Check))
+            {
+                settings[field.Key] = value = field.Default;
+            }
+
+            if (value is { } text && (text.Length > field.MaxLength || (field.Type != ConnectorFieldType.Lines && text.Any(char.IsControl))))
+            {
+                errors.Add((field.Key, $"{field.Label}: at most {field.MaxLength} characters on one line."));
+            }
+            else if (field.Type == ConnectorFieldType.Number && value is not null && !int.TryParse(value, out _))
+            {
+                errors.Add((field.Key, $"{field.Label} is a number."));
+            }
+            else if (field.Type == ConnectorFieldType.Select && value is not null && field.Options.All(o => o.Value != value))
+            {
+                errors.Add((field.Key, $"Choose {field.Label.ToLowerInvariant()}."));
+            }
+            else if (field.Type == ConnectorFieldType.Check)
+            {
+                settings[field.Key] = value is "true" or "on" ? "true" : null;
+            }
+            else if (field.Required && field.Type != ConnectorFieldType.Secret && value is null)
+            {
+                errors.Add((field.Key, $"Please fill in {field.Label.ToLowerInvariant()}."));
+            }
+        }
+
+        if (errors.Count == 0)
+        {
+            connector.Validate(settings, secrets, current, errors);
+        }
+    }
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 

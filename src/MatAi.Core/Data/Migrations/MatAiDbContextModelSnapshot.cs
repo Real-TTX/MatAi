@@ -340,10 +340,42 @@ namespace MatAi.Core.Data.Migrations
                     b.Property<long>("OwnerUserId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("ReplyToSender")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("SourceCheckedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("SourceCredentialId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SourceCursor")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceError")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceFolder")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceFrom")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceMatch")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Task")
                         .IsRequired()
                         .HasMaxLength(20000)
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("ThreadPerSender")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("TimeZone")
                         .IsRequired()
@@ -386,6 +418,8 @@ namespace MatAi.Core.Data.Migrations
 
                     b.HasIndex("NextRunUtc");
 
+                    b.HasIndex("SourceCredentialId");
+
                     b.ToTable("Automation", (string)null);
                 });
 
@@ -422,6 +456,9 @@ namespace MatAi.Core.Data.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("TEXT");
 
+                    b.Property<long?>("EventId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Input")
                         .HasMaxLength(16000)
                         .HasColumnType("TEXT");
@@ -435,6 +472,17 @@ namespace MatAi.Core.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("MailedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("RepliedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReplyError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReplyTo")
+                        .HasMaxLength(320)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Result")
@@ -661,6 +709,89 @@ namespace MatAi.Core.Data.Migrations
                     b.ToTable("ClientModelLimit", (string)null);
                 });
 
+            modelBuilder.Entity("MatAi.Core.Entities.ConnectorEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("AutomationId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreateDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("CreateUserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CredentialId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ExternalId")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("NoReply")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("ReceivedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("RunId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Sender")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SenderName")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Source")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Subject")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(16000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdateDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("UpdateState")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("UpdateUserId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AutomationId", "ExternalId")
+                        .IsUnique();
+
+                    b.HasIndex("Status", "AutomationId");
+
+                    b.ToTable("ConnectorEvent", (string)null);
+                });
+
             modelBuilder.Entity("MatAi.Core.Entities.Conversation", b =>
                 {
                     b.Property<long>("Id")
@@ -683,6 +814,10 @@ namespace MatAi.Core.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("PinnedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ThreadKey")
+                        .HasMaxLength(320)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Title")
@@ -712,6 +847,8 @@ namespace MatAi.Core.Data.Migrations
                     b.HasIndex("AgentId");
 
                     b.HasIndex("AutomationId");
+
+                    b.HasIndex("AutomationId", "ThreadKey");
 
                     b.HasIndex("UserId", "LastMessageUtc");
 
@@ -788,8 +925,16 @@ namespace MatAi.Core.Data.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Secret2Protected")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("SecretProtected")
                         .HasMaxLength(20000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Settings")
+                        .HasMaxLength(8000)
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime>("UpdateDate")

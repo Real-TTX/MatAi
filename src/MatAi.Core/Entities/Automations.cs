@@ -14,6 +14,12 @@ public enum AutomationTrigger
 
     /// <summary>Once a week, on a day at a time of its time zone.</summary>
     Weekly = 3,
+
+    /// <summary>When a mail arrives in a mailbox of the vault (<see cref="Automation.SourceCredentialId"/>): one run per mail.</summary>
+    Mail = 4,
+
+    /// <summary>When a WhatsApp message arrives at a number of the vault (its webhook): one run per message.</summary>
+    WhatsApp = 5,
 }
 
 /// <summary>When the report of a run is mailed (through MatSMTP).</summary>
@@ -85,6 +91,94 @@ public class Automation : AuditableEntity
     public DateTime? NextRunUtc { get; set; }
 
     public DateTime? LastRunUtc { get; set; }
+
+    /// <summary>Mail and WhatsApp: the connector of the vault whose messages start it.</summary>
+    public long? SourceCredentialId { get; set; }
+
+    /// <summary>Mail: the folder that is watched (<c>INBOX</c> when empty).</summary>
+    public string? SourceFolder { get; set; }
+
+    /// <summary>
+    /// Mail and WhatsApp: only messages from these senders start it (addresses, <c>*@example.com</c>, numbers; one per line or separated by commas); empty: anyone.
+    /// </summary>
+    public string? SourceFrom { get; set; }
+
+    /// <summary>Mail and WhatsApp: only messages whose subject or text contains this start it (case ignored); empty: every message.</summary>
+    public string? SourceMatch { get; set; }
+
+    /// <summary>Mail and WhatsApp: the agent's last answer goes back to the sender (a reply mail, a WhatsApp message).</summary>
+    public bool ReplyToSender { get; set; }
+
+    /// <summary>Mail and WhatsApp: one conversation per sender, so the agent remembers what was said before (otherwise each message is a run of its own).</summary>
+    public bool ThreadPerSender { get; set; }
+
+    /// <summary>Mail: where the watching stands (<c>uidvalidity:uid</c> of the last mail seen); mail before it never starts a run.</summary>
+    public string? SourceCursor { get; set; }
+
+    /// <summary>Mail: when the mailbox was looked at last.</summary>
+    public DateTime? SourceCheckedUtc { get; set; }
+
+    /// <summary>Mail: why the last look failed (null when it worked).</summary>
+    public string? SourceError { get; set; }
+
+    public bool IsEventDriven => Trigger is AutomationTrigger.Mail or AutomationTrigger.WhatsApp;
+}
+
+/// <summary>Where a message that should start an automation stands.</summary>
+public enum ConnectorEventStatus
+{
+    /// <summary>Waits until the automation has no open run.</summary>
+    Pending = 0,
+
+    /// <summary>A run was started for it (<see cref="ConnectorEvent.RunId"/>).</summary>
+    Started = 1,
+
+    /// <summary>It was not used: the automation was switched off or deleted, or the message was too old.</summary>
+    Skipped = 2,
+}
+
+/// <summary>
+/// A message (a mail, a WhatsApp message) that starts a run of an automation: the inbox between the connector and the runs, because an automation has one open run
+/// at a time and a message must not be lost while one runs. One row per automation that wants the message; its content is deleted with the runs.
+/// </summary>
+public class ConnectorEvent : AuditableEntity
+{
+    public long AutomationId { get; set; }
+
+    public long CredentialId { get; set; }
+
+    /// <summary>Where it came from: <see cref="AutomationTrigger.Mail"/> or <see cref="AutomationTrigger.WhatsApp"/>.</summary>
+    public AutomationTrigger Source { get; set; }
+
+    /// <summary>The message's own id (a mail's Message-ID, WhatsApp's wamid): the same message never starts the automation twice.</summary>
+    public string ExternalId { get; set; } = string.Empty;
+
+    /// <summary>The sender: a mail address, a WhatsApp number (digits, as WhatsApp gives it).</summary>
+    public string Sender { get; set; } = string.Empty;
+
+    /// <summary>The sender's name as the message gives it.</summary>
+    public string? SenderName { get; set; }
+
+    /// <summary>Mail: the subject.</summary>
+    public string? Subject { get; set; }
+
+    /// <summary>The text of the message (a mail's plain text, cut).</summary>
+    public string Text { get; set; } = string.Empty;
+
+    /// <summary>Mail: the folder and the UID (<c>INBOX:42</c>), for the agent's tools and a reply.</summary>
+    public string? Reference { get; set; }
+
+    public DateTime ReceivedUtc { get; set; }
+
+    public ConnectorEventStatus Status { get; set; }
+
+    public long? RunId { get; set; }
+
+    /// <summary>Why it was skipped.</summary>
+    public string? Note { get; set; }
+
+    /// <summary>The sender is never answered (a mailing list, a newsletter): a reply could go to many or start a loop.</summary>
+    public bool NoReply { get; set; }
 }
 
 /// <summary>How a run of an automation started.</summary>
@@ -93,6 +187,12 @@ public enum AutomationStart
     Manual = 0,
     Schedule = 1,
     Webhook = 2,
+
+    /// <summary>A mail arrived (<see cref="AutomationRun.EventId"/>).</summary>
+    Mail = 3,
+
+    /// <summary>A WhatsApp message arrived (<see cref="AutomationRun.EventId"/>).</summary>
+    WhatsApp = 4,
 }
 
 /// <summary>Where a run of an automation stands.</summary>
@@ -164,6 +264,17 @@ public class AutomationRun : AuditableEntity
 
     /// <summary>The person who started it by hand or stopped it.</summary>
     public long? ByUserId { get; set; }
+
+    /// <summary>The message that started it (a mail, a WhatsApp message).</summary>
+    public long? EventId { get; set; }
+
+    /// <summary>Who it answers when the automation replies (an address, a number), and when the answer went out.</summary>
+    public string? ReplyTo { get; set; }
+
+    public DateTime? RepliedUtc { get; set; }
+
+    /// <summary>Why the answer to the sender did not go out (null when it did, or none was due).</summary>
+    public string? ReplyError { get; set; }
 
     public bool IsOpen => Status is AutomationRunStatus.Queued or AutomationRunStatus.Running or AutomationRunStatus.Waiting;
 }

@@ -21,9 +21,12 @@
 // MatAi and this check reach the stub (the profile is then OpenAI-compatible at that address, the ChatGPT sign-in is confirmed over HTTP); start the site with
 // MatAi__ChatGpt__Issuer=<that address> and MatAi__ChatGpt__BackendBase=<that address>/backend-api/codex, and run with MATAI_E2E_SSHD=off MATAI_E2E_MAIL=off.
 // With MAT_FRAME_ANCESTORS=<that address> too, AI Chat is checked in a frame of the stub's origin, as in the window of MatOS's home screen (chat.js).
-// AI Chat (/Chat) has its own check: chat.js. MATAI_E2E_SHOTS=<folder> keeps pictures.
+// AI Chat (/ and /Chat) has its own check: chat.js. MATAI_E2E_SHOTS=<folder> keeps pictures.
+// The connectors (the start page, the form of a connector, web_fetch, a WhatsApp number's signed webhook; with MATAI_E2E_CHROME a headless Chrome, with
+// MATAI_E2E_IMAP and MATAI_E2E_SMTP a mail server whose mail starts an automation that answers): connectors.js.
 const { chromium } = require('playwright-core');
 const checkChat = require('./chat');
+const checkConnectors = require('./connectors');
 const { execFileSync } = require('child_process');
 
 const base = (process.argv[2] || 'http://localhost:2310').replace(/\/$/, '');
@@ -103,7 +106,7 @@ async function sweep(page) {
   // The chats of the check (by their first question or the name it gave them), through the chat's own API with the token of the page.
   await page.goto(base + '/Chat');
   const chats = await page.$$eval('li[data-conv]', items => items
-    .filter(li => /Hello from the browser check|run: uptime|Renamed e2e|Throwaway e2e|Image e2e/.test(li.textContent))
+    .filter(li => /Hello from the browser check|run: uptime|Renamed e2e|Throwaway e2e|Image e2e|tool: web_fetch|tool: browser_/.test(li.textContent))
     .map(li => Number(li.getAttribute('data-conv'))));
   for (const id of chats) {
     await page.evaluate(conversationId => fetch('/chat/api/delete', {
@@ -129,7 +132,7 @@ async function layoutOk(page, label) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const browser = await chromium.launch({ ...__launchTarget('msedge'), headless: true });
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await ctx.newPage();
   page.on('pageerror', e => problems.push('JS: ' + e.message));
@@ -267,6 +270,7 @@ async function layoutOk(page, label) {
   expect((await page.locator('main').innerText()).includes(`Bound ${tag}`), 'the Connections page lists the bound app');
 
   const chatPage = await checkChat({ base, page, browser, cookies, tag, expect, layoutOk, stubUrl, shots: process.env.MATAI_E2E_SHOTS, chatModelId, expectedErrors });
+  const connectorPages = await checkConnectors({ base, page, tag, expect, submit, idOf, confirmed, stubUrl });
 
   const agentPages = [];
   if (sshd !== 'off') {
@@ -530,7 +534,7 @@ async function layoutOk(page, label) {
   }
 
   console.log('every page: light, dark, phone');
-  const pages = [...agentPages, ...chatgptPages, '/', '/Chat', chatPage, '/Profiles', `/Profiles/Edit?id=${profileId}`, '/Models', `/Models/Edit?id=${localModelId}`, '/Models/Edit', '/Agents/Edit',
+  const pages = [...agentPages, ...chatgptPages, ...connectorPages, '/', '/Chat', chatPage, '/Profiles', `/Profiles/Edit?id=${profileId}`, '/Models', `/Models/Edit?id=${localModelId}`, '/Models/Edit', '/Agents/Edit',
     '/Assistants/Edit', '/Policies/Edit', '/Policies', policyHref, '/Clients', '/Clients/Edit',
     '/Usage', '/Usage?by=model', '/Prices', '/Assistants', '/Users', '/Activity', '/Connections', '/Settings', '/Account/Profile', '/Account/Security'];
   for (const [label, options] of views) {
@@ -565,3 +569,20 @@ async function layoutOk(page, label) {
   problems.forEach(p => console.log(' - ' + p));
   process.exit(problems.length ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });
+
+// On Windows, Playwright's own headless shell instead of Edge/Chrome: at start-up Edge checks whether the
+// Windows account has a blank password by signing in without one, and that counts as a failed logon.
+// Playwright gives every launch a fresh profile, so every run costs one, and ten lock the account.
+// Elsewhere (CI on Linux) and without an installed headless shell the channel stays as it was.
+function __launchTarget(channel) {
+  if (process.platform !== 'win32') return { channel };
+  const fs = process.getBuiltinModule('fs'), path = process.getBuiltinModule('path');
+  const root = path.join(process.env.LOCALAPPDATA || '', 'ms-playwright');
+  const shells = fs.existsSync(root) ? fs.readdirSync(root).filter(d => d.startsWith('chromium_headless_shell-')) : [];
+  shells.sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+  for (const d of shells) {
+    const exe = path.join(root, d, 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
+    if (fs.existsSync(exe)) return { executablePath: exe };
+  }
+  return { channel };
+}

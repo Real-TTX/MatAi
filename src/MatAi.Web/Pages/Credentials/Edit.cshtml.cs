@@ -1,6 +1,8 @@
 using System.ComponentModel.DataAnnotations;
 using MatAi.Core.Activity;
 using MatAi.Core.Agents;
+using MatAi.Core.Configuration;
+using MatAi.Core.Connectors;
 using MatAi.Core.Entities;
 using MatAi.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
@@ -10,20 +12,29 @@ namespace MatAi.Web.Pages.Credentials;
 
 /// <summary>
 /// Create or change a credential of the vault. The secret goes one way: it is encrypted on save and never put into the page again (an empty field keeps it);
-/// an SSH key pair is made here on request and its public key shown to copy. The pinned host key of a server can be forgotten.
+/// an SSH key pair is made here on request and its public key shown to copy. The pinned host key of a server can be forgotten. A connector (mailbox, WhatsApp,
+/// web, browser) brings its own fields (<see cref="IConnector.Fields"/>, drawn by the page) and a Test button; a WhatsApp number shows its webhook.
 /// </summary>
 public class EditModel : PageModel
 {
     private readonly CredentialService _credentials;
     private readonly AgentService _agents;
     private readonly ActivityService _activity;
+    private readonly SystemConfigService _config;
 
-    public EditModel(CredentialService credentials, AgentService agents, ActivityService activity)
+    public EditModel(CredentialService credentials, AgentService agents, ActivityService activity, SystemConfigService config)
     {
         _credentials = credentials;
         _agents = agents;
         _activity = activity;
+        _config = config;
     }
+
+    /// <summary>The connectors, for the select of kinds and their fields.</summary>
+    public ConnectorRegistry Connectors => _credentials.Connectors;
+
+    /// <summary>The address of MatAi as Meta reaches it (the webhook of a WhatsApp number).</summary>
+    public string PublicBase { get; private set; } = string.Empty;
 
     [BindProperty(SupportsGet = true, Name = "id")]
     public long? Id { get; set; }
@@ -76,6 +87,9 @@ public class EditModel : PageModel
         public string? Scheme { get; set; } = "Bearer";
 
         public string? Token { get; set; }
+
+        /// <summary>A connector's fields by their keys (its secrets among them, never filled in by the page).</summary>
+        public Dictionary<string, string?> Settings { get; set; } = [];
     }
 
     public async Task<IActionResult> OnGetAsync()
@@ -103,6 +117,7 @@ public class EditModel : PageModel
             BaseUrl = Current.BaseUrl,
             HeaderName = Current.HeaderName,
             Scheme = Current.Scheme,
+            Settings = ConnectorSettings.Of(Current).Values.ToDictionary(v => v.Key, v => (string?)v.Value),
         };
         return Page();
     }
@@ -121,14 +136,16 @@ public class EditModel : PageModel
         }
 
         var kind = Current?.Kind ?? Input.Kind;
+        var connector = Connectors.For(kind);
         var secret = kind switch
         {
             CredentialKind.SshKey => Input.KeyMode == "paste" ? Input.PrivateKey : null,
             CredentialKind.SshPassword => Input.Password,
+            _ when connector is not null => null,
             _ => Input.Token,
         };
         var input = new CredentialInput(Input.Name, kind, Input.Host, Input.Port, Input.Username, Input.BaseUrl, Input.HeaderName, Input.Scheme ?? string.Empty, secret,
-            Input.Passphrase, kind == CredentialKind.SshKey && Input.KeyMode == "generate", Input.Note);
+            Input.Passphrase, kind == CredentialKind.SshKey && Input.KeyMode == "generate", Input.Note, connector is null ? null : Input.Settings);
         var (credential, errors) = await _credentials.SaveAsync(Id, input, HttpContext.RequestAborted);
         if (credential is null)
         {
@@ -137,6 +154,7 @@ public class EditModel : PageModel
                 var field = key switch
                 {
                     "Secret" => kind switch { CredentialKind.SshKey => "PrivateKey", CredentialKind.SshPassword => "Password", _ => "Token" },
+                    _ when connector?.Fields.Any(f => f.Key == key) == true => $"Settings[{key}]",
                     _ => key,
                 };
                 ModelState.AddModelError(field.Length == 0 ? string.Empty : "Input." + field, message);
@@ -144,6 +162,11 @@ public class EditModel : PageModel
 
             // A secret never goes back into the page.
             Input.PrivateKey = Input.Passphrase = Input.Password = Input.Token = null;
+            foreach (var field in connector?.Fields.Where(f => f.Type == ConnectorFieldType.Secret) ?? [])
+            {
+                Input.Settings.Remove(field.Key);
+            }
+
             return Page();
         }
 
@@ -155,8 +178,35 @@ public class EditModel : PageModel
             return RedirectToPage("/Credentials/Edit", new { id = credential.Id });
         }
 
+        if (credential.IsConnector)
+        {
+            TempData["StatusMessage"] = credential.Kind == CredentialKind.WhatsApp && Id is null
+                ? "Saved. Enter the webhook below at Meta, then test the number."
+                : "Saved. Test it with the button below.";
+            return RedirectToPage("/Credentials/Edit", new { id = credential.Id });
+        }
+
         TempData["StatusMessage"] = "Saved.";
         return RedirectToPage("/Credentials/Index");
+    }
+
+    /// <summary>Tests a connector with what is stored (it signs in, connects, asks Meta …) and says what it found.</summary>
+    public async Task<IActionResult> OnPostTestAsync()
+    {
+        await PrepareAsync();
+        if (Current is null)
+        {
+            return NotFound();
+        }
+
+        var test = await _credentials.TestAsync(Current.Id, HttpContext.RequestAborted);
+        TempData["StatusMessage"] = test?.Message ?? "This credential has no test.";
+        if (test is not { Ok: true })
+        {
+            TempData["IsError"] = true;
+        }
+
+        return RedirectToPage("/Credentials/Edit", new { id = Current.Id });
     }
 
     public async Task<IActionResult> OnPostForgetHostKeyAsync()
@@ -195,6 +245,8 @@ public class EditModel : PageModel
 
     private async Task PrepareAsync()
     {
+        var publicUrl = (await _config.GetAsync(HttpContext.RequestAborted)).PublicUrl;
+        PublicBase = (publicUrl ?? $"{Request.Scheme}://{Request.Host}{Request.PathBase}").TrimEnd('/');
         if (Id is not null)
         {
             Current = await _credentials.FindAsync(Id.Value, HttpContext.RequestAborted);
@@ -205,3 +257,6 @@ public class EditModel : PageModel
         }
     }
 }
+
+/// <summary>What the partial of a connector's fields needs: the connector, the values to show, and whether its secrets are stored already.</summary>
+public sealed record ConnectorForm(IConnector Connector, IReadOnlyDictionary<string, string?> Values, bool HasSecret, bool HasSecret2);

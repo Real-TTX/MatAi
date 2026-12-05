@@ -160,7 +160,9 @@ builder.Services.AddRazorPages(options =>
     options.Conventions.AllowAnonymousToPage("/Error");
     options.Conventions.AllowAnonymousToPage("/StatusCode");
     options.Conventions.AllowAnonymousToFolder("/Public");
-    foreach (var folder in new[] { "/Profiles", "/Models", "/Policies", "/Clients", "/Usage", "/Prices", "/Assistants", "/Agents", "/Automations", "/Credentials", "/Users", "/Activity", "/Connections", "/Settings" })
+    // The start page is AI Chat, as in ChatGPT; the overview of the gateway is the administrators' /Overview.
+    options.Conventions.AddPageRoute("/Chat/Index", string.Empty);
+    foreach (var folder in new[] { "/Overview", "/Profiles", "/Models", "/Policies", "/Clients", "/Usage", "/Prices", "/Assistants", "/Agents", "/Automations", "/Credentials", "/Users", "/Activity", "/Connections", "/Settings" })
     {
         options.Conventions.AuthorizeFolder(folder, AuthConstants.AdminPolicy);
     }
@@ -218,6 +220,7 @@ app.MapEngineApi();
 app.MapChatApi();
 app.MapAssistantApi();
 app.MapAutomationHooks();
+app.MapConnectorHooks();
 app.MapMatPlatform();
 
 // The theme of the toolkit's button, kept with the account.

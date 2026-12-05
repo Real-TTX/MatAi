@@ -48,7 +48,7 @@ public sealed class PlatformApiTests
         Assert.Null(chat["audience"]);
         Assert.Null(chat["roles"]);
         var matai = launchers[1]!;
-        Assert.Equal(("admin", "/", "#a21caf"), ((string?)matai["audience"], (string?)matai["url"], (string?)matai["accent"]));
+        Assert.Equal(("admin", "/Overview", "#a21caf"), ((string?)matai["audience"], (string?)matai["url"], (string?)matai["accent"]));
         Assert.Equal(["admin"], matai["roles"]!.AsArray().Select(r => (string?)r).ToList());
 
         var quick = api["quickActions"]!.AsArray();

@@ -84,6 +84,11 @@ public class AiFactory : WebApplicationFactory<Program>
             services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Agents.ISshRunner>(FakeSsh.Instance));
             services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Agents.IMcpConnector>(FakeMcp.Instance));
             services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Mail.IMailSender>(FakeMail.Instance));
+            // The connectors reach no mailbox, no Meta, no web and no browser: fakes that record what they were asked.
+            services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Connectors.Mail.IMailboxClient>(FakeMailbox.Instance));
+            services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Connectors.WhatsApp.IWhatsAppClient>(FakeWhatsApp.Instance));
+            services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Connectors.Web.IWebReader>(FakeWeb.Instance));
+            services.Replace(ServiceDescriptor.Singleton<MatAi.Core.Connectors.Browser.IBrowserDriver>(FakeBrowser.Instance));
 
             // A ChatGPT account signs in at and calls the fake OpenAI (never a real account); a code is asked for every second.
             services.Replace(ServiceDescriptor.Singleton(new MatAi.Core.Providers.ChatGpt.ChatGptEndpoints(FakeChatGpt.Issuer, FakeChatGpt.Backend, 1)));

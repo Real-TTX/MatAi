@@ -15,7 +15,7 @@ public sealed class PagesTests
 {
     private static readonly string[] AdminPages =
     [
-        "/", "/Profiles", "/Profiles/Edit", "/Models", "/Models/Edit", "/Policies", "/Policies/Edit", "/Connections", "/Clients", "/Clients/Edit", "/Usage", "/Usage?by=model", "/Usage?by=day", "/Usage/Prompts",
+        "/", "/Overview", "/Profiles", "/Profiles/Edit", "/Models", "/Models/Edit", "/Policies", "/Policies/Edit", "/Connections", "/Clients", "/Clients/Edit", "/Usage", "/Usage?by=model", "/Usage?by=day", "/Usage/Prompts",
         "/Prices", "/Assistants", "/Assistants/Edit", "/Users", "/Users/Edit", "/Activity", "/Settings", "/Chat", "/Account/Profile", "/Account/Profile?tab=password",
         "/Account/Security",
     ];
@@ -54,13 +54,12 @@ public sealed class PagesTests
         var browser = _site.Browser();
 
         Assert.Equal("/", await AiFactory.SignInAsync(browser, name, "User-Password-2026"));
-        var home = await browser.GetAsync("/");
-        Assert.Equal(HttpStatusCode.Redirect, home.StatusCode);
-        Assert.Equal("/Chat", home.Headers.Location!.OriginalString);
+        // The start page is the chat, as in ChatGPT.
+        Assert.Contains("data-chat-new", await browser.GetStringAsync("/"), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/Chat")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/Account/Profile")).StatusCode);
 
-        foreach (var page in new[] { "/Profiles", "/Models", "/Policies", "/Connections", "/Clients/Edit", "/Usage", "/Prices", "/Assistants", "/Users", "/Activity", "/Settings" })
+        foreach (var page in new[] { "/Overview", "/Profiles", "/Models", "/Policies", "/Connections", "/Clients/Edit", "/Usage", "/Prices", "/Assistants", "/Users", "/Activity", "/Settings" })
         {
             var response = await browser.GetAsync(page);
             Assert.True(response.StatusCode == HttpStatusCode.Redirect && response.Headers.Location!.OriginalString.Contains("/Account/AccessDenied", StringComparison.Ordinal), page);

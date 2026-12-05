@@ -1,0 +1,119 @@
+@page
+@model MatAi.Web.Pages.Overview.IndexModel
+@{
+    ViewData["Title"] = "Overview";
+    ViewData["PageSub"] = "The gateway at a glance: what the apps, the chat and the assistants used.";
+    var failing = Model.Profiles.Where(p => p.Enabled && p.IsFailing).ToList();
+    var routed = Model.Models.Count(MatAi.Core.Gateway.VirtualModelService.IsUsable);
+}
+
+<div class="mat-stats">
+    <a class="mat-stat" href="/Usage">
+        <span class="mat-stat__label">Requests</span>
+        <span class="mat-stat__value">@Ui.Number(Model.Summary.Requests24h)</span>
+        @if (Model.Summary.Failed24h > 0)
+        {
+            <span class="mat-stat__delta mat-stat__delta--down">24 h, @Model.Summary.Failed24h failed</span>
+        }
+        else
+        {
+            <span class="mat-stat__delta">last 24 h</span>
+        }
+        @Ui.Icon("activity", "mat-stat__icon")
+    </a>
+    <a class="mat-stat" href="/Usage">
+        <span class="mat-stat__label">Tokens</span>
+        <span class="mat-stat__value">@Ui.Short(Model.Summary.TokensThisMonth)</span>
+        <span class="mat-stat__delta">this month</span>
+        @Ui.Icon("bar-chart", "mat-stat__icon")
+    </a>
+    <a class="mat-stat" href="/Usage">
+        <span class="mat-stat__label">Cost</span>
+        <span class="mat-stat__value">@Ui.Dollars(Model.Summary.CostThisMonthMicros)</span>
+        <span class="mat-stat__delta">this month, estimate</span>
+        @Ui.Icon("dollar", "mat-stat__icon")
+    </a>
+    <a class="mat-stat @(failing.Count > 0 ? "mat-stat--danger" : "")" href="/Profiles">
+        <span class="mat-stat__label">Failing</span>
+        <span class="mat-stat__value">@failing.Count</span>
+        <span class="mat-stat__delta">of @Model.Profiles.Count profiles</span>
+        @Ui.Icon("plug", "mat-stat__icon")
+    </a>
+    <a class="mat-stat" href="/Clients">
+        <span class="mat-stat__label">Clients</span>
+        <span class="mat-stat__value">@Model.Clients</span>
+        @Ui.Icon("key", "mat-stat__icon")
+    </a>
+    <a class="mat-stat" href="/Chat">
+        <span class="mat-stat__label">Chats</span>
+        <span class="mat-stat__value">@Model.Conversations</span>
+        @Ui.Icon("message-square", "mat-stat__icon")
+    </a>
+    <a class="mat-stat" href="/Assistants">
+        <span class="mat-stat__label">Assistants</span>
+        <span class="mat-stat__value">@Model.PublicAssistants</span>
+        @Ui.Icon("sparkles", "mat-stat__icon")
+    </a>
+</div>
+
+@if (Model.Profiles.Count == 0 || routed == 0 || Model.Clients == 0)
+{
+    <section class="mat-card ai-section">
+        <div class="mat-card__head"><h2 class="mat-card__title">Getting started</h2></div>
+        <div class="mat-card__body">
+            <ol class="ai-steps">
+                <li class="@(Model.Profiles.Count > 0 ? "is-done" : "")">@Ui.Icon(Model.Profiles.Count > 0 ? "check-circle" : "circle")<span><a href="/Profiles/Edit">Connect a provider</a>: an OpenAI, Anthropic, Gemini or Mistral key, Azure OpenAI, a local server like Ollama, or a ChatGPT account (its plan instead of a key).</span></li>
+                <li class="@(routed > 0 ? "is-done" : "")">@Ui.Icon(routed > 0 ? "check-circle" : "circle")<span><a href="/Models">Give the virtual models a route</a>: <span class="mat-mono">default</span>, <span class="mat-mono">fast</span>, <span class="mat-mono">smart</span> … point to a profile and one of its models (the profile's page routes them all in one step).</span></li>
+                <li class="@(Model.Clients > 0 ? "is-done" : "")">@Ui.Icon(Model.Clients > 0 ? "check-circle" : "circle")<span><a href="/Clients/Edit">Give an app its key</a>, or let MatOS bind every app that uses <span class="mat-mono">ai.openai</span>.</span></li>
+            </ol>
+        </div>
+    </section>
+}
+
+@if (failing.Count > 0)
+{
+    <div class="mat-alert mat-alert--danger ai-section" role="alert">
+        @Ui.Icon("plug")
+        <div class="mat-alert__body">
+            <strong>@(failing.Count == 1 ? "A profile fails" : $"{failing.Count} profiles fail")</strong>
+            <ul class="mat-alert__list">
+                @foreach (var profile in failing)
+                {
+                    <li><a href="/Profiles/Edit?id=@profile.Id">@profile.Name</a>: @profile.LastError</li>
+                }
+            </ul>
+        </div>
+    </div>
+}
+
+<section class="mat-card ai-section">
+    <div class="mat-card__head"><h2 class="mat-card__title">Latest requests</h2></div>
+    @if (Model.Recent.Count == 0)
+    {
+        <div class="mat-card__body"><p class="mat-muted">No request yet.</p></div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <thead>
+                    <tr><th>When</th><th>From</th><th>Model</th><th class="mat-hide-sm">Route</th><th class="mat-num">Tokens</th><th class="mat-hide-sm mat-num">Time</th><th>Result</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var r in Model.Recent)
+                    {
+                        <tr>
+                            <td>@Format.Ago(r.CreateDate)</td>
+                            <td>@Model.Caller(r)</td>
+                            <td class="mat-mono">@r.VirtualModel</td>
+                            <td class="mat-hide-sm mat-mono">@(r.ProviderModel ?? "–")</td>
+                            <td class="mat-num">@Ui.Number(r.InputTokens + r.OutputTokens)</td>
+                            <td class="mat-hide-sm mat-num">@(r.LatencyMs) ms</td>
+                            <td><partial name="_UsageStatus" model="r" /></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>

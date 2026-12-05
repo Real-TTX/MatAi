@@ -123,7 +123,8 @@ public sealed class FakeProvider : IAsyncDisposable
     /// <summary>
     /// What the fake agent model says: after a tool result <c>done: </c> and the result's first line; for the person's last message a tool call when it asks for
     /// one, else <c>echo: </c>. <c>run: cmd</c> calls <c>ssh_exec</c> on the first server it is offered (<c>run@web-9: cmd</c> names one), <c>read: path</c>
-    /// <c>ssh_read_file</c>, <c>http: METHOD /path</c> <c>http_request</c>, <c>mcp: tool</c> the offered function that ends with <c>__tool</c>, <c>loop</c> calls
+    /// <c>ssh_read_file</c>, <c>http: METHOD /path</c> <c>http_request</c>, <c>mcp: tool</c> the offered function that ends with <c>__tool</c>, <c>tool: name {json}</c>
+    /// any offered function with those arguments, <c>loop</c> calls
     /// <c>ssh_exec</c> again after every result. Two calls at once: <c>run: a && run: b</c> is not one, <c>both: a | b</c> is.
     /// </summary>
     private static JsonObject AgentMessage(JsonObject? body)
@@ -171,6 +172,7 @@ public sealed class FakeProvider : IAsyncDisposable
                 "run" => Call(tools, "ssh_exec", server, new JsonObject { ["command"] = rest }),
                 "read" => Call(tools, "ssh_read_file", server, new JsonObject { ["path"] = rest }),
                 "http" => Call(tools, "http_request", server, new JsonObject { ["method"] = rest.Split(' ', 2)[0], ["path"] = rest.Split(' ', 2).ElementAtOrDefault(1) ?? "/" }),
+                "tool" => AnyTool(tools, rest),
                 "mcp" => tools.Select(t => (string?)t["function"]?["name"]).FirstOrDefault(n => n?.EndsWith("__" + rest, StringComparison.Ordinal) == true) is { } fn
                     ? new JsonObject { ["id"] = "call_" + fn, ["type"] = "function", ["function"] = new JsonObject { ["name"] = fn, ["arguments"] = "{\"name\":\"web\"}" } }
                     : null,
@@ -186,6 +188,17 @@ public sealed class FakeProvider : IAsyncDisposable
         }
 
         return Ask(question) is { } one ? Calls(one) : new JsonObject { ["role"] = "assistant", ["content"] = "echo: " + question };
+    }
+
+    /// <summary><c>tool: name {json}</c>: a call of any offered function with these arguments (a connector's tool picks its only connection by itself).</summary>
+    private static JsonObject? AnyTool(List<JsonObject> tools, string rest)
+    {
+        var space = rest.IndexOf(' ');
+        var name = space < 0 ? rest : rest[..space];
+        var json = space < 0 ? "{}" : rest[(space + 1)..].Trim();
+        return tools.Any(t => (string?)t["function"]?["name"] == name)
+            ? new JsonObject { ["id"] = "call_" + Guid.NewGuid().ToString("N")[..8], ["type"] = "function", ["function"] = new JsonObject { ["name"] = name, ["arguments"] = json } }
+            : null;
     }
 
     private static JsonObject Calls(params JsonObject?[] calls) => new()

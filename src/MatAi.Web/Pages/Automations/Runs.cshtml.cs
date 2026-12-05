@@ -24,6 +24,8 @@ public class RunsModel : PageModel
     {
         AutomationStart.Schedule => "Schedule",
         AutomationStart.Webhook => "Webhook",
+        AutomationStart.Mail => "A mail",
+        AutomationStart.WhatsApp => "A WhatsApp message",
         _ => "By hand",
     };
 

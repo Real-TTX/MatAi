@@ -97,10 +97,11 @@ public sealed class AiPlatform(
         // not reads audience. The person's last chats are a list widget for the person who looks (MatOS shows it once it asks an app on a person's behalf).
         o.Launcher("chat", Ui.Chat.Name, Ui.Chat.Icon, Ui.Chat.Path, accent: Ui.Chat.Accent);
         o.QuickAction("chat", T("Neuer Chat", "New chat"), "edit", Ui.Chat.Path);
-        o.Launcher("matai", Ui.App.Name, "/img/logo.svg", "/", audience: MatAudience.Admin, accent: Ui.App.Accent, roles: ["admin"]);
+        o.Launcher("matai", Ui.App.Name, "/img/logo.svg", "/Overview", audience: MatAudience.Admin, accent: Ui.App.Accent, roles: ["admin"]);
         o.QuickAction("matai", T("Virtuelle Modelle", "Virtual models"), "layers", "/Models");
         o.QuickAction("matai", T("Nutzung", "Usage"), "bar-chart", "/Usage");
         o.QuickAction("matai", T("Agenten", "Agents"), "wrench", "/Agents");
+        o.QuickAction("matai", T("Konnektoren", "Connectors"), "network", "/Credentials");
         o.Widget(new MatWidget(RecentChatsWidget, T("Letzte Chats", "Recent chats"), MatWidgetKinds.List, "medium")
         {
             Icon = "message-square", Url = Ui.Chat.Path, Audience = MatAudience.Person,

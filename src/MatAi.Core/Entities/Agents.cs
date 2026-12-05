@@ -14,6 +14,18 @@ public enum CredentialKind
 
     /// <summary>An MCP server (Streamable HTTP) with an optional bearer token: its tools.</summary>
     McpServer = 3,
+
+    /// <summary>A mailbox (IMAP to read, SMTP to send; Gmail, Outlook.com, iCloud, GMX … or any server): the mail tools, and a new mail can start an automation.</summary>
+    Mailbox = 4,
+
+    /// <summary>A WhatsApp Business number (Meta's Cloud API): sending a message, and a message to the number can start an automation.</summary>
+    WhatsApp = 5,
+
+    /// <summary>Access to the web: reading a page as text, and searching through a SearXNG of one's own. No secret.</summary>
+    Web = 6,
+
+    /// <summary>A headless Chrome (its DevTools address): opening, reading and using pages like a person, also those that need JavaScript.</summary>
+    Browser = 7,
 }
 
 /// <summary>
@@ -76,7 +88,19 @@ public class Credential : AuditableEntity
     /// <summary>Who made the binding (<c>matos</c>, <c>manual</c>), with <see cref="BoundTo"/>.</summary>
     public string? ManagedBy { get; set; }
 
+    /// <summary>
+    /// A connector (mailbox, WhatsApp, web, browser): its settings that are no secret, as JSON by the keys of its fields (<c>IConnector.Fields</c>). The secrets are
+    /// in <see cref="SecretProtected"/> and <see cref="Secret2Protected"/>, never here.
+    /// </summary>
+    public string? Settings { get; set; }
+
+    /// <summary>A connector's second secret, encrypted (WhatsApp: the app secret that signs its webhook).</summary>
+    public string? Secret2Protected { get; set; }
+
     public bool IsSsh => Kind is CredentialKind.SshKey or CredentialKind.SshPassword;
+
+    /// <summary>A connector: its fields and tools come from its <c>IConnector</c>, not from the columns of SSH, API tokens and MCP servers.</summary>
+    public bool IsConnector => Kind >= CredentialKind.Mailbox;
 }
 
 /// <summary>
@@ -183,7 +207,7 @@ public class ToolRun : AuditableEntity
     /// <summary>The id of the model's tool call (it is answered with this id).</summary>
     public string ToolCallId { get; set; } = string.Empty;
 
-    /// <summary>The tool (<c>ssh_exec</c>, <c>ssh_read_file</c>, <c>http_request</c>, <c>mcp</c>).</summary>
+    /// <summary>The tool (<c>ssh_exec</c>, <c>ssh_read_file</c>, <c>http_request</c>, <c>mcp</c>, or a connector's such as <c>mail_send</c>, <c>browser_open</c>).</summary>
     public string Tool { get; set; } = string.Empty;
 
     /// <summary>The name of the tool for the model (an MCP tool's own name is in <see cref="Input"/>).</summary>

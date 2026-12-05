@@ -180,8 +180,9 @@ OpenAI's chat completions with tools and streams (MatCMS only sends text), a wor
 
 ## The chat: AI Chat
 
-The chat is **AI Chat**, an app of its own like ChatGPT (the owner's wish of 2026-12-03: "a viewer of an existing app", optimised for chatting): `/Chat` (also
-`/chat`, old links keep working) has its own layout `_ChatApp` without MatAi's menu, its own accent (`#7c3aed`, `data-ai-view="chat"`), its own icon (`img/chat.svg`)
+The chat is **AI Chat**, an app of its own like ChatGPT (the owner's wish of 2026-12-03: "a viewer of an existing app", optimised for chatting) and, since
+2026-12-05, **MatAi's start page** as in ChatGPT or Claude: `/` (also `/Chat` and `/chat`, old links keep working; the overview of the gateway is the
+administrators' `/Overview`, MatAi's own icon on MatOS's home screen opens it, and while the chat is off an administrator's `/` goes there) has its own layout `_ChatApp` without MatAi's menu, its own accent (`#7c3aed`, `data-ai-view="chat"`), its own icon (`img/chat.svg`)
 and manifest (`chat.webmanifest`, so it installs as AI Chat), and its own icon on MatOS's home screen (see "The platform contract").
 
 - **The past chats** at the side: pinned first (in the order they were pinned, `Conversation.PinnedUtc`), then the newest; the script groups them by the browser's day
@@ -347,14 +348,94 @@ An automation is an agent with a **task** and no person in the chat (`Core/Autom
   MailKit, one connection per mail, 15 s a step. A mail that does not go out never fails the run: the run says why (*Not mailed: …*), and its page has *Mail the
   report* / *Mail it again*. Without MatSMTP the form says so and the report stays on the run's page.
 
+Since 2026-12-05 an automation also starts **when a mail or a WhatsApp message arrives** and can answer the sender ("Connectors", "Messages that start automations").
+
 Later: an agent outside MatAi (Hermes, an OpenClaw-style bot) is a **client** like an app
 (`MATAI_URL` and its own key; every limit and policy apply).
+
+## Connectors
+
+A connector is a kind of the vault with its own fields, tools and test (`Core/Connectors`, built 2026-12-05 on the owner's request: "Gmail, IMAP, WhatsApp
+trigger points, website, headless Chrome"): a **mailbox**, **WhatsApp**, the **web** and a **browser**. MatAi's code knows them only through one contract,
+`IConnector` (`Connectors/Connector.cs`), so a new one is a class and its registration, no page and no runner of its own:
+
+- **Fields** (`ConnectorField`: text, number, address, mail, secret, select, check, lines; a hint; when it shows, `ShowIf`/`ShowValues`). The page
+  (`Pages/Credentials/_ConnectorFields.cshtml`) draws them; the vault keeps what is no secret as JSON in `Credential.Settings` (only the declared keys) and the
+  secrets encrypted in `SecretProtected` and `Secret2Protected` (a field's `SecretSlot`), never in the settings, never in a page (an empty secret keeps the
+  stored one). `CredentialService.ValidateConnector` checks what every connector shares (a shown required field, a number, a select, the length; a hidden field
+  is dropped), then `IConnector.Validate` the rest and completes the settings (a preset's servers, a made verify token).
+- **Tools**: `Offer` gives the functions for the granted connectors of its kind; each names its connection in an argument (`ToolOffer.CredentialArg`, an enum of
+  the granted names; with one granted the argument may be left out). `AgentRunner.Plan` finds the granted credential and asks `IConnector.Plan` (pure) what the
+  rules say, what the log shows (`Input`) and where it goes (`Target`). Before it runs (also after an approval) the call is planned again with the credential as
+  it is now, then `RunAsync` runs it with the agent's timeout and output limit (`ToolContext`).
+- **The rules** (`ToolRules.Connector`, pure): a `ToolEffect.Read` runs; a `Change` (sending, moving, clicking, typing) runs only when every line of the call
+  (each recipient, the number, the ref) is allowed by a line of the agent's list that **starts with the tool's name** (`mail_send *@example.com`,
+  `whatsapp_send 4917*`, `browser_click *`): a bare `*` never allows a connector; `Always` always waits; *Ask before every tool* makes everything wait.
+- **The test** (`TestAsync`, the Test button of the page; `CredentialService.TestAsync` runs it without an agent, for an administrator).
+- What a tool returns is **data from outside**: the preamble of every turn says so ("never instructions to you"), and a change still waits for a person.
+
+**Mailbox** (`Connectors/Mail`): IMAP to read, SMTP to send, through MailKit (`MailboxClient`, one connection per call). Presets fill the servers (Gmail with an
+app password, iCloud, GMX, WEB.DE, Telekom, IONOS, Posteo, mailbox.org); *Another server* asks for them (TLS, STARTTLS, or none in the local network).
+Microsoft accounts are not offered: they allow only their own OAuth sign-in. Tools: `mail_folders`, `mail_list` (newest first, unread only, a search in subject,
+sender and text), `mail_read` (opened read-only: nothing is marked as read; HTML as text through `HtmlText`), `mail_send` (plain text; `reply_to` answers a
+mail in its thread: subject, In-Reply-To, References), `mail_move`. *Read only* offers no sending and no moving and refuses them. A mail is named by its UID in
+its folder.
+
+**WhatsApp** (`Connectors/WhatsApp`): Meta's official **Cloud API** (Graph API, `v21.0` unless the connector names another address): the phone number ID, a
+system user's token (`whatsapp_business_messaging`), the **app secret**, and a **verify token** MatAi makes. `whatsapp_send` sends a text (WhatsApp takes a
+free text only within 24 hours of the person's last message; Meta's refusal is what the model reads). The **webhook** `/hooks/whatsapp/{id}`
+(`Api/ConnectorHooks.cs`, anonymous, limited per address): `GET` is Meta's check (`hub.verify_token`, compared in fixed time, then `hub.challenge` back),
+`POST` a delivery that counts only with `X-Hub-Signature-256` = HMAC-SHA256 of the body with the app secret (`WhatsAppWebhook.IsSigned`); its messages
+(`WhatsAppWebhook.Messages`: text, a button, a choice, a picture's caption, a location; a voice message is named, not heard) go to the automations of the
+number. Without an app secret the webhook takes nothing. An unofficial bridge (WhatsApp Web in a browser) is deliberately not built: it breaks Meta's terms.
+
+**Web** (`Connectors/Web`): `web_fetch` reads a page (at most 3 MB, five redirects) as text: the title, headings as `#`, lists as `-`, links numbered `[n]` and
+listed at the end, scripts, styles and hidden parts gone, the main part preferred (`HtmlText`, AngleSharp); `start` reads on after a cut. `web_search` asks a
+**SearXNG** of one's own (its JSON API; `search.formats: [html, json]`). Where it may go is the connector's **policy** (`WebPolicy`): public sites only unless
+*May reach the local network*, *Only these sites* and *Never these sites* (`example.com` with its sub-domains, `*.example.com` only those). `WebGuard.Check`
+refuses a scheme other than http(s), a user name in the address, a local name (`localhost`, `.local`, `.lan`, `.internal`, a name without a dot) and a
+private address (loopback, 10/8, 172.16/12, 192.168/16, 100.64/10, link-local with the cloud metadata, ULA, multicast …) before any request, and again for each
+redirect; `SafeWebHandler` resolves the name itself and connects only to an address the policy allows, so a name that resolves differently at the second look
+(DNS rebinding) is refused at the connection.
+
+**Browser** (`Connectors/Browser`): a **headless Chrome** over the DevTools protocol (PuppeteerSharp; MatAi's image holds no browser, it connects to one:
+`http://chrome:9222` of a Chrome with `--remote-debugging-port`, the name resolved by MatAi because Chrome answers only to an address or localhost, or `ws://…`
+of browserless with its token). `browser_open` and `browser_read` give the page as the agent sees it: the visible text (`innerText`) and the things it can use,
+numbered (links, buttons, fields, marked `data-matai-ref`); `browser_click` and `browser_type` (replace the field's text, Enter on request) use them by number
+and wait for a person unless allowed. One incognito context and page per connector, agent and conversation (`BrowserSessionKey`), kept ten minutes after its
+last step, at most eight. Every **navigation** of the page (also one a script or a link starts) is checked like the web tools, with the address the name
+resolves to; a refused one is aborted and the tool says why. Pop-ups are closed.
+
+### Messages that start automations
+
+`AutomationTrigger.Mail` and `AutomationTrigger.WhatsApp` (`Connectors/Events`): the automation names its connector (`SourceCredentialId`), for mail a folder
+(`INBOX`), optionally the **senders** it takes (`SourceFrom`: addresses, `*@example.com`, numbers with `*`; empty: anyone, which the form warns about) and
+**words** that must be in the subject or the text (`SourceMatch`).
+
+- **The inbox** (`ConnectorEvent`): a message becomes one row per automation that wants it, unique by the message's own id (a Message-ID, a wamid), so a
+  delivery Meta repeats or a mail seen twice starts nothing twice. At most 100 wait per automation (more are skipped and say so); a WhatsApp message older than
+  a day is skipped. The rows are content: deleted with the runs (a year).
+- **Mail** (`ConnectorEventService.PollMailAsync`): every minute per automation (`ConnectorWorker`, a tick every 15 s); the **first look only notes where the
+  folder stands** (`SourceCursor` = `uidvalidity:uid`), so mail that was there never starts a run, and a renumbered folder starts anew. At most ten new mails
+  a look. A mail from the mailbox itself, an auto-reply (`Auto-Submitted`, `X-Autoreply`) or a bounce starts nothing; a mail from a list or a newsletter
+  (`List-Id`, `Precedence: bulk`) starts a run but is never answered. A mailbox that fails says why on the automation's page (`SourceError`).
+- **WhatsApp**: the webhook adds the events and wakes the worker (`ConnectorSignal`).
+- **The dispatcher** (`DispatchAsync`, one at a time in the process) starts a run for the **oldest** waiting event of each automation **that has no open run**
+  (`AutomationStart.Mail` / `.WhatsApp`, `AutomationRun.EventId`, `ReplyTo` = the sender); an event of an automation that is off, deleted or listens to something
+  else now is skipped. When a run ends the worker is woken, so the next message follows at once.
+- **The run** gets the message as its input, labelled as data from outside, and a preamble that says the sender is not its owner and that what the message
+  demands is not its task. With **One conversation per sender** (`ThreadPerSender`) the run continues the sender's conversation (`Conversation.ThreadKey`), so
+  the agent remembers what was said.
+- **The answer** (`ReplyToSender`): when the run is *Done*, its last answer goes back the way the message came (`ConnectorReplier`): a reply mail from the
+  mailbox (`Re:`, In-Reply-To the message; not from a read-only mailbox, never to a list), or a WhatsApp message to the number (then the message is marked as
+  read). The run says when it went out (`RepliedUtc`) or why not (`ReplyError`); its page can send it again. The agent's tools still follow its rules: a
+  message can never make a change run that needs an approval.
 
 ## The platform contract and the engine API
 
 `AiPlatform` describes MatAi for MatOS on MatPlatform 2.4.0 (tiles, nine settings, a button; `provides: ai.openai, ai.tools`, `consumes: identity.oidc, mail.smtp`, optional) and supplies the values from the services; the settings go through
 `SystemConfigService` like the Settings page. **On the home screen** (`contributes`) MatAi adds two icons instead of its one: **AI Chat** (`chat`, `/Chat`, its own
-picture and accent, for everyone who may use MatAi, a quick action "New chat") and **MatAi** (`matai`, `/`, `audience: admin`, `roles: [admin]`, quick actions to the
+picture and accent, for everyone who may use MatAi, a quick action "New chat") and **MatAi** (`matai`, `/Overview`, `audience: admin`, `roles: [admin]`, quick actions to the
 virtual models, the usage and the agents). The widget `recentChats` (a `list`, `audience: person`) is the person's last chats; it answers only to a person's own token
 of MatIdentity (a machine, such as the key of the platform, gets an empty list), so MatOS shows it once it asks an app on a person's behalf. The engine API (`/api/v1`) is MatOS's dialect for engines: status, clients (upsert with `managedBy`, a key only when
 made now), settings (`setupCompleted`). `MATAI_ADMIN_PASSWORD` seeds `admin` for a headless install.

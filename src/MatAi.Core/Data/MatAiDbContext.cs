@@ -41,6 +41,7 @@ public class MatAiDbContext : DbContext
     public DbSet<ToolRun> ToolRuns => Set<ToolRun>();
     public DbSet<Automation> Automations => Set<Automation>();
     public DbSet<AutomationRun> AutomationRuns => Set<AutomationRun>();
+    public DbSet<ConnectorEvent> ConnectorEvents => Set<ConnectorEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -203,6 +204,8 @@ public class MatAiDbContext : DbContext
             e.HasIndex(x => new { x.UserId, x.LastMessageUtc });
             e.HasIndex(x => x.AgentId);
             e.HasIndex(x => x.AutomationId);
+            e.Property(x => x.ThreadKey).HasMaxLength(320);
+            e.HasIndex(x => new { x.AutomationId, x.ThreadKey });
         });
 
         modelBuilder.Entity<ChatMessage>(e =>
@@ -253,6 +256,8 @@ public class MatAiDbContext : DbContext
             e.Property(x => x.Note).HasMaxLength(500);
             e.Property(x => x.BoundTo).HasMaxLength(64);
             e.Property(x => x.ManagedBy).HasMaxLength(64);
+            e.Property(x => x.Settings).HasMaxLength(8000);
+            e.Property(x => x.Secret2Protected).HasMaxLength(4000);
             e.HasIndex(x => x.Name).IsUnique().HasFilter("\"UpdateState\" <> 0");
             e.HasQueryFilter(x => x.UpdateState != UpdateState.Deleted);
         });
@@ -310,8 +315,14 @@ public class MatAiDbContext : DbContext
             e.Property(x => x.WebhookTokenHint).HasMaxLength(32);
             e.Property(x => x.MailWhen).HasConversion<int>();
             e.Property(x => x.MailTo).HasMaxLength(2600);
+            e.Property(x => x.SourceFolder).HasMaxLength(200);
+            e.Property(x => x.SourceFrom).HasMaxLength(2000);
+            e.Property(x => x.SourceMatch).HasMaxLength(200);
+            e.Property(x => x.SourceCursor).HasMaxLength(64);
+            e.Property(x => x.SourceError).HasMaxLength(500);
             e.HasIndex(x => x.Name).IsUnique().HasFilter("\"UpdateState\" <> 0");
             e.HasIndex(x => x.NextRunUtc);
+            e.HasIndex(x => x.SourceCredentialId);
             e.HasOne(x => x.Agent).WithMany().HasForeignKey(x => x.AgentId).OnDelete(DeleteBehavior.Restrict);
             e.HasQueryFilter(x => x.UpdateState != UpdateState.Deleted);
         });
@@ -327,8 +338,26 @@ public class MatAiDbContext : DbContext
             e.Property(x => x.Error).HasMaxLength(1000);
             e.Property(x => x.MailedTo).HasMaxLength(2600);
             e.Property(x => x.MailError).HasMaxLength(1000);
+            e.Property(x => x.ReplyTo).HasMaxLength(320);
+            e.Property(x => x.ReplyError).HasMaxLength(1000);
             e.HasIndex(x => new { x.AutomationId, x.CreateDate });
             e.HasIndex(x => x.Status);
+        });
+
+        modelBuilder.Entity<ConnectorEvent>(e =>
+        {
+            e.ToTable("ConnectorEvent");
+            e.Property(x => x.Source).HasConversion<int>();
+            e.Property(x => x.ExternalId).HasMaxLength(500).IsRequired();
+            e.Property(x => x.Sender).HasMaxLength(320).IsRequired();
+            e.Property(x => x.SenderName).HasMaxLength(200);
+            e.Property(x => x.Subject).HasMaxLength(500);
+            e.Property(x => x.Text).HasMaxLength(16000).IsRequired();
+            e.Property(x => x.Reference).HasMaxLength(300);
+            e.Property(x => x.Status).HasConversion<int>();
+            e.Property(x => x.Note).HasMaxLength(500);
+            e.HasIndex(x => new { x.AutomationId, x.ExternalId }).IsUnique();
+            e.HasIndex(x => new { x.Status, x.AutomationId });
         });
     }
 
@@ -346,7 +375,8 @@ public class MatAiDbContext : DbContext
 
     /// <summary>The entities whose delete is real (content and counts, see the class summary).</summary>
     private static bool HardDelete(AuditableEntity entity)
-        => entity is UsageRecord or PromptLog or Conversation or ChatMessage or AssistantTranscript or UserSession or ModelRoute or ClientModelLimit or AgentCredential or ToolRun or AutomationRun;
+        => entity is UsageRecord or PromptLog or Conversation or ChatMessage or AssistantTranscript or UserSession or ModelRoute or ClientModelLimit or AgentCredential or ToolRun or AutomationRun
+            or ConnectorEvent;
 
     /// <summary>Fills audit columns and turns deletes into soft deletes (except <see cref="HardDelete"/>).</summary>
     private void ApplyAudit()

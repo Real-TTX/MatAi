@@ -4,6 +4,12 @@ using MatAi.Core.Assistants;
 using MatAi.Core.Automations;
 using MatAi.Core.Chat;
 using MatAi.Core.Configuration;
+using MatAi.Core.Connectors;
+using MatAi.Core.Connectors.Browser;
+using MatAi.Core.Connectors.Events;
+using MatAi.Core.Connectors.Mail;
+using MatAi.Core.Connectors.Web;
+using MatAi.Core.Connectors.WhatsApp;
 using MatAi.Core.Data;
 using MatAi.Core.Gateway;
 using MatAi.Core.Mail;
@@ -54,6 +60,26 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<ISshRunner, SshNetRunner>();
         services.TryAddSingleton<IMcpConnector, McpConnector>();
         services.AddSingleton<HttpToolRunner>();
+
+        // The connectors of the vault (docs/ARCHITECTURE.md "Connectors"): a mailbox (IMAP and SMTP), WhatsApp (Meta's Cloud API), the web (pages and a SearXNG),
+        // a headless Chrome. The web tools connect only where their policy allows (SafeWebHandler checks the address it connects to); the tests put in fakes.
+        services.AddHttpClient(SafeWebHandler.ClientName, client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(SafeWebHandler.Create);
+        services.AddHttpClient(WhatsAppClient.ClientName, client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(() => new System.Net.Http.SocketsHttpHandler { AllowAutoRedirect = false });
+        services.TryAddSingleton<IMailboxClient, MailboxClient>();
+        services.TryAddSingleton<IWhatsAppClient, WhatsAppClient>();
+        services.TryAddSingleton<IWebReader, WebReader>();
+        services.TryAddSingleton<IBrowserDriver, CdpBrowserDriver>();
+        services.AddSingleton<IConnector, MailConnector>();
+        services.AddSingleton<IConnector, WhatsAppConnector>();
+        services.AddSingleton<IConnector, WebConnector>();
+        services.AddSingleton<IConnector, BrowserConnector>();
+        services.AddSingleton<ConnectorRegistry>();
+        services.AddSingleton<ConnectorSignal>();
+        services.AddScoped<IConnectorReplier, ConnectorReplier>();
+        services.AddScoped<ConnectorEventService>();
+        services.AddHostedService<ConnectorWorker>();
 
         // The mail (the reports of the automations) through MatSMTP: the host registers a MailServer when MATSMTP_* is set; without one nothing is sent.
         services.TryAddSingleton(new PublicAddress(null));

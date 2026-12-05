@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 namespace MatAi.Web.Pages.Chat;
 
 /// <summary>
-/// AI Chat: the chat of a signed-in person as an app of its own, like ChatGPT (its own layout <c>_ChatApp</c>, its own icon on the home screen of MatOS). The past
+/// AI Chat: the chat of a signed-in person as an app of its own, like ChatGPT, and MatAi's start page (<c>/</c> and <c>/Chat</c>) (its own layout <c>_ChatApp</c>, its own icon on the home screen of MatOS). The past
 /// conversations at the side (grouped by day in the browser's time, pinned ones first, a search, rename, pin and delete), the open one in the middle, the composer
 /// at the bottom. Sending, streaming, stop, regenerate, edit and the changes of the list are the script's (<c>/chat/api</c>). Only the virtual models the person's
 /// role may use are offered, and for a new conversation the agents the role may talk to (<c>?agent=</c> chooses one); a conversation with an agent shows its tool
@@ -81,6 +81,12 @@ public class IndexModel : PageModel
         var userId = User.GetUserId()!.Value;
         var config = await _config.GetAsync(HttpContext.RequestAborted);
         Enabled = config.ChatEnabled;
+        if (!Enabled && User.IsAdmin() && HttpContext.Request.Path == "/")
+        {
+            // The start page of an administrator while the chat is off: the overview of the gateway.
+            return Redirect("/Overview");
+        }
+
         Models = await _models.ChatModelsForAsync(User.GetRole(), HttpContext.RequestAborted);
         var all = await _conversations.ListAsync(userId, HttpContext.RequestAborted);
         Conversations = [.. all.Where(c => c.PinnedUtc is not null).OrderBy(c => c.PinnedUtc), .. all.Where(c => c.PinnedUtc is null)];

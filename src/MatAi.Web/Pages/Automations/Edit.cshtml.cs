@@ -4,6 +4,7 @@ using MatAi.Core.Activity;
 using MatAi.Core.Agents;
 using MatAi.Core.Automations;
 using MatAi.Core.Configuration;
+using MatAi.Core.Connectors.Events;
 using MatAi.Core.Entities;
 using MatAi.Core.Users;
 using MatAi.Web.Infrastructure;
@@ -13,8 +14,9 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 namespace MatAi.Web.Pages.Automations;
 
 /// <summary>
-/// Create or change an automation: its agent and task, when it runs (a schedule in a time zone, its webhook), its token budget. <c>?template=audit</c> fills in the
-/// weekly security audit. The webhook's token is made here and shown once, on the page of the POST.
+/// Create or change an automation: its agent and task, when it runs (a schedule in a time zone, a mail in a mailbox, a WhatsApp message, its webhook), its token
+/// budget. <c>?template=audit</c> fills in the weekly security audit. The webhook's token is made here and shown once, on the page of the POST. An automation of
+/// messages shows its last messages and whether its mailbox answers.
 /// </summary>
 public class EditModel : PageModel
 {
@@ -23,9 +25,14 @@ public class EditModel : PageModel
     private readonly SystemConfigService _config;
     private readonly ActivityService _activity;
     private readonly UserService _users;
+    private readonly CredentialService _credentials;
+    private readonly ConnectorEventService _events;
 
-    public EditModel(AutomationService automations, AgentService agents, SystemConfigService config, ActivityService activity, UserService users)
+    public EditModel(AutomationService automations, AgentService agents, SystemConfigService config, ActivityService activity, UserService users, CredentialService credentials,
+        ConnectorEventService events)
     {
+        _credentials = credentials;
+        _events = events;
         _automations = automations;
         _agents = agents;
         _config = config;
@@ -52,6 +59,16 @@ public class EditModel : PageModel
     public Automation? Current { get; private set; }
 
     public IReadOnlyList<Agent> AgentOptions { get; private set; } = [];
+
+    /// <summary>The mailboxes and WhatsApp numbers of the vault, the sources of the triggers.</summary>
+    public IReadOnlyList<Credential> Mailboxes { get; private set; } = [];
+
+    public IReadOnlyList<Credential> WhatsAppNumbers { get; private set; } = [];
+
+    /// <summary>The last messages of an automation of messages (its page).</summary>
+    public IReadOnlyList<ConnectorEvent> Events { get; private set; } = [];
+
+    public string Target(Credential credential) => _credentials.Target(credential);
 
     /// <summary>The time zones of the system, the server's own first.</summary>
     public IReadOnlyList<string> Zones { get; private set; } = [];
@@ -95,6 +112,23 @@ public class EditModel : PageModel
 
         [StringLength(2600)]
         public string? MailTo { get; set; }
+
+        public long? MailboxId { get; set; }
+
+        public long? WhatsAppId { get; set; }
+
+        [StringLength(200)]
+        public string? SourceFolder { get; set; }
+
+        [StringLength(2000)]
+        public string? SourceFrom { get; set; }
+
+        [StringLength(200)]
+        public string? SourceMatch { get; set; }
+
+        public bool ReplyToSender { get; set; }
+
+        public bool ThreadPerSender { get; set; }
     }
 
     public async Task<IActionResult> OnGetAsync()
@@ -140,6 +174,13 @@ public class EditModel : PageModel
             TokenBudget = Current.TokenBudget,
             MailWhen = Current.MailWhen,
             MailTo = Current.MailTo,
+            MailboxId = Current.Trigger == AutomationTrigger.Mail ? Current.SourceCredentialId : null,
+            WhatsAppId = Current.Trigger == AutomationTrigger.WhatsApp ? Current.SourceCredentialId : null,
+            SourceFolder = Current.SourceFolder,
+            SourceFrom = Current.SourceFrom,
+            SourceMatch = Current.SourceMatch,
+            ReplyToSender = Current.ReplyToSender,
+            ThreadPerSender = Current.ThreadPerSender,
         };
         return Page();
     }
@@ -164,13 +205,16 @@ public class EditModel : PageModel
         }
 
         var input = new AutomationInput(Input.Name, Input.AgentId ?? 0, Input.Task, Input.Enabled, Input.Trigger, Input.EveryMinutes, atMinute, Input.OnDay,
-            Input.TimeZone, Input.WebhookEnabled, Input.TokenBudget, Input.MailTo, Input.MailWhen);
+            Input.TimeZone, Input.WebhookEnabled, Input.TokenBudget, Input.MailTo, Input.MailWhen,
+            Input.Trigger == AutomationTrigger.Mail ? Input.MailboxId : Input.Trigger == AutomationTrigger.WhatsApp ? Input.WhatsAppId : null,
+            Input.SourceFolder, Input.SourceFrom, Input.SourceMatch, Input.ReplyToSender, Input.ThreadPerSender);
         var (automation, errors) = await _automations.SaveAsync(Id, input, User.GetUserId()!.Value, HttpContext.RequestAborted);
         if (automation is null)
         {
             foreach (var (key, message) in errors)
             {
-                ModelState.AddModelError(key.Length == 0 ? string.Empty : "Input." + key, message);
+                var field = key == "SourceCredentialId" ? (Input.Trigger == AutomationTrigger.Mail ? "MailboxId" : "WhatsAppId") : key;
+                ModelState.AddModelError(field.Length == 0 ? string.Empty : "Input." + field, message);
             }
 
             return Page();
@@ -233,11 +277,18 @@ public class EditModel : PageModel
     private async Task PrepareAsync()
     {
         AgentOptions = await _agents.ListAsync(HttpContext.RequestAborted);
+        var vault = await _credentials.ListAsync(HttpContext.RequestAborted);
+        Mailboxes = vault.Where(c => c.Kind == CredentialKind.Mailbox).ToList();
+        WhatsAppNumbers = vault.Where(c => c.Kind == CredentialKind.WhatsApp).ToList();
         var local = TimeZoneInfo.Local.Id;
         Zones = [local, .. TimeZoneInfo.GetSystemTimeZones().Select(z => z.Id).Where(z => z != local).Order(StringComparer.Ordinal)];
         if (Id is not null)
         {
             Current = await _automations.FindAsync(Id.Value, HttpContext.RequestAborted);
+            if (Current is { IsEventDriven: true })
+            {
+                Events = await _events.OfAutomationAsync(Current.Id, 10, HttpContext.RequestAborted);
+            }
         }
 
         var publicUrl = (await _config.GetAsync(HttpContext.RequestAborted)).PublicUrl;

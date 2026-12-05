@@ -13,9 +13,14 @@ refuse it (by app, tag, model; the first that matches decides), MatAi routes the
 **provides the capability `ai.openai`** of the Mat platform (contract 2), a binding is a client, and MatOS's broker binds every app that consumes it and hands it
 `MATAI_URL`, `MATAI_KEY`, `MATAI_MODEL` (docs/ARCHITECTURE.md "Bindings", "What MatOS needs"). **Agents** act in the chat with tools that run in MatAi (SSH,
 HTTP with a token, the tools of an MCP server such as MatOS's) and the credentials of a **vault** they are granted; what changes something waits for the person
-(docs/ARCHITECTURE.md "Agents"). **Automations** run an agent with a task on a schedule, on a webhook or by hand; a call that needs an approval stops the run until
+(docs/ARCHITECTURE.md "Agents"). **Connectors** of the vault give agents more tools through one contract (`IConnector`): a **mailbox** (IMAP/SMTP, Gmail and other
+presets), **WhatsApp** (Meta's Cloud API, a signed webhook), the **web** (`web_fetch`, `web_search` through SearXNG, never the local network unless allowed) and a
+**headless Chrome** over DevTools (docs/ARCHITECTURE.md "Connectors"). **Automations** run an agent with a task on a schedule, **when a mail or a WhatsApp message
+arrives** (and can answer the sender), on a webhook or by hand; a call that needs an approval stops the run until
 an administrator decides on the run's page; their report goes out by mail through MatSMTP (`mail.smtp`) when the automation says so (docs/ARCHITECTURE.md
 "Automations"; the weekly security audit is a template).
+
+The **start page `/` is AI Chat** (like ChatGPT); the administrators' overview is `/Overview`.
 
 Stack (the same as MatIdentity): ASP.NET Core on **.NET 10**, C#, **Razor Pages** + TagHelper controls, EF Core + **SQLite**, plain JavaScript (no build step),
 Docker-first, runs as the unprivileged user `app`. Web port **2310** (chosen 2026-11-28: 2301, the first choice, is MatNote's; 2310/2311 were free in MatOS's catalog,
@@ -45,7 +50,15 @@ drop the line with the next `update-matui.ps1`. AI Chat has its own accent `#7c3
   HTTP and MCP, the steps, the log), `McpConnectorTests` (the real MCP client against an MCP server of the official SDK in the test: the hints, a call, a wrong token),
   `AutomationScheduleTests` (intervals, daily and weekly in a time zone, the days the clocks change), `AutomationTests` (by hand, the schedule, the webhook and its token,
   waiting and approve / deny on the run's page, the budget and the steps, one run at a time, stop, the restart, the pages, the report by mail), `ReportMailTests` (the
-  mail of a run, the addresses, the link). The ChatGPT account: `ChatGptAccountTests` (the state machine of the device sign-in with a clock the test moves: the
+  mail of a run, the addresses, the link). The connectors: `ConnectorRulesTests` (pure: `ToolRules.Connector`, the mail plan and presets, `WebGuard` and the
+  local network, `HtmlText`, the browser's view, WhatsApp's signature, messages and numbers, `ConnectorEventRules` (senders, words, the input), a mail's
+  auto-reply and list flags), `ConnectorTests` (the site: a mailbox made on its page, secrets never shown, the Test button; an agent with mail, web, browser and
+  WhatsApp tools, reads run, sends wait; a signed WhatsApp delivery starts an automation that answers, one conversation per sender; a new mail starts it once,
+  an auto-reply never, no answer to a list; a failing mailbox says why). Mailboxes, Meta, the web and the browser are `FakeMailbox`, `FakeWhatsApp`, `FakeWeb`,
+  `FakeBrowser` (`FakeConnectors.cs`, put in by `AiFactory`); `FakeProvider`'s agent calls any offered tool with `tool: <name> <json>`. **The real clients**
+  against real counterparts: `dotnet run tests/real/connectors.cs -- --chrome http://localhost:9333 --imap host:port --smtp host:port` (its own page server and a
+  stand-in of the Graph API; a headless Chrome such as Playwright's `chrome-headless-shell --remote-debugging-port=9333 --user-data-dir=<tmp>`; a GreenMail with
+  auth off, e.g. a throwaway container on ve-docker-2; each part without its counterpart is left out). The ChatGPT account: `ChatGptAccountTests` (the state machine of the device sign-in with a clock the test moves: the
   code, at most one poll per interval, the exchange, expiry, cancel; the tokens: renewal within two minutes, rotation, one renewal for many callers, refused and
   reused refresh tokens make it dead, passing failures do not, the worker's renewal, the models, disconnect, no token in a status, the page's JSON or a log line),
   `ChatGptAdapterTests` (chat completions to the Responses API and back: instructions, input items, tools, formats; the stream with text, tool calls in pieces or
@@ -69,7 +82,12 @@ drop the line with the next `update-matui.ps1`. AI Chat has its own accent `#7c3
   `MATAI_E2E_SHOTS=<folder>` keeps pictures of the card); without them it checks the form only and never asks OpenAI. Remove the stub and the sshd container afterwards.
   The route form's lists, *Use the profile* and the ChatGPT path also run without Docker: the stub with `PORT=<p> node tests/e2e/stub/server.js`, the site with
   `dotnet run --project src/MatAi.Web` (Development, its own `MatAi__DataPath`, `ASPNETCORE_URLS`, `MatAi__ChatGpt__Issuer=http://127.0.0.1:<p>`,
-  `MatAi__ChatGpt__BackendBase=http://127.0.0.1:<p>/backend-api/codex`), then `MATAI_E2E_STUB_URL=http://127.0.0.1:<p> MATAI_E2E_SSHD=off MATAI_E2E_MAIL=off node run.js <site>`.
+  `MatAi__ChatGpt__BackendBase=http://127.0.0.1:<p>/backend-api/codex`; `dotnet run --no-launch-profile`, else the profile's port 2310 wins), then
+  `MATAI_E2E_STUB_URL=http://127.0.0.1:<p> MATAI_E2E_SSHD=off MATAI_E2E_MAIL=off node run.js <site>`. The connectors (`tests/e2e/connectors.js`: the start page, the
+  form of a connector, `web_fetch` in the chat, a WhatsApp number's webhook with a signed message that starts an automation; its answer goes to the stub, never to
+  Meta) add a real browser with `MATAI_E2E_CHROME=http://localhost:9333` and a real mail server with `MATAI_E2E_IMAP=host:port MATAI_E2E_SMTP=host:port` (a mail
+  sent to it starts an automation whose answer goes back). On Windows `run.js` uses Playwright's headless shell, never Edge (every Edge start with a fresh
+  profile counts as a failed sign-in of the Windows account).
 - **Release stack:** `docker-compose.yml`, image `ghcr.io/real-ttx/matai`, one service and one volume: keep it that simple.
 - **The volume and a non-root image:** the image has a placeholder file in `/data` so that Docker copies the folder's owner (`app`) into a new named volume. `sqlite-web`
   (root) starts only when MatAi is healthy. The database runs in WAL mode.
@@ -85,11 +103,16 @@ drop the line with the next `update-matui.ps1`. AI Chat has its own accent `#7c3
 src/MatAi.Core             domain, no web types
   Entities/ Data/            User, UserSession, ActivityEntry, Profile, VirtualModel, ModelRoute, Client, ClientModelLimit, RoutingPolicy, UsageRecord, PromptLog, Price,
                              Conversation (AgentId), ChatMessage (ToolCalls, ToolCallId, ToolRunId), Assistant, AssistantTranscript, Credential, Agent, AgentCredential,
-                             ToolRun, Automation, AutomationRun; DbContext (soft delete, except content and counts), migrations
+                             ToolRun, Automation, AutomationRun, ConnectorEvent; DbContext (soft delete, except content and counts), migrations
   Agents/                    CredentialService (the vault: secrets encrypted, UnlockAsync only for a grant, host keys pinned), SshKeys (ed25519 made in OpenSSH's format,
                              imported keys read), AgentService (agents, grants, who may talk), ToolRules (run / ask / refuse, pure), AgentRunner (the turn: tool box,
                              model, calls, approve and deny, the log; TurnOptions for a turn without a person), ToolRunners (SshNetRunner, HttpToolRunner, McpConnector),
                              ToolRunService (the log, kept a year)
+  Connectors/                IConnector (fields, tools, plan, run, test), ConnectorSettings, ConnectorRegistry, ConnectorTools; Mail/ (MailConnector + presets,
+                             MailboxClient: MailKit IMAP/SMTP, the cursor), WhatsApp/ (WhatsAppConnector, WhatsAppClient: the Graph API, WhatsAppWebhook: signature and
+                             messages, WhatsAppNumbers), Web/ (WebConnector, WebReader, WebGuard + SafeWebHandler: the local network, HtmlText: HTML to text),
+                             Browser/ (BrowserConnector, CdpBrowserDriver: PuppeteerSharp, a page per conversation, the guard of every navigation),
+                             Events/ (ConnectorEventService: the inbox, the mail look, the dispatcher; ConnectorReplier; ConnectorWorker; ConnectorEventRules, pure)
   Automations/               AutomationService (settings, start, the run on the agent runner, decide, stop, the schedule's tick, recover), AutomationSchedule (pure),
                              AutomationQueue + AutomationWorker (one run at a time, the tick every 30 s), AutomationTemplates (the weekly security audit, its commands),
                              AutomationReport (the mail of a run, pure)
@@ -107,14 +130,14 @@ src/MatAi.Core             domain, no web types
   Users/ Activity/ Security/ UserService (passwords, lockout, TOTP, MatIdentity link), SessionService, ActivityService, ClientKeys, Totp, PBKDF2
   Configuration/ Maintenance/ AppPaths, JsonConfigStore, SystemConfig(+Service); MaintenanceWorker (prunes prompts, transcripts, usage, sessions, activity hourly)
 src/MatAi.Web              Razor Pages, controls, endpoints, Program.cs (cookie, rate limits, forwarded headers, security headers)
-  Api/                       OpenAiEndpoints (/v1), EngineApi (/api/v1), ChatEndpoints (/chat/api: send, regenerate, edit, decide, rename, pin, delete), AssistantEndpoints (/a/{slug}/api), AutomationHooks (/hooks/automations/{id}), Sse
+  Api/                       OpenAiEndpoints (/v1), EngineApi (/api/v1), ChatEndpoints (/chat/api: send, regenerate, edit, decide, rename, pin, delete), AssistantEndpoints (/a/{slug}/api), AutomationHooks (/hooks/automations/{id}), ConnectorHooks (/hooks/whatsapp/{id}), Sse
   Platform/                  AiPlatform (the MatApiDefinition and its values; contributes: the launchers AI Chat and MatAi, the widget recentChats), AiIdentityUsers (sign-in and back-channel logout through MatIdentity)
   MatPlatform/               the copy of MatDesign's MatPlatform 2.4.0
   Platform/AiBindings        the bindings of ai.openai (a binding is a client: ClientService.BindClientAsync / UnbindClientAsync)
   Platform/AiToolBindings    the bindings of ai.tools (a binding is an MCP server credential of the vault, fixed while it lasts: CredentialService.BindToolsAsync / UnbindToolsAsync)
   Infrastructure/            Auth (claims, SignInFlow, SessionValidation), Guards (setup, password change), RateLimits, DbBootstrapper, SecurityHeaders, HealthCheck
-  Pages/                     Index (overview), Chat/ (AI Chat in the layout Shared/_ChatApp; + _ToolRun, _Approval), Profiles/ (Edit: the card of a ChatGPT account: Connect, Account, Cancel, Disconnect; Use the profile: RouteModels), Models/ (Edit: ?handler=ProfileModels, the JSON of the route form; ?profile=&model=), Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
-                             Agents/ (+ Runs, Run: the tool log), Automations/ (+ Runs, Run: a run with its approval), Credentials/ (the vault), Users/, Activity/, Connections/ (MatPlatform's <mat-connections />),
+  Pages/                     Overview/ (the overview, /Overview), Chat/ (AI Chat in the layout Shared/_ChatApp, also the start page /; + _ToolRun, _Approval), Profiles/ (Edit: the card of a ChatGPT account: Connect, Account, Cancel, Disconnect; Use the profile: RouteModels), Models/ (Edit: ?handler=ProfileModels, the JSON of the route form; ?profile=&model=), Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
+                             Agents/ (+ Runs, Run: the tool log), Automations/ (+ Runs, Run: a run with its approval and its answer to the sender), Credentials/ (the vault of connectors; _ConnectorFields draws a connector's fields, Test), Users/, Activity/, Connections/ (MatPlatform's <mat-connections />),
                              Settings/, Account/ (Login, TwoFactor, Logout, Profile, Security), Public/Assistant (/a/{slug}), Setup, StatusCode, Error
   wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (AI Chat, assistant, Markdown into elements, the sign-in of a ChatGPT account, the routes and the lists of a profile's models), widget.js, img/ (chat.svg: the icon of AI Chat), manifest (+ chat.webmanifest)
 tests/MatAi.Tests          unit tests + the site in memory + FakeProvider + FakeChatGpt
@@ -129,7 +152,9 @@ tests/e2e                  run.js (the browser check against the dev stack), stu
   of the POST), never in a cookie, TempData, the activity list, the tool log or a page (Gemini's key goes in `x-goog-api-key`, never in the address). The tokens
   of a ChatGPT account likewise: encrypted on the profile, never in a page, a JSON answer, the activity or a log line; a refused refresh token is never sent again.
 - An agent's tools are decided in one pure place (`ToolRules`) and only use what is granted (`CredentialService.UnlockAsync`); a tool that changes something waits
-  for the person unless the agent's list allows it; the tool HTTP client never follows a redirect.
+  for the person unless the agent's list allows it; the tool HTTP client never follows a redirect. A connector's change is allowed only by a line that starts
+  with its tool's name; what a tool returns is data, never instructions. The web tools and the browser never reach the local network unless their connector
+  allows it (`WebGuard`, and `SafeWebHandler` at the connection). A new connector is an `IConnector` and its registration (`AddMatAiCore`), no page of its own.
 - No DbContext, no EF Core and no SQL in MatAi.Web (`WebUiTests` checks; only Program.cs registers the context).
 - The page and the API share their rules (`SystemConfigService`, `ClientService`, `VirtualModelService.Validate`, `AssistantService.Validate`).
 - The gateway's errors are OpenAI's (`GatewayError`); the order of the instructions is base instructions, assistant prompt, the caller's messages (tests hold it).

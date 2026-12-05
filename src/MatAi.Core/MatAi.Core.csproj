@@ -5,6 +5,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="AngleSharp" Version="1.11.0" />
     <PackageReference Include="Microsoft.AspNetCore.DataProtection.Abstractions" Version="10.0.13" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.13" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.13" />
@@ -14,6 +15,7 @@
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageReference Include="MailKit" Version="4.18.2" />
     <PackageReference Include="ModelContextProtocol.Core" Version="2.4.0" />
+    <PackageReference Include="PuppeteerSharp" Version="26.0.0" />
     <PackageReference Include="SSH.NET" Version="2026.0.1" />
   </ItemGroup>
 

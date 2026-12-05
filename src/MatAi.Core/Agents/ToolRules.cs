@@ -21,6 +21,14 @@ public sealed record ToolDecision(ToolVerdict Verdict, string? Reason = null)
     public static ToolDecision Refuse(string reason) => new(ToolVerdict.Refuse, reason);
 }
 
+/// <summary>What a tool of a connector does, for the rules: it only reads, it changes or sends something, or it always waits for a person.</summary>
+public enum ToolEffect
+{
+    Read = 0,
+    Change = 1,
+    Always = 2,
+}
+
 /// <summary>What an MCP server says of one of its tools (its annotations; null when it says nothing).</summary>
 public sealed record McpHints(bool? ReadOnly, bool? Destructive);
 
@@ -208,6 +216,39 @@ public static partial class ToolRules
         }
 
         return Allowed(agent, toolName) ? ToolDecision.Run : ToolDecision.Ask("The tool can change something and is not on the agent's list.");
+    }
+
+    /// <summary>
+    /// A tool of a connector (mail, WhatsApp, web, browser) by what it does: a <see cref="ToolEffect.Read"/> runs; a <see cref="ToolEffect.Change"/> (it sends, moves,
+    /// clicks, types) runs only when every one of <paramref name="lines"/> is allowed by a line of the agent's list that starts with the tool's name
+    /// (<c>mail_send *@example.com</c>, <c>whatsapp_send 4917*</c>, <c>browser_click *</c>: a bare <c>*</c> never allows a connector); a
+    /// <see cref="ToolEffect.Always"/> always waits.
+    /// </summary>
+    public static ToolDecision Connector(Agent agent, string tool, ToolEffect effect, params string[] lines)
+    {
+        if (lines.Any(l => l.Length > MaxInput * 2 || l.Any(c => c is '\r' or '\n' or '\0')))
+        {
+            return ToolDecision.Refuse("The call is too long or holds line breaks where it must not.");
+        }
+
+        if (agent.AskAlways)
+        {
+            return ToolDecision.Ask("This agent asks before every tool.");
+        }
+
+        switch (effect)
+        {
+            case ToolEffect.Read:
+                return ToolDecision.Run;
+            case ToolEffect.Always:
+                return ToolDecision.Ask($"{tool} always waits for a person.");
+        }
+
+        var own = agent.AllowedList.Select(Collapse).Where(p => p == tool || p.StartsWith(tool + " ", StringComparison.Ordinal)).ToList();
+        var checks = lines.Length == 0 ? [tool] : lines.Select(l => Collapse(tool + " " + l)).ToArray();
+        return checks.All(line => own.Any(pattern => Matches(pattern, line)))
+            ? ToolDecision.Run
+            : ToolDecision.Ask($"{tool} sends, changes or acts in your name and is not on the agent's list.");
     }
 
     /// <summary>

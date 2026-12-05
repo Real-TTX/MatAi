@@ -56,14 +56,14 @@ public class SetupModel : PageModel
     }
 
     public async Task<IActionResult> OnGetAsync()
-        => await _state.IsDoneAsync(HttpContext.RequestServices, HttpContext.RequestAborted) ? RedirectToPage("/Index") : Page();
+        => await _state.IsDoneAsync(HttpContext.RequestServices, HttpContext.RequestAborted) ? LocalRedirect("/") : Page();
 
     public async Task<IActionResult> OnPostAsync()
     {
         // Never a second administrator through this page once the setup is done.
         if (await _state.IsDoneAsync(HttpContext.RequestServices, HttpContext.RequestAborted))
         {
-            return RedirectToPage("/Index");
+            return LocalRedirect("/");
         }
 
         if (UserService.CheckPassword(Input.Password, Input.Username) is { } weak)
