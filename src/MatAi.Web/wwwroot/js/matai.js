@@ -460,7 +460,9 @@
     return when.toLocaleDateString('en', { month: 'long', year: 'numeric' });
   }
 
-  function chatList(root, onDeleted) {
+  function chatList(root, onDeleted, chat) {
+    // The open conversation is the chat's (data-conversation), the list may be outside it (the menu of the shell).
+    var open = chat || root;
     var items = root.querySelector('[data-chat-items]');
     var search = root.querySelector('[data-chat-search]');
     var none = root.querySelector('[data-chat-none]');
@@ -479,20 +481,20 @@
       var focused = items.contains(document.activeElement) ? document.activeElement : null;
       var query = search ? search.value.trim().toLowerCase() : '';
       var now = new Date();
-      var old = $$('.ai-chat__section', items);
+      var old = $$('.ai-chatnav__section', items);
       var made = [];
       var shown = 0;
       list.forEach(function (item) {
-        var title = item.querySelector('.ai-chat__conv-title').textContent.toLowerCase();
+        var title = item.querySelector('.ai-conv__title').textContent.toLowerCase();
         var visible = !query || title.indexOf(query) >= 0;
         item.hidden = !visible;
         var group = groupOf(item, now);
         var current = made[made.length - 1];
         if (!current || current.group !== group) {
-          var section = el('li', 'ai-chat__section');
-          var head = el('h2', 'ai-chat__group', group);
+          var section = el('li', 'ai-chatnav__section');
+          var head = el('h2', 'mat-nav__group', group);
           head.id = 'chat-group-' + (++groups);
-          var sub = el('ul', 'ai-chat__sub');
+          var sub = el('ul', 'mat-nav__list');
           sub.setAttribute('aria-labelledby', head.id);
           section.appendChild(head);
           section.appendChild(sub);
@@ -525,16 +527,16 @@
     function add(id, title) {
       var first = root.querySelector('[data-chat-first]');
       if (first) { first.remove(); }
-      all().forEach(function (i) { i.classList.remove('is-active'); var a = i.querySelector('a'); if (a) { a.removeAttribute('aria-current'); } });
-      var item = el('li', 'ai-chat__item is-active');
+      all().forEach(function (i) { var a = i.querySelector('a'); if (a) { a.classList.remove('is-active'); a.removeAttribute('aria-current'); } });
+      var item = el('li', 'ai-conv');
       item.setAttribute('data-conv', String(id));
-      var link = el('a', 'ai-chat__conv');
+      var link = el('a', 'mat-nav__item is-active');
       link.href = '/Chat?c=' + id;
       link.setAttribute('aria-current', 'page');
-      link.appendChild(el('span', 'ai-chat__conv-title', title || 'New chat'));
+      link.appendChild(el('span', 'ai-conv__title', title || 'New chat'));
       item.appendChild(link);
       var more = iconButton('more-horizontal', 'More for ' + (title || 'New chat'));
-      more.className += ' ai-chat__more';
+      more.className += ' ai-conv__more';
       more.setAttribute('data-chat-more', '');
       more.setAttribute('data-menu-toggle', 'chat-item-menu');
       more.setAttribute('aria-haspopup', 'menu');
@@ -561,10 +563,10 @@
       regroup(order);
     }
 
-    function titleOf(item) { return item.querySelector('.ai-chat__conv-title').textContent; }
+    function titleOf(item) { return item.querySelector('.ai-conv__title').textContent; }
 
     function setTitle(item, title) {
-      item.querySelector('.ai-chat__conv-title').textContent = title;
+      item.querySelector('.ai-conv__title').textContent = title;
       var more = item.querySelector('[data-chat-more]');
       if (more) { more.setAttribute('aria-label', 'More for ' + title); }
     }
@@ -589,7 +591,7 @@
             if (value == null || !value.trim()) { return; }
             post('/chat/api/rename', { conversationId: id, title: value.trim() }).then(function (d) {
               setTitle(item, d.title);
-              if (root.getAttribute('data-conversation') === String(id)) {
+              if (open.getAttribute('data-conversation') === String(id)) {
                 var head = document.getElementById('chat-title');
                 if (head) { head.textContent = d.title; }
                 document.title = d.title + ' · AI Chat';
@@ -607,7 +609,7 @@
           window.MatUi.confirm('Delete "' + titleOf(item) + '"? It is gone for good.', { title: 'Delete the chat', ok: 'Delete', danger: true }).then(function (ok) {
             if (!ok) { return; }
             post('/chat/api/delete', { conversationId: id }).then(function () {
-              var current = root.getAttribute('data-conversation') === String(id);
+              var current = open.getAttribute('data-conversation') === String(id);
               item.remove();
               regroup();
               if (current) { onDeleted(); } else { say('Chat deleted.'); }
@@ -631,74 +633,6 @@
 
     regroup();
     return { add: add, find: find, toTop: toTop, regroup: regroup };
-  }
-
-  // The list at the side: beside the conversation on a wide screen (hidden by the person's choice, kept in this browser), a drawer on a narrow one.
-  function chatSide(root) {
-    var narrow = window.matchMedia('(max-width: 900px)');
-    var scrim = root.querySelector('[data-chat-scrim]');
-    var side = root.querySelector('.ai-chat__side');
-    var toggles = $$('[data-chat-side-toggle]', root);
-    var key = 'matai.chat.side';
-    function hiddenWide() { try { return localStorage.getItem(key) === 'hidden'; } catch (err) { return false; } }
-    function shown() { return narrow.matches ? root.classList.contains('ai-chat--side-open') : !root.classList.contains('ai-chat--side-hidden'); }
-    function label() {
-      var open = shown();
-      toggles.forEach(function (t) {
-        t.setAttribute('aria-expanded', open ? 'true' : 'false');
-        t.setAttribute('aria-label', open ? 'Hide the chats' : 'Show the chats');
-        t.title = t.getAttribute('aria-label');
-      });
-    }
-    var main = root.querySelector('.ai-chat__main');
-    function opener() { return root.querySelector('.ai-chat__bar [data-chat-side-toggle]'); }
-    // The drawer is modal while it is open: a dialog, and the conversation behind the scrim is inert (Tab stays in the drawer, nothing behind it is read).
-    function modal(on) {
-      if (on) { side.setAttribute('role', 'dialog'); side.setAttribute('aria-modal', 'true'); } else { side.removeAttribute('role'); side.removeAttribute('aria-modal'); }
-      main.inert = on;
-    }
-    function close(focusBack) {
-      root.classList.remove('ai-chat--side-open');
-      if (scrim) { scrim.hidden = true; }
-      modal(false);
-      label();
-      if (focusBack && opener()) { opener().focus(); }
-    }
-    function open() {
-      root.classList.add('ai-chat--side-open');
-      if (scrim) { scrim.hidden = false; }
-      modal(true);
-      label();
-      var first = side.querySelector('.ai-chat__item.is-active a') || side.querySelector('[data-chat-new]');
-      if (first) { first.focus({ preventScroll: true }); }
-    }
-    toggles.forEach(function (t) {
-      t.addEventListener('click', function () {
-        if (narrow.matches) {
-          if (shown()) { close(true); } else { open(); }
-          return;
-        }
-        var hide = !root.classList.contains('ai-chat--side-hidden');
-        root.classList.toggle('ai-chat--side-hidden', hide);
-        try { localStorage.setItem(key, hide ? 'hidden' : 'shown'); } catch (err) { /* private mode */ }
-        label();
-        // The button that was pressed may be gone with the list: the focus goes to the one that shows it again, or into the list.
-        if (hide) {
-          if (opener()) { opener().focus(); }
-        } else {
-          var search = side.querySelector('[data-chat-search]');
-          if (search) { search.focus({ preventScroll: true }); }
-        }
-      });
-    });
-    if (scrim) { scrim.addEventListener('click', function () { close(false); }); }
-    root.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && narrow.matches && root.classList.contains('ai-chat--side-open') && !document.querySelector('dialog[open]')) { close(true); }
-    });
-    var change = function () { close(false); };
-    if (narrow.addEventListener) { narrow.addEventListener('change', change); }
-    root.classList.toggle('ai-chat--side-hidden', hiddenWide());
-    label();
   }
 
   // ------------------------------------------------------------------ AI Chat: the chat of a signed-in person
@@ -726,8 +660,8 @@
     var touch = window.matchMedia('(pointer: coarse)').matches;
     var images = [];
     var controller = null;
-    var list = chatList(root, function () { location.href = '/Chat'; });
-    chatSide(root);
+    // The chats are the menu "Chat" of the switcher (_ChatNav), outside the conversation.
+    var list = chatList(document.getElementById('chat-nav') || root, function () { location.href = '/Chat'; }, root);
     var fit = autoGrow(textarea);
 
     // ---- scrolling: the conversation follows a streaming answer while the person is at its end; scrolled up, it stays and "Jump to latest" appears

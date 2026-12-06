@@ -27,30 +27,55 @@ public sealed record NavItem(string Title, string? Href, string? Icon, NavBadge?
 
 public sealed record NavGroup(string? Title, IReadOnlyList<NavItem> Items);
 
-/// <summary>The menu of MatAi and which item belongs to the current address.</summary>
+/// <summary>
+/// One menu of the switcher (MatDesign SHELL-15): an id, its name and icon, its groups. The chat's menu has no groups: its panel is the list of the person's chats
+/// (Pages/Shared/_ChatNav).
+/// </summary>
+public sealed record NavSet(string Id, string Title, string Icon, IReadOnlyList<NavGroup> Groups);
+
+/// <summary>The menus of MatAi and which item belongs to the current address.</summary>
 public static class Navigation
 {
+    public const string ChatSet = "chat";
+    public const string AgentsSet = "agents";
+    public const string AdminSet = "admin";
+
     /// <summary>
-    /// What the signed-in person sees: the chat (when it is on); an administrator also the gateway (overview, profiles, virtual models, clients, usage, prices),
-    /// the agents (agents, automations with a badge for the runs that wait for an approval, the connectors of the vault, the tool log), the public assistants and the administration (people, activity, settings). A badge warns about failing profiles.
+    /// The menus of the switcher: Chat (the person's chats, as in ChatGPT) for everyone; an administrator also Agents (agents, automations with a badge
+    /// for the runs that wait for an approval, the connectors of the vault, the tool log) and Administration (the overview, the gateway, the public assistants,
+    /// people, activity, connections, settings; a badge warns about failing profiles). One menu: no switcher.
     /// </summary>
-    public static IReadOnlyList<NavGroup> For(bool isAdmin, bool chatEnabled, int failingProfiles, int waitingRuns = 0)
+    public static IReadOnlyList<NavSet> Sets(bool isAdmin, int failingProfiles, int waitingRuns = 0)
+    {
+        var sets = new List<NavSet> { new(ChatSet, "Chat", "message-square", []) };
+        if (!isAdmin)
+        {
+            return sets;
+        }
+
+        sets.Add(new(AgentsSet, "Agents", "wrench", For(true, failingProfiles, waitingRuns).Where(g => g.Title == "Agents").Select(g => g with { Title = null }).ToList()));
+        sets.Add(new(AdminSet, "Administration", "settings", For(true, failingProfiles, waitingRuns).Where(g => g.Title != "Agents").ToList()));
+        return sets;
+    }
+
+    /// <summary>The menu an address belongs to: the chat and the account are the chat's, the agents' pages the agents', the rest the administration's.</summary>
+    public static string SetOf(string path, bool isAdmin)
+    {
+        if (!isAdmin || path == "/" || Under(path, "/Chat") || Under(path, "/Account"))
+        {
+            return ChatSet;
+        }
+
+        return Under(path, "/Agents") || Under(path, "/Automations") || Under(path, "/Credentials") ? AgentsSet : AdminSet;
+    }
+
+    /// <summary>The groups of the agents' and the administration's menus (an administrator's): the overview first, the gateway, the agents, the public assistants, the administration.</summary>
+    public static IReadOnlyList<NavGroup> For(bool isAdmin, int failingProfiles, int waitingRuns = 0)
     {
         var groups = new List<NavGroup>();
-        var top = new List<NavItem>();
         if (isAdmin)
         {
-            top.Add(new("Overview", "/Overview", "dashboard"));
-        }
-
-        if (chatEnabled)
-        {
-            top.Add(new("Chat", "/", "message-square"));
-        }
-
-        groups.Add(new(null, top));
-        if (isAdmin)
-        {
+            groups.Add(new(null, [new("Overview", "/Overview", "dashboard")]));
             groups.Add(new("Gateway", [
                 new("Profiles", "/Profiles", "plug", failingProfiles > 0 ? NavBadge.Count(failingProfiles, "error", failingProfiles == 1 ? "failing profile" : "failing profiles") : null),
                 new("Virtual models", "/Models", "layers"),
@@ -77,10 +102,12 @@ public static class Navigation
         return groups;
     }
 
+    private static bool Under(string path, string root) => path.Equals(root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The menu address that belongs to <paramref name="path"/>: the same, or the longest one the path continues (<c>/Clients/Edit</c> belongs to <c>/Clients</c>).</summary>
     public static string? ActiveHref(IEnumerable<NavGroup> groups, string path)
         => groups.SelectMany(g => g.Items).Select(i => i.Href!)
-            .Where(h => h == "/" ? path is "/" || path.StartsWith("/Chat", StringComparison.OrdinalIgnoreCase) : path.Equals(h, StringComparison.OrdinalIgnoreCase) || path.StartsWith(h + "/", StringComparison.OrdinalIgnoreCase))
+            .Where(h => path.Equals(h, StringComparison.OrdinalIgnoreCase) || path.StartsWith(h + "/", StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(h => h.Length)
             .FirstOrDefault();
 }

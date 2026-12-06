@@ -4,13 +4,20 @@
 @inject Toolkit Toolkit
 @{
     // A page fills these in: Title, PageSub (one line under the title), Crumbs (the breadcrumb below the name), Width ("narrow" or "wide"), ActiveHref (the menu item
-    // it belongs to when its address is not one of the menu). A page that draws its own head sets OwnHead (the chat, AI Chat, has a layout of its own: _ChatApp).
+    // it belongs to when its address is not one of the menu). A page that draws its own head sets OwnHead; PageClass is a class of the content (the chat fills it),
+    // ChatId the conversation the chat's menu marks. The menus are a switcher (MatDesign SHELL-15) at the foot: Chat for everyone, Agents and Administration for an
+    // administrator; the menu of the current address is the one shown.
     var isAdmin = User.IsAdmin();
     var config = await ConfigSvc.GetAsync(Context.RequestAborted);
     var failing = isAdmin ? await ProfileSvc.CountFailingAsync(Context.RequestAborted) : 0;
     var waiting = isAdmin ? await AutomationSvc.WaitingCountAsync(Context.RequestAborted) : 0;
-    var groups = Navigation.For(isAdmin, config.ChatEnabled, failing, waiting);
-    var active = ViewData["ActiveHref"] as string ?? Navigation.ActiveHref(groups, Context.Request.Path.Value ?? "/");
+    var sets = Navigation.Sets(isAdmin, failing, waiting);
+    var path = Context.Request.Path.Value ?? "/";
+    var currentSet = sets.First(s => s.Id == Navigation.SetOf(path, isAdmin));
+    var active = ViewData["ActiveHref"] as string ?? Navigation.ActiveHref(sets.SelectMany(s => s.Groups), path);
+    var attention = sets.Where(s => s != currentSet && s.Groups.SelectMany(g => g.Items).Any(i => i.Badge is { Tone: "warn" or "error" })).ToList();
+    ViewData["ChatEnabled"] = config.ChatEnabled;
+    var pageClass = ViewData["PageClass"] as string;
 
     var name = config.InstanceName;
     var title = ViewData["Title"] as string ?? name;
@@ -46,35 +53,56 @@
                 <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-nav__close" data-nav-close aria-label="Close the menu">@Ui.Icon("x")</button>
             </div>
 
-            <nav class="mat-nav__scroll" aria-label="Main">
-                <ul class="mat-nav__list">
-                    @foreach (var group in groups)
+            @foreach (var set in sets)
+            {
+                <nav class="mat-nav__scroll" aria-label="@(sets.Count > 1 ? set.Title : "Main")" data-nav-panel="@set.Id" hidden="@(set != currentSet)">
+                    @if (set.Id == Navigation.ChatSet)
                     {
-                        if (group.Title is not null)
-                        {
-                            <li class="mat-nav__group" role="presentation">@group.Title</li>
-                        }
-
-                        foreach (var item in group.Items)
-                        {
-                            var isActive = item.Href == active;
-                            <li>
-                                <a class="mat-nav__item @(isActive ? "is-active" : "")" href="@item.Href" aria-current="@(isActive ? "page" : null)">
-                                    @if (item.Icon is not null) { @Ui.Icon(item.Icon) }<span>@item.Title</span>
-                                    @if (item.Badge is not null)
-                                    {
-                                        <span class="@item.Badge.Classes()">@item.Badge.Text@if (item.Badge.Label is not null) { <span class="mat-sr-only"> @item.Badge.Label</span> }</span>
-                                    }
-                                </a>
-                            </li>
-                        }
+                        <partial name="_ChatNav" />
                     }
-                </ul>
-            </nav>
+                    else
+                    {
+                        <ul class="mat-nav__list">
+                            @foreach (var group in set.Groups)
+                            {
+                                if (group.Title is not null)
+                                {
+                                    <li class="mat-nav__group" role="presentation">@group.Title</li>
+                                }
+
+                                foreach (var item in group.Items)
+                                {
+                                    var isActive = item.Href == active;
+                                    <li>
+                                        <a class="mat-nav__item @(isActive ? "is-active" : "")" href="@item.Href" aria-current="@(isActive ? "page" : null)">
+                                            @if (item.Icon is not null) { @Ui.Icon(item.Icon) }<span>@item.Title</span>
+                                            @if (item.Badge is not null)
+                                            {
+                                                <span class="@item.Badge.Classes()">@item.Badge.Text@if (item.Badge.Label is not null) { <span class="mat-sr-only"> @item.Badge.Label</span> }</span>
+                                            }
+                                        </a>
+                                    </li>
+                                }
+                            }
+                        </ul>
+                    }
+                </nav>
+            }
 
             <div class="mat-nav__foot">
+                @if (sets.Count > 1)
+                {
+                    <div class="mat-nav__switch mat-nav__switch--foot">
+                        <button type="button" class="mat-switcher" data-menu-toggle="nav-switch-menu" data-menu-place="top" aria-haspopup="menu" aria-expanded="false">
+                            <span class="mat-switcher__icon">@Ui.Icon(currentSet.Icon)</span>
+                            <span class="mat-switcher__text"><small data-nav-label="Menu">Menu</small><span class="mat-switcher__name">@currentSet.Title</span></span>
+                            @Ui.Icon("chevron-up", "mat-switcher__chev")
+                            <span class="mat-switcher__dot" hidden="@(attention.Count == 0)"></span>
+                        </button>
+                    </div>
+                }
                 <div class="mat-nav__account">
-                    <button type="button" class="mat-user" data-menu-toggle="user-menu" aria-haspopup="menu" aria-expanded="false">
+                    <button type="button" class="mat-user" data-menu-toggle="user-menu" data-menu-place="top" aria-haspopup="menu" aria-expanded="false">
                         <span class="mat-avatar" aria-hidden="true">@Ui.Initials(displayName)</span>
                         <span class="mat-user__text">
                             <span class="mat-user__name">@displayName</span>
@@ -99,7 +127,7 @@
                     <ol>
                         @if (crumbs.Count == 0)
                         {
-                            <li aria-current="page">@(title == name ? name : title)</li>
+                            <li aria-current="page" id="@(ViewData["CrumbId"] as string)">@(title == name ? name : title)</li>
                         }
                         else
                         {
@@ -118,9 +146,10 @@
                         }
                     </ol>
                 </nav>
+                <div class="mat-topbar__actions">@await RenderSectionAsync("TopActions", required: false)</div>
             </header>
 
-            <main class="mat-page @(width == "narrow" ? "mat-page--narrow" : width == "wide" ? "mat-page--wide" : "")" id="main">
+            <main class="mat-page @(width == "narrow" ? "mat-page--narrow" : width == "wide" ? "mat-page--wide" : "") @pageClass" id="main">
                 @if (!string.IsNullOrEmpty(flash) && flashIsError)
                 {
                     <div class="mat-alert mat-alert--danger" role="alert">@Ui.Icon("x-circle")<div class="mat-alert__body">@flash</div></div>
@@ -143,6 +172,29 @@
                 @RenderBody()
             </main>
         </div>
+    </div>
+
+    @if (sets.Count > 1)
+    {
+        @* the switcher of the menus (SHELL-15): the chat, the agents, the administration *@
+        <div class="mat-menu" id="nav-switch-menu" role="menu" aria-label="Menus" data-nav-scope="mat-nav" hidden>
+            @foreach (var set in sets)
+            {
+                <button type="button" class="mat-menu__item" role="menuitemradio" aria-checked="@(set == currentSet ? "true" : "false")" data-nav-set="@set.Id" data-nav-title="@set.Title">
+                    @Ui.Icon(set.Icon)<span>@set.Title</span>
+                    @if (attention.Contains(set)) { <span class="mat-nav__badge mat-nav__badge--warn mat-nav__badge--dot"><span class="mat-sr-only">needs attention</span></span> }
+                    @Ui.Icon("check", "mat-menu__check")
+                </button>
+            }
+        </div>
+    }
+
+    @* the actions of a chat in the chat's menu: rename, pin, delete (js/matai.js) *@
+    <div class="mat-menu" id="chat-item-menu" role="menu" aria-label="Chat" hidden>
+        <button type="button" class="mat-menu__item" role="menuitem" data-chat-action="rename">@Ui.Icon("edit")<span>Rename</span></button>
+        <button type="button" class="mat-menu__item" role="menuitem" data-chat-action="pin">@Ui.Icon("pin")<span data-chat-pin-label>Pin</span></button>
+        <div class="mat-menu__sep" role="separator"></div>
+        <button type="button" class="mat-menu__item mat-menu__item--danger" role="menuitem" data-chat-action="delete">@Ui.Icon("trash")<span>Delete</span></button>
     </div>
 
     <div class="mat-menu" id="user-menu" role="menu" aria-label="@displayName" hidden>

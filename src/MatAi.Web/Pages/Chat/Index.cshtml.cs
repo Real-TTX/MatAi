@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 namespace MatAi.Web.Pages.Chat;
 
 /// <summary>
-/// AI Chat: the chat of a signed-in person as an app of its own, like ChatGPT, and MatAi's start page (<c>/</c> and <c>/Chat</c>) (its own layout <c>_ChatApp</c>, its own icon on the home screen of MatOS). The past
+/// AI Chat: the chat of a signed-in person, like ChatGPT, and MatAi's start page (<c>/</c> and <c>/Chat</c>), in MatAi's shell (MatUi; its own icon on the home screen of MatOS). The past
 /// conversations at the side (grouped by day in the browser's time, pinned ones first, a search, rename, pin and delete), the open one in the middle, the composer
 /// at the bottom. Sending, streaming, stop, regenerate, edit and the changes of the list are the script's (<c>/chat/api</c>). Only the virtual models the person's
 /// role may use are offered, and for a new conversation the agents the role may talk to (<c>?agent=</c> chooses one); a conversation with an agent shows its tool
