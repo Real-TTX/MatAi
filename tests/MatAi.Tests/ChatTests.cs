@@ -188,24 +188,37 @@ public sealed class ChatTests
     }
 
     [Fact]
-    public async Task AI_Chat_is_an_app_of_its_own_with_the_composer_the_starters_and_its_icon()
+    public async Task AI_Chat_is_in_MatAis_shell_with_its_chats_as_the_menu_the_composer_and_the_starters()
     {
         var tag = AiFactory.Tag();
         var ok = await _site.ProfileAsync(tag, "openai");
         await _site.ModelAsync(tag, [(ok, "gpt-test")]);
-        var (browser, _) = await UserAsync();
+        var (browser, token) = await UserAsync();
+        await (await PostAsync(browser, "/chat/api/send", new JsonObject { ["model"] = tag, ["content"] = "Hello shell" }, token)).Content.ReadAsStringAsync();
 
         var page = await browser.GetStringAsync("/chat");
 
-        Assert.Contains("data-ai-view=\"chat\"", page, StringComparison.Ordinal);
-        Assert.Contains("<link rel=\"manifest\" href=\"/chat.webmanifest\" />", page, StringComparison.Ordinal);
-        Assert.Contains("href=\"/img/chat.svg\"", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("class=\"mat-nav\"", page, StringComparison.Ordinal);
+        // MatUi's shell, MatAi's manifest; the chats are the menu (a person has only the chat's menu, so no switcher).
+        Assert.Contains("class=\"mat-nav\"", page, StringComparison.Ordinal);
+        Assert.Contains("<link rel=\"manifest\" href=\"/manifest.webmanifest\" />", page, StringComparison.Ordinal);
+        Assert.Contains("data-nav-panel=\"chat\"", page, StringComparison.Ordinal);
+        Assert.Contains("mat-nav__item mat-nav__item--primary", page, StringComparison.Ordinal);
+        Assert.Contains("class=\"ai-conv\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("mat-switcher", page, StringComparison.Ordinal);
         Assert.Contains("data-starter=", page, StringComparison.Ordinal);
         Assert.Contains("id=\"chat-composer\"", page, StringComparison.Ordinal);
         Assert.Contains($"<option value=\"{tag}\"", page, StringComparison.Ordinal);
         Assert.Contains("__RequestVerificationToken", page, StringComparison.Ordinal);
-        Assert.Equal("application/manifest+json", (await browser.GetAsync("/chat.webmanifest")).Content.Headers.ContentType?.MediaType);
+
+        // An administrator switches between the chat, the agents and the administration; the address decides which menu is shown.
+        var admin = await _site.AdminAsync();
+        var overview = await admin.GetStringAsync("/Overview");
+        Assert.Contains("data-nav-set=\"chat\"", overview, StringComparison.Ordinal);
+        Assert.Contains("data-nav-set=\"agents\"", overview, StringComparison.Ordinal);
+        Assert.Contains("data-nav-set=\"admin\"", overview, StringComparison.Ordinal);
+        Assert.Matches("data-nav-panel=\"admin\"(?![^>]*hidden)", overview);
+        Assert.Matches("data-nav-panel=\"agents\"(?![^>]*hidden)", await admin.GetStringAsync("/Credentials"));
+        Assert.Matches("data-nav-panel=\"chat\"(?![^>]*hidden)", await admin.GetStringAsync("/"));
     }
 
     [Fact]

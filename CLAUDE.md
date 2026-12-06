@@ -20,7 +20,8 @@ arrives** (and can answer the sender), on a webhook or by hand; a call that need
 an administrator decides on the run's page; their report goes out by mail through MatSMTP (`mail.smtp`) when the automation says so (docs/ARCHITECTURE.md
 "Automations"; the weekly security audit is a template).
 
-The **start page `/` is AI Chat** (like ChatGPT); the administrators' overview is `/Overview`.
+The **start page `/` is AI Chat** (like ChatGPT); the administrators' overview is `/Overview`. The menus are MatUi's switcher at the foot of the menu: Chat,
+Agents, Administration (`Support/Navigation.cs`: `Sets`, `SetOf`).
 
 Stack (the same as MatIdentity): ASP.NET Core on **.NET 10**, C#, **Razor Pages** + TagHelper controls, EF Core + **SQLite**, plain JavaScript (no build step),
 Docker-first, runs as the unprivileged user `app`. Web port **2310** (chosen 2026-11-28: 2301, the first choice, is MatNote's; 2310/2311 were free in MatOS's catalog,
@@ -29,7 +30,7 @@ MatDesign's AppRegistry, the compose files of the repositories and `docker ps`).
 The look and the controls are **MatUi**, the toolkit of [MatDesign](https://github.com/Real-TTX/MatDesign) (a copy in `wwwroot/matui`, rule CODE-03). The accent is
 `#a21caf` (a deep orchid; white text 6.3:1, the dark theme's dark text 5.3:1; close to MatDrive's purple, kept on purpose). MatAi is in MatDesign's `AppRegistry` and
 `matui.apps.css` since 2026-11-29 (Real-TTX/MatDesign#3); until this copy of the toolkit has it, the accent is also set in `css/matai.css` (`[data-app="matai"]`),
-drop the line with the next `update-matui.ps1`. AI Chat has its own accent `#7c3aed` (`[data-ai-view="chat"]`, `Ui.Chat`, `img/chat.svg`, `chat.webmanifest`); the two accents are the only literal colours of that file. The look is `airy` (`data-look="airy"` on `<html>` in every layout, MatDesign rule COLOR-12).
+drop the line with the next `update-matui.ps1`. The chat is in MatAi's shell like every page (MatUi, since 2026-12-06); only AI Chat's launcher on MatOS keeps its violet tile (`Ui.Chat`, `img/chat.svg`). The accent line is the only literal colour of `matai.css`. The look is `airy` (`data-look="airy"` on `<html>` in every layout, MatDesign rule COLOR-12).
 
 ## Build / run / test
 
@@ -136,10 +137,10 @@ src/MatAi.Web              Razor Pages, controls, endpoints, Program.cs (cookie,
   Platform/AiBindings        the bindings of ai.openai (a binding is a client: ClientService.BindClientAsync / UnbindClientAsync)
   Platform/AiToolBindings    the bindings of ai.tools (a binding is an MCP server credential of the vault, fixed while it lasts: CredentialService.BindToolsAsync / UnbindToolsAsync)
   Infrastructure/            Auth (claims, SignInFlow, SessionValidation), Guards (setup, password change), RateLimits, DbBootstrapper, SecurityHeaders, HealthCheck
-  Pages/                     Overview/ (the overview, /Overview), Chat/ (AI Chat in the layout Shared/_ChatApp, also the start page /; + _ToolRun, _Approval), Profiles/ (Edit: the card of a ChatGPT account: Connect, Account, Cancel, Disconnect; Use the profile: RouteModels), Models/ (Edit: ?handler=ProfileModels, the JSON of the route form; ?profile=&model=), Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
+  Pages/                     Overview/ (the overview, /Overview), Chat/ (AI Chat, also the start page /, in _Layout; its chats are the menu "Chat" of the switcher, Shared/_ChatNav; + _ToolRun, _Approval), Profiles/ (Edit: the card of a ChatGPT account: Connect, Account, Cancel, Disconnect; Use the profile: RouteModels), Models/ (Edit: ?handler=ProfileModels, the JSON of the route form; ?profile=&model=), Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
                              Agents/ (+ Runs, Run: the tool log), Automations/ (+ Runs, Run: a run with its approval and its answer to the sender), Credentials/ (the vault of connectors; _ConnectorFields draws a connector's fields, Test), Users/, Activity/, Connections/ (MatPlatform's <mat-connections />),
                              Settings/, Account/ (Login, TwoFactor, Logout, Profile, Security), Public/Assistant (/a/{slug}), Setup, StatusCode, Error
-  wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (AI Chat, assistant, Markdown into elements, the sign-in of a ChatGPT account, the routes and the lists of a profile's models), widget.js, img/ (chat.svg: the icon of AI Chat), manifest (+ chat.webmanifest)
+  wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (AI Chat, assistant, Markdown into elements, the sign-in of a ChatGPT account, the routes and the lists of a profile's models), widget.js, img/ (chat.svg: the icon of AI Chat's launcher on MatOS), manifest
 tests/MatAi.Tests          unit tests + the site in memory + FakeProvider + FakeChatGpt
 tests/e2e                  run.js (the browser check against the dev stack), stub/server.js (a fake OpenAI-compatible server for it and for screenshots, also OpenAI for a ChatGPT account)
 ```

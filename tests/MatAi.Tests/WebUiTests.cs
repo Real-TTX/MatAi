@@ -76,15 +76,14 @@ public partial class WebUiTests
     }
 
     [Fact]
-    public void AI_Chat_has_its_own_accent_in_the_code_the_stylesheet_its_icon_and_its_manifest()
+    public void The_launcher_of_AI_Chat_keeps_its_icon_and_the_chat_page_has_no_look_of_its_own()
     {
-        // AI Chat is an app of its own on the home screen of MatOS: its icon is a tile in its violet, its page and its manifest use the same.
+        // AI Chat's launcher on MatOS's home screen keeps its tile in violet; the page itself is MatAi's (MatUi's shell, MatAi's accent, MatAi's manifest).
         var inCode = Regex.Match(Read("Support", "Ui.cs"), @"class Chat\b[\s\S]*?Accent = ""(#[0-9a-f]{6})""").Groups[1].Value;
-        var inCss = Regex.Match(Read("wwwroot", "css", "matai.css"), @"\[data-ai-view=""chat""\]\s*\{\s*--mat-app-accent:\s*(#[0-9a-f]{6})").Groups[1].Value;
         Assert.Equal("#7c3aed", inCode);
-        Assert.Equal(inCode, inCss);
         Assert.Contains($"<rect width=\"128\" height=\"128\" rx=\"28\" fill=\"{inCode}\"/>", Read("wwwroot", "img", "chat.svg"), StringComparison.Ordinal);
-        Assert.Contains($"\"theme_color\": \"{inCode}\"", Read("wwwroot", "chat.webmanifest"), StringComparison.Ordinal);
+        Assert.DoesNotContain("data-ai-view", Read("wwwroot", "css", "matai.css"), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(Web, "wwwroot", "chat.webmanifest")));
     }
 
     [Theory]

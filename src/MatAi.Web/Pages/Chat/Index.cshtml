@@ -1,15 +1,27 @@
 @page
 @model MatAi.Web.Pages.Chat.IndexModel
 @{
-    Layout = "_ChatApp";
-    ViewData["Title"] = Model.Current?.Title ?? Ui.Chat.Name;
+    // The chat in MatAi's shell (MatUi), with the content of ChatGPT or Claude: the chats are the menu "Chat" of the switcher (_ChatNav), the conversation fills
+    // the page, the composer stays at the bottom. The title is the breadcrumb (the script changes it, #chat-title).
+    ViewData["Title"] = Model.Current?.Title ?? "New chat";
+    ViewData["OwnHead"] = true;
+    ViewData["PageClass"] = "ai-page--chat";
+    ViewData["CrumbId"] = "chat-title";
+    ViewData["ChatId"] = Model.Current?.Id;
     var current = Model.Current;
     var agentConversation = Model.IsAgentConversation;
     var vision = !agentConversation && Model.AgentChoice is null && Model.Models.FirstOrDefault(m => m.Name == Model.SelectedModel)?.Vision == true;
     var agentName = Model.Agent?.Name ?? "Agent";
-    var displayName = User.GetDisplayName();
     var offerAgents = current is null && Model.Agents.Count > 0;
     var noModel = Model.Models.Count == 0 && !agentConversation && !offerAgents;
+}
+
+@section TopActions {
+    @if (agentConversation)
+    {
+        <span class="mat-pill mat-pill--plain ai-chat__agent">@Ui.Icon("wrench")<span>@(Model.Agent is null ? "Agent (deleted)" : Model.Agent.Name)</span></span>
+    }
+    <a class="mat-btn mat-btn--ghost mat-btn--icon" href="@Ui.Chat.Path" aria-label="New chat" data-tip="New chat">@Ui.Icon("edit")</a>
 }
 
 @if (!Model.Enabled)
@@ -29,77 +41,14 @@
 else
 {
     <div class="ai-chat" data-chat data-conversation="@current?.Id" data-agent-conversation="@(agentConversation ? "true" : null)" data-admin="@(User.IsAdmin() ? "true" : null)">
-        @* The past chats: grouped by day in the browser's time by the script (Pinned, Today, Yesterday, Previous 7 days, Previous 30 days, then by month). *@
-        <aside class="ai-chat__side" id="chat-side" aria-label="Chats">
-            <div class="ai-chat__side-head">
-                <a class="ai-chat__brand" href="@Ui.Chat.Path">
-                    <img class="ai-chat__brand-icon" src="@Ui.Chat.Icon" alt="" width="128" height="128" />
-                    <span>@Ui.Chat.Name</span>
-                </a>
-                <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-chat-side-toggle aria-controls="chat-side" aria-label="Hide the chats" title="Hide the chats"><icon name="sidebar" /></button>
-            </div>
-            <div class="ai-chat__side-tools">
-                <a class="mat-btn mat-btn--secondary mat-btn--block ai-chat__new" href="@Ui.Chat.Path" data-chat-new><icon name="edit" /><span>New chat</span></a>
-                <div class="mat-input-icon">
-                    <icon name="search" />
-                    <input class="mat-input mat-input--sm" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" enterkeyhint="search" data-chat-search />
-                </div>
-            </div>
-            <nav class="ai-chat__list" aria-label="Past chats">
-                <ul class="ai-chat__items" data-chat-items>
-                    @foreach (var c in Model.Conversations)
-                    {
-                        var active = c.Id == current?.Id;
-                        <li class="ai-chat__item @(active ? "is-active" : "")" data-conv="@c.Id" data-when="@DateTime.SpecifyKind(c.LastMessageUtc, DateTimeKind.Utc).ToString("o")" data-pinned="@(c.PinnedUtc is null ? null : "true")">
-                            <a class="ai-chat__conv" href="@Ui.Chat.Path?c=@c.Id" aria-current="@(active ? "page" : null)">
-                                @if (c.AgentId is not null) { <icon name="wrench" /> }
-                                <span class="ai-chat__conv-title">@c.Title</span>
-                            </a>
-                            <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm ai-chat__more" data-chat-more data-menu-toggle="chat-item-menu" aria-haspopup="menu" aria-expanded="false" aria-label="More for @c.Title"><icon name="more-horizontal" /></button>
-                        </li>
-                    }
-                </ul>
-                <p class="mat-hint ai-chat__none" data-chat-none hidden>No chat matches.</p>
-                @if (Model.Conversations.Count == 0)
-                {
-                    <p class="mat-hint ai-chat__none" data-chat-first>Your chats appear here.</p>
-                }
-            </nav>
-            <div class="ai-chat__side-foot">
-                <button type="button" class="mat-user" data-menu-toggle="chat-user-menu" data-menu-place="top" aria-haspopup="menu" aria-expanded="false">
-                    <span class="mat-avatar" aria-hidden="true">@Ui.Initials(displayName)</span>
-                    <span class="mat-user__text">
-                        <span class="mat-user__name">@displayName</span>
-                        <span class="mat-user__role">@(User.IsAdmin() ? "Administrator" : "User")</span>
-                    </span>
-                    @Ui.Icon("chevron-up", "mat-user__chev")
-                </button>
-                <button type="button" class="mat-theme" data-theme-toggle data-theme-save-url="/account/theme" data-theme-state="system" aria-label="Theme: System. Click for Light." title="Theme: System. Click for Light.">
-                    <svg class="mat-icon" data-theme-icon="system" aria-hidden="true" focusable="false"><use href="#mat-i-monitor"></use></svg>
-                    <svg class="mat-icon" data-theme-icon="light" aria-hidden="true" focusable="false"><use href="#mat-i-sun"></use></svg>
-                    <svg class="mat-icon" data-theme-icon="dark" aria-hidden="true" focusable="false"><use href="#mat-i-moon"></use></svg>
-                </button>
-            </div>
-        </aside>
-        <div class="ai-chat__scrim" data-chat-scrim hidden></div>
-
-        <section class="ai-chat__main" aria-labelledby="chat-title">
-            <header class="ai-chat__bar">
-                <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon ai-chat__open" data-chat-side-toggle aria-controls="chat-side" aria-label="Show the chats" title="Show the chats"><icon name="sidebar" /></button>
-                <h1 class="ai-chat__title" id="chat-title">@(current?.Title ?? "New chat")</h1>
-                @if (agentConversation)
-                {
-                    <span class="mat-pill mat-pill--plain ai-chat__agent"><icon name="wrench" /><span>@(Model.Agent is null ? "Agent (deleted)" : Model.Agent.Name)</span></span>
-                }
-                <a class="mat-btn mat-btn--ghost mat-btn--icon ai-chat__open" href="@Ui.Chat.Path" aria-label="New chat" title="New chat"><icon name="edit" /></a>
-            </header>
+        <section class="ai-chat__main" aria-label="Conversation">
 
             <div class="ai-chat__log" data-chat-log tabindex="-1">
                 <div class="ai-chat__inner">
                     @if (current is null || current.Messages.Count == 0)
                     {
                         <div class="ai-chat__empty" data-chat-empty>
-                            <img class="ai-chat__empty-icon" src="@Ui.Chat.Icon" alt="" width="128" height="128" />
+                            @Ui.Logo("lg")
                             @if (agentConversation || Model.AgentChoice is not null)
                             {
                                 <h2 class="ai-chat__hello">What should the agent do?</h2>
@@ -217,12 +166,5 @@ else
                 <p class="ai-composer__hint">Answers can be wrong: check what matters. <span class="ai-composer__keys">Enter sends, Shift+Enter is a new line.</span></p>
             </form>
         </section>
-    </div>
-
-    <div class="mat-menu" id="chat-item-menu" role="menu" aria-label="Chat" hidden>
-        <button type="button" class="mat-menu__item" role="menuitem" data-chat-action="rename"><icon name="edit" /><span>Rename</span></button>
-        <button type="button" class="mat-menu__item" role="menuitem" data-chat-action="pin"><icon name="pin" /><span data-chat-pin-label>Pin</span></button>
-        <div class="mat-menu__sep" role="separator"></div>
-        <button type="button" class="mat-menu__item mat-menu__item--danger" role="menuitem" data-chat-action="delete"><icon name="trash" /><span>Delete</span></button>
     </div>
 }

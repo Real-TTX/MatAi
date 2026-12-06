@@ -180,16 +180,21 @@ OpenAI's chat completions with tools and streams (MatCMS only sends text), a wor
 
 ## The chat: AI Chat
 
-The chat is **AI Chat**, an app of its own like ChatGPT (the owner's wish of 2026-12-03: "a viewer of an existing app", optimised for chatting) and, since
-2026-12-05, **MatAi's start page** as in ChatGPT or Claude: `/` (also `/Chat` and `/chat`, old links keep working; the overview of the gateway is the
-administrators' `/Overview`, MatAi's own icon on MatOS's home screen opens it, and while the chat is off an administrator's `/` goes there) has its own layout `_ChatApp` without MatAi's menu, its own accent (`#7c3aed`, `data-ai-view="chat"`), its own icon (`img/chat.svg`)
-and manifest (`chat.webmanifest`, so it installs as AI Chat), and its own icon on MatOS's home screen (see "The platform contract").
+The chat is **AI Chat**, **MatAi's start page** as in ChatGPT or Claude (since 2026-12-05): `/` (also `/Chat` and `/chat`, old links keep working; the overview of
+the gateway is the administrators' `/Overview`, MatAi's own icon on MatOS's home screen opens it, and while the chat is off an administrator's `/` goes there).
+Since 2026-12-06 it is **in MatAi's shell** (MatUi, MatAi's accent and look; the owner: "Design sollte schon alles MatUI sein"), with the content of ChatGPT or
+Claude. Its icon on MatOS's home screen (`img/chat.svg`, see "The platform contract") stays.
 
-- **The past chats** at the side: pinned first (in the order they were pinned, `Conversation.PinnedUtc`), then the newest; the script groups them by the browser's day
-  (Pinned, Today, Yesterday, Previous 7 days, Previous 30 days, then by month: the server sends the time in UTC, `data-when`), filters them by their name, and renames,
-  pins and deletes through `/chat/api/rename|pin|delete` (JSON, the person's own chats only; delete asks first). Each group is a heading over a list of its own. On a screen or a
-  window narrower than 900 px the list is a modal drawer (a dialog, the conversation behind it inert, Escape closes it and gives the focus back); a wide screen can
-  hide it (kept in the browser; the focus goes to the button that shows it again).
+- **The menus are a switcher** (MatDesign SHELL-15, at the foot of the menu above the person, `Navigation.Sets`): **Chat** for everyone, **Agents** (agents,
+  automations, connectors, the tool log) and **Administration** (the overview, the gateway, the public assistants, people, activity, connections, settings) for an
+  administrator; the address decides which one is shown (`Navigation.SetOf`: the chat and the account are the chat's), a menu with a warning (failing profiles,
+  runs that wait) puts a dot on the switcher. A person who is no administrator has only the chat's menu and no switcher.
+- **The past chats are the chat's menu** (`Pages/Shared/_ChatNav`, on every page): *New chat* as its main action (SHELL-19), a search, then the chats, pinned first
+  (in the order they were pinned, `Conversation.PinnedUtc`), then the newest; the script groups them by the browser's day (Pinned, Today, Yesterday, Previous 7
+  days, Previous 30 days, then by month: the server sends the time in UTC, `data-when`), filters them by their name, and renames, pins and deletes through
+  `/chat/api/rename|pin|delete` (JSON, the person's own chats only; delete asks first; the menu `chat-item-menu` is drawn by `_Layout`). Each group is a heading
+  over a list of its own. On a phone the menu is MatUi's drawer behind the burger. The title of the chat is the breadcrumb (`#chat-title`), *New chat* and an
+  agent's name are at the right of the top bar.
 - **The conversation** fills the height and scrolls on its own; it opens at the newest message and follows a streaming answer while the person is at its end. Only the
   person going up stops that (a growing answer never does), and "Jump to latest" then appears. A view that gets smaller (a growing composer, the keyboard of a
   phone) keeps the end in view. A live region says how an answer ended: complete, stopped or the error; for an agent also that a step waits for approval.

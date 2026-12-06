@@ -1,0 +1,44 @@
+@inject MatAi.Core.Chat.ConversationService Conversations
+@{
+    // The chat's menu (the panel "chat" of the switcher, MatDesign SHELL-15), as in ChatGPT: New chat as the main action (SHELL-19), a search, the person's chats.
+    // The script groups them by the browser's day under headings (Pinned, Today, Yesterday, Previous 7 days, Previous 30 days, then by month) and renames, pins and
+    // deletes them through the menu chat-item-menu (_Layout draws it at the end of the page). On every page, so the chats are one switch away.
+    var current = ViewData["ChatId"] as long?;
+    var chatEnabled = ViewData["ChatEnabled"] is true;
+    var all = User.GetUserId() is { } userId ? await Conversations.ListAsync(userId, Context.RequestAborted) : [];
+    var chats = all.Where(c => c.PinnedUtc is not null).OrderBy(c => c.PinnedUtc).Concat(all.Where(c => c.PinnedUtc is null)).ToList();
+}
+<div class="ai-chatnav" id="chat-nav">
+    <ul class="mat-nav__list">
+        <li><a class="mat-nav__item mat-nav__item--primary" href="@Ui.Chat.Path" data-chat-new>@Ui.Icon("edit")<span>New chat</span></a></li>
+    </ul>
+    @if (!chatEnabled)
+    {
+        <p class="mat-hint ai-chatnav__note">The chat is switched off.</p>
+    }
+    else
+    {
+        <div class="mat-input-icon ai-chatnav__search">
+            @Ui.Icon("search")
+            <input class="mat-input mat-input--sm" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" enterkeyhint="search" data-chat-search />
+        </div>
+        <ul class="mat-nav__list ai-chatnav__items" data-chat-items aria-label="Past chats">
+            @foreach (var c in chats)
+            {
+                var active = c.Id == current;
+                <li class="ai-conv" data-conv="@c.Id" data-when="@DateTime.SpecifyKind(c.LastMessageUtc, DateTimeKind.Utc).ToString("o")" data-pinned="@(c.PinnedUtc is null ? null : "true")">
+                    <a class="mat-nav__item @(active ? "is-active" : "")" href="@Ui.Chat.Path?c=@c.Id" aria-current="@(active ? "page" : null)">
+                        @if (c.AgentId is not null) { @Ui.Icon("wrench") }
+                        <span class="ai-conv__title">@c.Title</span>
+                    </a>
+                    <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm ai-conv__more" data-chat-more data-menu-toggle="chat-item-menu" aria-haspopup="menu" aria-expanded="false" aria-label="More for @c.Title">@Ui.Icon("more-horizontal")</button>
+                </li>
+            }
+        </ul>
+        <p class="mat-hint ai-chatnav__note" data-chat-none hidden>No chat matches.</p>
+        @if (chats.Count == 0)
+        {
+            <p class="mat-hint ai-chatnav__note" data-chat-first>Your chats appear here.</p>
+        }
+    }
+</div>

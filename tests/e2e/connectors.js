@@ -51,8 +51,8 @@ module.exports = async function checkConnectors({ base, page, tag, expect, submi
 
   console.log('the start page is the chat; the overview has its own address');
   await page.goto(base + '/');
-  expect(await page.locator('#chat-composer').count() === 1 && await page.locator('#mat-nav').count() === 0, 'the start page is AI Chat, without MatAi\'s menu');
-  expect(await page.locator('#chat-user-menu a[href="/Overview"]').count() === 1, 'its menu leads an administrator to the overview');
+  expect(await page.locator('#chat-composer').count() === 1 && await page.locator('.mat-nav [data-nav-panel="chat"]').isVisible(), 'the start page is AI Chat, its chats are the menu of MatAi\'s shell');
+  expect(await page.locator('.mat-nav [data-nav-panel="admin"] a[href="/Overview"]').count() === 1, 'the administration\'s menu leads to the overview');
   await page.goto(base + '/Overview');
   expect((await page.locator('h1').first().innerText()).trim() === 'Overview', 'the overview is at /Overview');
   expect(await page.locator('#mat-nav a[href="/Credentials"]', { hasText: 'Connectors' }).count() === 1, 'the menu calls the vault Connectors');

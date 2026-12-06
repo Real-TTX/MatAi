@@ -27,10 +27,15 @@ module.exports = async function checkChat({ base, page, browser, cookies, tag, e
   const textarea = page.locator('#chat-composer textarea');
   const scroller = page.locator('[data-chat-log]');
 
-  console.log('AI Chat: an app of its own, the starters, the composer');
+  console.log('AI Chat in MatAi\'s shell: the chats as the menu, the starters, the composer');
   await page.goto(base + '/Chat');
-  expect(await page.locator('html[data-ai-view="chat"]').count() === 1 && await page.locator('.mat-nav').count() === 0, 'AI Chat is an app of its own: no menu of MatAi, its own sidebar');
-  expect(await page.locator('link[rel=manifest][href="/chat.webmanifest"]').count() === 1, 'it installs as AI Chat (its own manifest)');
+  expect(await page.locator('.mat-nav [data-nav-panel="chat"]').isVisible() && await page.locator('.mat-nav [data-chat-new].mat-nav__item--primary').isVisible(), 'the chat is in MatAi\'s shell: its chats are the menu, New chat its main action');
+  expect(await page.locator('.mat-switcher').isVisible() && await page.locator('#nav-switch-menu [data-nav-set]').count() === 3, 'an administrator switches between Chat, Agents and Administration');
+  await page.locator('.mat-switcher').click();
+  await page.locator('#nav-switch-menu [data-nav-set="agents"]').click();
+  expect(await page.locator('.mat-nav [data-nav-panel="agents"] a[href="/Credentials"]').isVisible() && await page.locator('.mat-nav [data-nav-panel="chat"]').isHidden(), 'the switcher shows the agents\' menu without leaving the chat');
+  await page.locator('.mat-switcher').click();
+  await page.locator('#nav-switch-menu [data-nav-set="chat"]').click();
   expect(await page.locator('[data-starter]').count() >= 3, 'an empty chat offers starters');
   await page.locator('[data-starter]').first().click();
   expect((await textarea.inputValue()).length > 10 && await textarea.evaluate(t => t === document.activeElement), 'a starter writes the beginning of a question into the composer');
@@ -47,12 +52,12 @@ module.exports = async function checkChat({ base, page, browser, cookies, tag, e
   const conversation = new URL(page.url()).searchParams.get('c');
   expect(conversation, 'the new chat has its address');
   const item = page.locator(`li[data-conv="${conversation}"]`);
-  expect(await item.count() === 1 && (await item.getAttribute('class')).includes('is-active'), 'the new chat is at the side, marked as the open one');
+  expect(await item.count() === 1 && (await item.locator('a').getAttribute('class')).includes('is-active'), 'the new chat is in the menu, marked as the open one');
   expect((await page.locator('[data-chat-status]').innerText()) === 'The answer is complete.', 'the live region says the answer is complete');
-  const firstGroup = await page.locator('.ai-chat__group').first().innerText().catch(() => '');
+  const firstGroup = await page.locator('[data-chat-items] h2.mat-nav__group').first().innerText().catch(() => '');
   expect(['Today', 'Pinned'].includes(firstGroup.trim()), `the chats are grouped by day (${firstGroup})`);
-  const grouped = await page.locator(`h2.ai-chat__group + ul.ai-chat__sub li[data-conv="${conversation}"]`).count();
-  const labelled = await page.locator('ul.ai-chat__sub').first().evaluate(u => document.getElementById(u.getAttribute('aria-labelledby'))?.tagName);
+  const grouped = await page.locator(`h2.mat-nav__group + ul.mat-nav__list li[data-conv="${conversation}"]`).count();
+  const labelled = await page.locator('[data-chat-items] h2.mat-nav__group + ul.mat-nav__list').first().evaluate(u => document.getElementById(u.getAttribute('aria-labelledby'))?.tagName);
   expect(grouped === 1 && labelled === 'H2', 'each group is a heading over a list of its own, named by it');
   expect((await page.locator('#chat-title').innerText()).includes('Hello from the browser check'), 'the chat is named after its first question');
 
@@ -126,35 +131,21 @@ module.exports = async function checkChat({ base, page, browser, cookies, tag, e
   await textarea.fill('');
   await page.setViewportSize({ width: 1360, height: 900 });
 
-  console.log('the list beside the conversation: hidden and shown again, remembered, the focus kept');
-  const sideToggle = page.locator('.ai-chat__side-head [data-chat-side-toggle]');
-  const barToggle = page.locator('.ai-chat__bar [data-chat-side-toggle]');
-  expect((await sideToggle.getAttribute('aria-expanded')) === 'true', 'the list is shown, its button says so');
-  await sideToggle.focus();
-  await page.keyboard.press('Enter');
-  expect(await page.locator('.ai-chat__side').isHidden(), 'the list can be hidden on a wide screen');
-  expect(await barToggle.evaluate(b => b === document.activeElement) && (await barToggle.getAttribute('aria-expanded')) === 'false' && (await barToggle.getAttribute('aria-label')) === 'Show the chats',
-    'hidden, the focus goes to the button that shows it again, which says what it does');
-  await page.reload();
-  expect(await page.locator('.ai-chat__side').isHidden(), 'the browser keeps the list hidden');
-  await barToggle.click();
-  expect(await page.locator('.ai-chat__side').isVisible() && await page.locator('[data-chat-search]').evaluate(s => s === document.activeElement), 'shown again, the focus is in its search');
-
-  console.log('the list at the side: rename, pin, search, a new chat, delete');
+  console.log('the chats in the menu: rename, pin, search, a new chat, delete');
   await page.goto(`${base}/Chat?c=${conversation}`);
   await page.locator(`li[data-conv="${conversation}"] [data-chat-more]`).click();
   await page.locator('#chat-item-menu [data-chat-action="rename"]').click();
   await page.locator('dialog[open] input[name=value]').fill(`Renamed ${tag}`);
   await page.locator('dialog[open] button[value=ok]').click();
-  await page.locator(`li[data-conv="${conversation}"] .ai-chat__conv-title`, { hasText: `Renamed ${tag}` }).waitFor({ timeout: 5000 });
+  await page.locator(`li[data-conv="${conversation}"] .ai-conv__title`, { hasText: `Renamed ${tag}` }).waitFor({ timeout: 5000 });
   expect((await page.locator('#chat-title').innerText()) === `Renamed ${tag}`, 'Rename changes the name at the side and above the conversation');
   await page.locator(`li[data-conv="${conversation}"] [data-chat-more]`).click();
   expect((await page.locator('#chat-item-menu [data-chat-pin-label]').innerText()) === 'Pin', 'the menu offers to pin a chat');
   await page.locator('#chat-item-menu [data-chat-action="pin"]').click();
   await page.locator(`li[data-conv="${conversation}"][data-pinned="true"]`).waitFor({ timeout: 5000 });
-  expect((await page.locator('.ai-chat__group').first().innerText()) === 'Pinned', 'a pinned chat stands first, under Pinned');
+  expect((await page.locator('[data-chat-items] h2.mat-nav__group').first().innerText()) === 'Pinned', 'a pinned chat stands first, under Pinned');
   await page.reload();
-  expect(await page.locator(`li[data-conv="${conversation}"][data-pinned="true"]`).count() === 1 && (await page.locator('.ai-chat__group').first().innerText()) === 'Pinned', 'the pin is kept');
+  expect(await page.locator(`li[data-conv="${conversation}"][data-pinned="true"]`).count() === 1 && (await page.locator('[data-chat-items] h2.mat-nav__group').first().innerText()) === 'Pinned', 'the pin is kept');
   await page.locator('[data-chat-search]').fill(tag);
   expect(await page.locator(`li[data-conv="${conversation}"]`).isVisible(), 'the search finds the chat by its name');
   await page.locator('[data-chat-search]').fill('nothing-is-called-like-this');
@@ -223,30 +214,20 @@ module.exports = async function checkChat({ base, page, browser, cookies, tag, e
     }
   }
 
-  console.log('AI Chat on a phone: the list is a drawer, the composer stays on the screen');
+  console.log('AI Chat on a phone: the chats are MatUi\'s menu, the composer stays on the screen');
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await phone.addCookies(cookies);
   const p = await phone.newPage();
   await p.goto(`${base}/Chat?c=${conversation}`);
-  const side = p.locator('.ai-chat__side');
-  expect(!(await side.isVisible()), 'phone: the list is put away');
+  const nav = p.locator('#mat-nav');
+  expect(!(await p.locator('[data-chat-items]').isVisible()), 'phone: the menu with the chats is put away');
   const composer = await p.locator('#chat-composer').boundingBox();
   expect(composer && composer.y + composer.height <= 844 + 1, 'phone: the composer is on the screen');
-  const opener = p.locator('.ai-chat__bar [data-chat-side-toggle]');
-  const drawerOpens = async () => { await opener.tap(); return side.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false); };
-  const drawerCloses = () => side.waitFor({ state: 'hidden', timeout: 5000 }).then(() => true, () => false);
-  expect(await drawerOpens() && await p.locator('[data-chat-scrim]').isVisible(), 'phone: the list opens as a drawer over the conversation');
-  expect(await side.evaluate(s => s.contains(document.activeElement)), 'phone: the focus goes into the drawer');
-  expect((await side.getAttribute('role')) === 'dialog' && (await side.getAttribute('aria-modal')) === 'true' && await p.locator('.ai-chat__main').evaluate(m => m.inert),
-    'phone: the drawer is modal: a dialog, the conversation behind it inert');
-  if (shots) { await p.screenshot({ path: `${shots}/chat-phone-drawer.png` }); }
+  await p.locator('[data-nav-toggle]').tap();
+  expect(await p.locator(`li[data-conv="${conversation}"]`).waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false), 'phone: the burger opens the menu with the chats');
+  if (shots) { await p.screenshot({ path: `${shots}/chat-phone-menu.png` }); }
   await p.keyboard.press('Escape');
-  expect(await drawerCloses() && await opener.evaluate(b => b === document.activeElement), 'phone: Escape closes the drawer, the focus goes back to its button');
-  expect(!(await p.locator('.ai-chat__main').evaluate(m => m.inert)) && (await side.getAttribute('role')) === null && (await opener.getAttribute('aria-expanded')) === 'false',
-    'phone: closed, the conversation can be reached again');
-  expect(await drawerOpens(), 'phone: the drawer opens again');
-  await p.locator('[data-chat-scrim]').click({ position: { x: 370, y: 400 } });
-  expect(await drawerCloses(), 'phone: a tap beside the drawer closes it');
+  expect(await p.locator('[data-chat-items]').waitFor({ state: 'hidden', timeout: 5000 }).then(() => true, () => false), 'phone: Escape puts the menu away');
   const phoneText = p.locator('#chat-composer textarea');
   await phoneText.tap();
   await phoneText.fill('From the phone');
@@ -267,7 +248,7 @@ module.exports = async function checkChat({ base, page, browser, cookies, tag, e
       await page.goto(`${stubUrl}/frame?src=${encodeURIComponent(`${base}/Chat?c=${conversation}`)}`);
       const frame = page.frameLocator('#window');
       await frame.locator('#chat-composer textarea').waitFor({ timeout: 15000 });
-      expect(await frame.locator('.ai-chat__side').isHidden(), 'in a narrow window the list is a drawer');
+      expect(await frame.locator('[data-chat-items]').isHidden(), 'in a narrow window the chats are in the menu behind the burger');
       await frame.locator('#chat-composer textarea').fill('From the window');
       await frame.locator('#chat-composer textarea').press('Enter');
       const inFrame = await frame.locator('.ai-msg--assistant .ai-msg__body', { hasText: 'From the window' }).last().waitFor({ timeout: 15000 }).then(() => true, () => false);
