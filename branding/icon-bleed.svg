@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- MatAi: eine Sprechblase, darin ein großer und ein kleiner Funke (KI). Icon system (Matthix.Apps proposals/icon-system): main colour #A21CAF. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.55" y2="1">
+      <stop offset="0" stop-color="#C45EE2"/>
+      <stop offset="1" stop-color="#8B0C96"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#FBEAFC"/>
+    </linearGradient>
+    <filter id="lift" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#36013B" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+  <rect width="256" height="256" fill="url(#tile)"/>
+  <path d="M88 56H168Q206 56 206 94V132Q206 170 168 170H118L86 196Q76 204 76 191V169Q50 162 50 132V94Q50 56 88 56Z" fill="url(#paper)" filter="url(#lift)"/>
+  <path d="M112 82Q112 116 146 116Q112 116 112 150Q112 116 78 116Q112 116 112 82Z" fill="#7B0586" stroke="#7B0586" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M161 73Q161 89 177 89Q161 89 161 105Q161 89 145 89Q161 89 161 73Z" fill="#7B0586" fill-opacity="0.72" stroke="#7B0586" stroke-opacity="0.72" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M162 130Q162 140 172 140Q162 140 162 150Q162 140 152 140Q162 140 162 130Z" fill="#7B0586" fill-opacity="0.4"/>
+</svg>

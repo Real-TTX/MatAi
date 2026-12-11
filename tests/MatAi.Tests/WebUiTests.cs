@@ -71,7 +71,7 @@ public partial class WebUiTests
         var inCss = Regex.Match(Read("wwwroot", "css", "matai.css"), @"\[data-app=""matai""\]\s*\{\s*--mat-app-accent:\s*(#[0-9a-f]{6})").Groups[1].Value;
         Assert.Equal("#a21caf", inCode);
         Assert.Equal(inCode, inCss);
-        Assert.Contains($"fill=\"{inCode}\"", Read("wwwroot", "img", "logo.svg"), StringComparison.Ordinal);
+        Assert.Contains($"main colour {inCode}", Read("wwwroot", "img", "logo.svg"), StringComparison.OrdinalIgnoreCase);   // the icon system draws the tile from the accent (Matthix.Apps docs/ICONS.md)
         Assert.Contains($"\"theme_color\": \"{inCode}\"", Read("wwwroot", "manifest.webmanifest"), StringComparison.Ordinal);
     }
 
