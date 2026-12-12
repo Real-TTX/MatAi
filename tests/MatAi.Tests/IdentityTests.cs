@@ -156,7 +156,7 @@ public sealed class IdentityTests : IClassFixture<IdentityFactory>
     }
 
     private static MatIdentityPerson Person(string subject, string email, string sessionId, string role)
-        => new(subject, email, subject, null, role, subject + ".id.token", new ClaimsPrincipal()) { SessionId = sessionId };
+        => new(subject, email, subject, null, role, subject + ".id.token", new ClaimsPrincipal()) { SessionId = sessionId, EmailVerified = true };
 
     private Task<User> FindBySubjectAsync(string subject)
         => _site.WithScopeAsync(sp => sp.GetRequiredService<MatAiDbContext>().Users.AsNoTracking().SingleAsync(u => u.ExternalSubject == subject));
