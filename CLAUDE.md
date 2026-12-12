@@ -71,7 +71,7 @@ drop the line with the next `update-matui.ps1`. The chat is in MatAi's shell lik
 - **Run / test the app: always rebuild the container and redeploy the stack** (project rule): `./scripts/redeploy.ps1` (`-Fresh` wipes the volume, `-Port` / `-DbPort`
   change the host ports). Dev stack: `docker-compose.dev.yml` (app + `sqlite-web` on 2311, subnet `10.253.27.0/24` because the PC has its Docker address pools used up;
   `MATAI_DEV_SUBNET` overrides). In `Development` the account `admin@example.com` / `Start12345` exists and `MATAI_API_KEY` is `dev-key`.
-- **Browser check:** `tests/e2e/run.js` (Playwright, installed Edge) against the dev stack with the fake OpenAI server `tests/e2e/stub` on its network as `ollama`
+- **Browser check:** `tests/e2e/run.js` (Playwright, its headless shell) against the dev stack with the fake OpenAI server `tests/e2e/stub` on its network as `ollama`
   (`docker run -d --name matai-dev-stub --network matai-dev_default --network-alias ollama -v <tests/e2e/stub>:/stub:ro node:22-alpine node /stub/server.js`, then
   `cd tests/e2e && npm install && node run.js`): the forms, `/v1` with a policy, a binding, AI Chat (`tests/e2e/chat.js`: the starters, the composer, streaming, copy, a code block, regenerate, edit, a long answer followed and stopped with "Jump to latest", rename, pin, search, delete, a phone; with `MATAI_E2E_STUB_URL` and the site started with `MAT_FRAME_ANCESTORS=<that address>` in a frame of the stub's origin as in MatOS's window), an agent against a real SSH server, every page light, dark and
   on a phone (the automations too: by hand, the webhook, a run that waits and is approved on its page); it sweeps everything named `e2e…` before and after. The SSH server is a throwaway sshd on the dev network (alias `sshd`, user `deploy`; the command is
@@ -92,7 +92,7 @@ drop the line with the next `update-matui.ps1`. The chat is in MatAi's shell lik
 - **Release stack:** `docker-compose.yml`, image `ghcr.io/real-ttx/matai`, one service and one volume: keep it that simple.
 - **The volume and a non-root image:** the image has a placeholder file in `/data` so that Docker copies the folder's owner (`app`) into a new named volume. `sqlite-web`
   (root) starts only when MatAi is healthy. The database runs in WAL mode.
-- **Screenshots** (the `screenshots` skill): Playwright with the installed Edge against the dev stack; the answers come from a fake OpenAI-compatible stub container on the
+- **Screenshots** (the `screenshots` skill): Playwright's own headless shell against the dev stack; the answers come from a fake OpenAI-compatible stub container on the
   dev network (aliases `ollama`, `vllm`), never a real provider. Invented data only in `docs/images`.
 - **Updating the toolkit:** `./scripts/update-matui.ps1` copies the files from a running MatDesign (default http://localhost:8060) into `wwwroot/matui` (never edit them here).
 - **MatPlatform** (`src/MatAi.Web/MatPlatform`, 1.4.0) is a copy of MatDesign's package (`node tools/matplatform-copy.js src/MatAi.Web` in MatDesign); never edit it here.

@@ -399,7 +399,7 @@ dotnet test                           # unit tests and the whole site in memory 
 ./scripts/update-matui.ps1            # bring a newer MatUi from a running MatDesign into wwwroot/matui
 ```
 
-The dev stack is the app plus a SQLite web viewer on `http://localhost:2311`. The browser check (`tests/e2e`, Playwright with the installed Edge) runs against
+The dev stack is the app plus a SQLite web viewer on `http://localhost:2311`. The browser check (`tests/e2e`, Playwright's own headless shell) runs against
 it with a fake OpenAI-compatible server on its network (`tests/e2e/stub`, alias `ollama`, which also plays a model that calls tools) and a throwaway SSH server
 (alias `sshd`): the forms, the API with a routing policy, a binding, the chat, an agent that runs, waits for approval and is denied on a real sshd, every page
 light, dark and on a phone; it removes what it makes.

@@ -1,7 +1,7 @@
 {
   "name": "matai-e2e",
   "private": true,
-  "description": "Browser checks of MatAi against the running dev stack (Playwright with the installed Edge).",
+  "description": "Browser checks of MatAi against the running dev stack (Playwright's own headless shell).",
   "scripts": {
     "check": "node run.js http://localhost:2310"
   },
