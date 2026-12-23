@@ -16,6 +16,9 @@ public sealed class ChatGptAdapter : IProviderAdapter
 {
     public const string Name = "ChatGPT";
 
+    /// <summary>Said to the model in JSON mode when no message of the person says "json".</summary>
+    internal const string JsonHint = "Answer with one JSON object.";
+
     private readonly IChatGptAccountSource _accounts;
 
     public ChatGptAdapter(IChatGptAccountSource accounts)
@@ -268,6 +271,16 @@ public sealed class ChatGptAdapter : IProviderAdapter
         if (TextFormat(request["response_format"]) is { } format)
         {
             body["text"] = new JsonObject { ["format"] = format };
+            if ((string?)format["type"] == "json_object" && !AsksForJson(input))
+            {
+                // The backend takes JSON mode only when a message of the input says "json"; the system messages, where apps say it, are instructions here.
+                input.Insert(0, new JsonObject
+                {
+                    ["type"] = "message",
+                    ["role"] = "developer",
+                    ["content"] = new JsonArray(new JsonObject { ["type"] = "input_text", ["text"] = JsonHint }),
+                });
+            }
         }
 
         if ((string?)(request["reasoning_effort"] as JsonValue) is { Length: > 0 } effort)
@@ -277,6 +290,13 @@ public sealed class ChatGptAdapter : IProviderAdapter
 
         return body;
     }
+
+    /// <summary>Whether a person's message in the input already says "json" (what the backend looks for in JSON mode).</summary>
+    private static bool AsksForJson(JsonArray input)
+        => input.OfType<JsonObject>()
+            .Where(i => (string?)i["type"] == "message" && (string?)i["role"] == "user")
+            .SelectMany(i => (i["content"] as JsonArray ?? []).OfType<JsonObject>())
+            .Any(p => ((string?)p["text"])?.Contains("json", StringComparison.OrdinalIgnoreCase) == true);
 
     private static JsonArray UserParts(JsonNode? content)
     {

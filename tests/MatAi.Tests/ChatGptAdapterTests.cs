@@ -86,6 +86,38 @@ public sealed class ChatGptAdapterTests
         Assert.Equal("You are a helpful assistant.", (string?)task["instructions"]);
     }
 
+    [Theory]
+    [InlineData("""[{"role":"system","content":"Reply as JSON."},{"role":"user","content":"Three words about fruit"}]""", true)]
+    [InlineData("""[{"role":"user","content":"Three words"},{"role":"assistant","content":"{} is JSON"},{"role":"user","content":"More"}]""", true)]
+    [InlineData("""[{"role":"system","content":"Be brief."},{"role":"user","content":[{"type":"text","text":"Three words as Json"}]}]""", false)]
+    [InlineData("""[{"role":"system","content":"Give me JSON with three words."}]""", false)]
+    public void Json_mode_says_json_in_the_input_because_the_backend_does_not_look_into_the_instructions(string messages, bool hinted)
+    {
+        var request = new JsonObject { ["messages"] = JsonNode.Parse(messages), ["response_format"] = new JsonObject { ["type"] = "json_object" } };
+
+        var body = ChatGptAdapter.ToResponses("m", request);
+
+        Assert.Equal("json_object", (string?)body["text"]!["format"]!["type"]);
+        var hints = body["input"]!.AsArray().Where(i => (string?)i!["role"] == "developer").ToList();
+        Assert.Equal(hinted ? 1 : 0, hints.Count);
+        if (hinted)
+        {
+            Assert.Same(hints[0], body["input"]![0]);
+            Assert.Equal(ChatGptAdapter.JsonHint, (string?)hints[0]!["content"]![0]!["text"]);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"type":"text"}""")]
+    [InlineData("""{"type":"json_schema","json_schema":{"name":"out","schema":{"type":"object"}}}""")]
+    public void Other_formats_leave_the_input_as_it_is(string format)
+    {
+        var request = JsonNode.Parse("""{"messages":[{"role":"system","content":"Be brief."},{"role":"user","content":"hi"}]}""")!.AsObject();
+        request["response_format"] = JsonNode.Parse(format);
+
+        Assert.Equal("user", (string?)Assert.Single(ChatGptAdapter.ToResponses("m", request)["input"]!.AsArray())!["role"]);
+    }
+
     [Fact]
     public async Task Text_deltas_become_chunks_and_the_end_carries_the_reason_and_the_tokens()
     {

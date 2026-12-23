@@ -160,6 +160,23 @@ public sealed class ChatGptSiteTests
     }
 
     [Fact]
+    public async Task Json_mode_works_when_only_the_apps_system_message_says_json()
+    {
+        var tag = AiFactory.Tag();
+        var profile = await ConnectedAsync(tag);
+        await _site.ModelAsync(tag, [(profile, "gpt-text")]);
+        var (_, key) = await _site.ClientAsync(tag);
+
+        var ask = Chat(tag, "three words");
+        ask["messages"]!.AsArray().Insert(0, new JsonObject { ["role"] = "system", ["content"] = "Answer as JSON." });
+        ask["response_format"] = new JsonObject { ["type"] = "json_object" };
+        var response = await _site.OpenAi(key).PostAsync("/v1/chat/completions", Json(ask));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("chatgpt: three words", (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync())!["choices"]![0]!["message"]!["content"]);
+    }
+
+    [Fact]
     public async Task Tools_go_through_as_function_calls_and_their_results_come_back()
     {
         var tag = AiFactory.Tag();
