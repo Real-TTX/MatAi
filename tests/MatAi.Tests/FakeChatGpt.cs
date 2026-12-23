@@ -238,6 +238,13 @@ public sealed class FakeChatGpt : HttpMessageHandler
             return Json(400, new JsonObject { ["detail"] = "Stream must be true, store false, instructions given" });
         }
 
+        // JSON mode: the word must be in a message of the input, the instructions do not count.
+        if ((string?)body["text"]?["format"]?["type"] == "json_object"
+            && !(body["input"] as JsonArray ?? []).OfType<JsonObject>().Any(i => (string?)i["type"] == "message" && i["content"]?.ToJsonString().Contains("json", StringComparison.OrdinalIgnoreCase) == true))
+        {
+            return Json(400, new JsonObject { ["error"] = new JsonObject { ["type"] = "invalid_request_error", ["message"] = "Response input messages must contain the word 'json' in some form to use 'text.format' of type 'json_object'." } });
+        }
+
         var model = (string?)body["model"];
         if (model == "gpt-limited")
         {

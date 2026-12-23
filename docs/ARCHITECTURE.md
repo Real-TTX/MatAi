@@ -145,7 +145,8 @@ OpenAI's chat completions with tools and streams (MatCMS only sends text), a wor
   insists on `stream: true` and `store: false` and takes no sampling or length parameters (they are dropped). System and developer messages become
   `instructions` (a neutral one when there are none; only instructions become the task), the rest `input` items: `input_text` and `input_image`,
   `output_text`, `function_call` and `function_call_output`; tools become function tools, `tool_choice`, `response_format` → `text.format`,
-  `reasoning_effort` → `reasoning.effort`. The event stream comes back as OpenAI's chunks (text, tool calls with their arguments in pieces or whole, the finish
+  `reasoning_effort` → `reasoning.effort`. JSON mode (`json_object`) is refused unless a message of the `input` says "json", and apps say it in the system
+  message, which is not in the `input` here: when no message of the person says it, a short developer message in front does. The event stream comes back as OpenAI's chunks (text, tool calls with their arguments in pieces or whole, the finish
   reason, the usage); a non-streamed request is the stream collected. The first chunk goes out only with the first content, so a failure before it still lets
   the gateway try the next route; an answer counts only once `response.completed` arrived. A 401 gets one forced renewal and one more try.
 - **Limits and errors**: the plan's usage limit (429 `usage_limit_reached`, also inside the stream) says when it resets (*It resets in 1 h 30 min*) and is not
