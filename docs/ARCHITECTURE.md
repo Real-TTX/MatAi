@@ -321,6 +321,11 @@ The capability through which an app's **MCP server** reaches the vault without a
   the tools stay as they are: a `readOnlyHint` tool runs, every `destructiveHint` tool waits for a person (the agent's allowed list cannot change that). This is
   the promise the consumer relies on: MatOS takes MatAi's approval as the person's and asks no `confirm: true` of it. MatOS treats the key as an administrator
   that is no person; who asked is in MatAi's tool log.
+- **Who is asking**: a call of a tool says for whom it is, so that an app whose people have different rights (MatBi) can answer with the rights of that person. Two headers
+  beside the token: `X-Mat-Person`, the person's number in this MatAi, and `X-Mat-Person-Subject`, their subject at MatIdentity, only when the account is linked with it
+  (`McpPerson`, `McpConnector`). No name and no e-mail address: people change their own address on their account page, so it proves nothing. Only a **bound** app gets them,
+  never a server somebody has entered. In the chat it is the signed-in person, in an automation its owner; a run that a **mail or a WhatsApp message** started names nobody, because
+  the one who asks is the sender. An account that was removed or switched off is nobody either. Listing the tools names nobody. An app that needs no person ignores the headers.
 
 ## Automations
 

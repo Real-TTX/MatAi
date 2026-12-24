@@ -43,7 +43,7 @@ public sealed class FakeMcp : IMcpConnector
 {
     public static readonly FakeMcp Instance = new();
 
-    public ConcurrentQueue<(string Server, string Token, string Tool, string Arguments)> Calls { get; } = new();
+    public ConcurrentQueue<(string Server, string Token, string Tool, string Arguments, McpPerson? Person)> Calls { get; } = new();
 
     public Task<IReadOnlyList<McpTool>> ListToolsAsync(UnlockedCredential server, TimeSpan timeout, CancellationToken ct)
     {
@@ -57,9 +57,9 @@ public sealed class FakeMcp : IMcpConnector
         return Task.FromResult(tools);
     }
 
-    public Task<ToolOutcome> CallAsync(UnlockedCredential server, string tool, JsonObject arguments, TimeSpan timeout, int limit, CancellationToken ct)
+    public Task<ToolOutcome> CallAsync(UnlockedCredential server, string tool, JsonObject arguments, McpPerson? person, TimeSpan timeout, int limit, CancellationToken ct)
     {
-        Calls.Enqueue((server.Credential.Name, server.Secret ?? string.Empty, tool, arguments.ToJsonString()));
+        Calls.Enqueue((server.Credential.Name, server.Secret ?? string.Empty, tool, arguments.ToJsonString(), person));
         return Task.FromResult(new ToolOutcome(ToolRunStatus.Done, $"{tool} answered"));
     }
 }

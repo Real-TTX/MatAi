@@ -427,8 +427,8 @@ public sealed partial class AutomationService
             return;
         }
 
-        var person = new AgentPerson(owner.Id, "automation:" + automation.Name);
         var fromOutside = run.Start is AutomationStart.Mail or AutomationStart.WhatsApp;
+        var person = new AgentPerson(owner.Id, "automation:" + automation.Name, fromOutside);
         var answers = fromOutside && automation.ReplyToSender;
         var options = new TurnOptions
         {

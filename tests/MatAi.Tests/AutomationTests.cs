@@ -84,6 +84,30 @@ public sealed class AutomationTests
     }
 
     [Fact]
+    public async Task An_automation_asks_an_app_for_its_owner_but_not_when_a_message_from_outside_started_it()
+    {
+        var (automation, _) = await SetupAsync("mcp: list_apps");
+        var app = "app-" + AiFactory.Tag();
+        await _site.WithScopeAsync(async sp =>
+        {
+            var (binding, _) = await sp.GetRequiredService<CredentialService>().BindToolsAsync(app, "http://app:8080/mcp", "matos", false, null);
+            var db = sp.GetRequiredService<MatAiDbContext>();
+            db.AgentCredentials.Add(new AgentCredential { AgentId = automation.AgentId, CredentialId = binding!.Credential.Id });
+            await db.SaveChangesAsync();
+        });
+
+        await UntilAsync((await StartAsync(automation.Id)).Id, r => !r.IsOpen);
+        Assert.Equal(automation.OwnerUserId, FakeMcp.Instance.Calls.Last(c => c.Server == app).Person?.Id);
+
+        var (fromMail, error) = await _site.WithScopeAsync(sp => sp.GetRequiredService<AutomationService>().StartAsync(automation.Id, AutomationStart.Mail));
+        Assert.True(fromMail is not null, error);
+        await UntilAsync(fromMail!.Id, r => !r.IsOpen);
+        var calls = FakeMcp.Instance.Calls.Where(c => c.Server == app).ToList();
+        Assert.Equal(2, calls.Count);
+        Assert.Null(calls[1].Person);
+    }
+
+    [Fact]
     public async Task A_denied_call_never_runs_and_the_run_ends_with_what_the_agent_says_then()
     {
         var (automation, host) = await SetupAsync("run: reboot");

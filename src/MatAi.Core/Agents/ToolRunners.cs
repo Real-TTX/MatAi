@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -41,12 +42,18 @@ public interface ISshRunner
 /// <summary>A tool of an MCP server as the agent is offered it.</summary>
 public sealed record McpTool(string Name, string? Description, JsonObject Schema, McpHints Hints);
 
+/// <summary>For whom a tool of a bound app is called (docs/ARCHITECTURE.md "ai.tools", "Who is asking").</summary>
+/// <param name="Id">The person's number in this MatAi: the same person always has the same one, and it says nothing about who they are.</param>
+/// <param name="Subject">Their subject at MatIdentity; null for an account that is not linked with it.</param>
+public sealed record McpPerson(long Id, string? Subject);
+
 /// <summary>Talks to an MCP server (Streamable HTTP) with the credential's bearer token (the tests replace it).</summary>
 public interface IMcpConnector
 {
     Task<IReadOnlyList<McpTool>> ListToolsAsync(UnlockedCredential server, TimeSpan timeout, CancellationToken ct);
 
-    Task<ToolOutcome> CallAsync(UnlockedCredential server, string tool, JsonObject arguments, TimeSpan timeout, int limit, CancellationToken ct);
+    /// <param name="person">Null: nobody can say for whom, or the server is none of the family's apps.</param>
+    Task<ToolOutcome> CallAsync(UnlockedCredential server, string tool, JsonObject arguments, McpPerson? person, TimeSpan timeout, int limit, CancellationToken ct);
 }
 
 /// <summary>The output of a tool cut at a limit of characters.</summary>
@@ -292,6 +299,12 @@ public sealed class HttpToolRunner
 /// </summary>
 public sealed class McpConnector : IMcpConnector
 {
+    /// <summary>The number of the person in this MatAi.</summary>
+    public const string PersonHeader = "X-Mat-Person";
+
+    /// <summary>The subject of the person at MatIdentity, only when their account is linked with it.</summary>
+    public const string SubjectHeader = "X-Mat-Person-Subject";
+
     private readonly IHttpClientFactory _http;
 
     public McpConnector(IHttpClientFactory http)
@@ -303,7 +316,7 @@ public sealed class McpConnector : IMcpConnector
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout);
-        await using var client = await ConnectAsync(server, timeout, cts.Token);
+        await using var client = await ConnectAsync(server, null, timeout, cts.Token);
         var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
         return tools.Select(t => new McpTool(
             t.Name,
@@ -312,13 +325,13 @@ public sealed class McpConnector : IMcpConnector
             new McpHints(t.ProtocolTool.Annotations?.ReadOnlyHint, t.ProtocolTool.Annotations?.DestructiveHint))).ToList();
     }
 
-    public async Task<ToolOutcome> CallAsync(UnlockedCredential server, string tool, JsonObject arguments, TimeSpan timeout, int limit, CancellationToken ct)
+    public async Task<ToolOutcome> CallAsync(UnlockedCredential server, string tool, JsonObject arguments, McpPerson? person, TimeSpan timeout, int limit, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout);
         try
         {
-            await using var client = await ConnectAsync(server, timeout, cts.Token);
+            await using var client = await ConnectAsync(server, person, timeout, cts.Token);
             var args = arguments.ToDictionary(p => p.Key, p => (object?)(p.Value is null ? null : JsonSerializer.Deserialize<JsonElement>(p.Value.ToJsonString())));
             var result = await client.CallToolAsync(tool, args, cancellationToken: cts.Token);
             var text = new StringBuilder();
@@ -345,7 +358,7 @@ public sealed class McpConnector : IMcpConnector
         }
     }
 
-    private async Task<McpClient> ConnectAsync(UnlockedCredential server, TimeSpan timeout, CancellationToken ct)
+    private async Task<McpClient> ConnectAsync(UnlockedCredential server, McpPerson? person, TimeSpan timeout, CancellationToken ct)
     {
         var options = new HttpClientTransportOptions
         {
@@ -354,9 +367,24 @@ public sealed class McpConnector : IMcpConnector
             ConnectionTimeout = timeout,
             Name = "matai-" + server.Credential.Name,
         };
+        var headers = new Dictionary<string, string>();
         if (!string.IsNullOrEmpty(server.Secret))
         {
-            options.AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = "Bearer " + server.Secret };
+            headers["Authorization"] = "Bearer " + server.Secret;
+        }
+
+        if (person is not null)
+        {
+            headers[PersonHeader] = person.Id.ToString(CultureInfo.InvariantCulture);
+            if (person.Subject is { Length: > 0 and <= 200 } subject && subject.All(c => c is > ' ' and <= '~'))
+            {
+                headers[SubjectHeader] = subject;
+            }
+        }
+
+        if (headers.Count > 0)
+        {
+            options.AdditionalHeaders = headers;
         }
 
         var transport = new HttpClientTransport(options, _http.CreateClient(HttpToolRunner.ClientName), ownsHttpClient: true);

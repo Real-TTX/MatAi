@@ -325,6 +325,34 @@ public sealed class AgentTests
     }
 
     [Fact]
+    public async Task Only_an_app_that_is_bound_hears_for_whom_a_tool_is_called()
+    {
+        var tag = AiFactory.Tag();
+        var bound = await _site.WithScopeAsync(async sp => (await sp.GetRequiredService<CredentialService>().BindToolsAsync("app-" + tag, "http://app:8080/mcp", "matos", false, null)).Binding!.Credential);
+        var entered = await CredentialAsync(new CredentialInput(tag, CredentialKind.McpServer, BaseUrl: "https://elsewhere.test/mcp", Secret: "mcp-token"));
+        var model = await AgentModelAsync(tag);
+        var (withApp, withOther) = (await AgentAsync(tag, model, [bound.Id], access: ChatAccess.Everyone), await AgentAsync(tag + "x", model, [entered.Id], access: ChatAccess.Everyone));
+        var (browser, token) = await PersonAsync(UserRole.User);
+
+        await SendAsync(browser, token, new JsonObject { ["agentId"] = withOther.Id, ["content"] = "mcp: list_apps" });
+        Assert.Null(FakeMcp.Instance.Calls.Last(c => c.Server == tag).Person);
+
+        var first = await SendAsync(browser, token, new JsonObject { ["agentId"] = withApp.Id, ["content"] = "mcp: list_apps" });
+        var asked = FakeMcp.Instance.Calls.Last(c => c.Server == "app-" + tag).Person!;
+        var user = await _site.WithScopeAsync(async sp =>
+        {
+            var db = sp.GetRequiredService<MatAiDbContext>();
+            var owner = await db.Conversations.Where(c => c.Id == (long)first[0]["conversationId"]!).Select(c => c.UserId).SingleAsync();
+            await db.Users.Where(u => u.Id == owner).ExecuteUpdateAsync(s => s.SetProperty(u => u.ExternalSubject, "sub-" + tag));
+            return owner;
+        });
+        Assert.Equal(new McpPerson(user, null), asked);
+
+        await SendAsync(browser, token, new JsonObject { ["agentId"] = withApp.Id, ["content"] = "mcp: list_apps" });
+        Assert.Equal(new McpPerson(user, "sub-" + tag), FakeMcp.Instance.Calls.Last(c => c.Server == "app-" + tag).Person);
+    }
+
+    [Fact]
     public async Task An_agent_stops_after_its_steps()
     {
         var (agent, _, _) = await SetupAsync(allowed: "uptime", steps: 3);

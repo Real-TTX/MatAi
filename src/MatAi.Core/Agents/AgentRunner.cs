@@ -29,7 +29,8 @@ public sealed record ToolBox(IReadOnlyList<ToolOffer> Offers, IReadOnlyList<stri
 }
 
 /// <summary>Who the agent works for in this turn.</summary>
-public sealed record AgentPerson(long UserId, string Username);
+/// <param name="FromOutside">Somebody else started it (the sender of a mail or a WhatsApp message): the person only owns the automation, so no app is told that they ask.</param>
+public sealed record AgentPerson(long UserId, string Username, bool FromOutside = false);
 
 /// <summary>
 /// What a turn without a person adds (an automation): words for the preamble, tags for the routing policies, a budget of tokens for all its steps. <see cref="Used"/>
@@ -312,7 +313,7 @@ public sealed partial class AgentRunner
             current.Status = ToolRunStatus.Running;
             await _db.SaveChangesAsync(CancellationToken.None);
             await emit(new JsonObject { ["type"] = "tool", ["run"] = Describe(current) });
-            await ExecuteAsync(agent, current, ct);
+            await ExecuteAsync(agent, person, current, ct);
         }
         else
         {
@@ -446,7 +447,7 @@ public sealed partial class AgentRunner
             if (decision.Verdict == ToolVerdict.Run)
             {
                 await emit(new JsonObject { ["type"] = "tool", ["run"] = Describe(run) });
-                await ExecuteAsync(agent, run, ct);
+                await ExecuteAsync(agent, person, run, ct);
                 await _db.SaveChangesAsync(CancellationToken.None);
             }
 
@@ -585,7 +586,7 @@ public sealed partial class AgentRunner
         => box.Granted.FirstOrDefault(c => c.Name == name && (tool == HttpRequest ? c.Kind == CredentialKind.ApiToken : c.IsSsh));
 
     /// <summary>Runs a planned or approved call with the credential it names (granted at this moment) and writes the outcome into the run.</summary>
-    private async Task ExecuteAsync(Agent agent, ToolRun run, CancellationToken ct)
+    private async Task ExecuteAsync(Agent agent, AgentPerson person, ToolRun run, CancellationToken ct)
     {
         var timer = Stopwatch.StartNew();
         var unlocked = run.CredentialId is { } id ? await _credentials.UnlockAsync(agent.Id, id, CancellationToken.None) : null;
@@ -609,7 +610,7 @@ public sealed partial class AgentRunner
                 SshExec => await _ssh.RunAsync(SshTarget.Of(unlocked), run.Input, timeout, limit, none),
                 SshReadFile => await _ssh.ReadFileAsync(SshTarget.Of(unlocked), run.Input, timeout, limit, none),
                 HttpRequest => await HttpAsync(unlocked, run, timeout, limit, none),
-                Mcp => await _mcp.CallAsync(unlocked, run.Input, JsonNode.Parse(run.Arguments) as JsonObject ?? [], timeout, limit, none),
+                Mcp => await _mcp.CallAsync(unlocked, run.Input, JsonNode.Parse(run.Arguments) as JsonObject ?? [], await AskingAsync(unlocked.Credential, person), timeout, limit, none),
                 _ => ToolOutcome.Failed("Unknown tool."),
             };
         }
@@ -627,6 +628,15 @@ public sealed partial class AgentRunner
         run.DurationMs = (int)Math.Min(int.MaxValue, timer.ElapsedMilliseconds);
         await _credentials.RecordUseAsync(unlocked.Credential.Id, outcome.HostKey, CancellationToken.None);
     }
+
+    /// <summary>
+    /// For whom a tool of an MCP server is called. Only an app that is bound through <c>ai.tools</c> is told, never a server somebody has entered, and only while the
+    /// account is there and active.
+    /// </summary>
+    private async Task<McpPerson?> AskingAsync(Credential server, AgentPerson person)
+        => server.BoundTo is null || person.FromOutside
+            ? null
+            : await _db.Users.AsNoTracking().Where(u => u.Id == person.UserId && u.IsActive).Select(u => new McpPerson(u.Id, u.ExternalSubject)).FirstOrDefaultAsync();
 
     /// <summary>A connector's tool: the call is planned again with the credential as it is now (a read-only mailbox, a site that is no longer allowed), then run.</summary>
     private static async Task<ToolOutcome> ConnectorAsync(IConnector connector, Agent agent, UnlockedCredential unlocked, ToolRun run, TimeSpan timeout, int limit)

@@ -18,6 +18,13 @@ public sealed class McpTestTools
     [McpServerTool(Name = "list_apps", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Lists the apps.")]
     public static string ListApps() => "web, db";
 
+    [McpServerTool(Name = "who_asks", ReadOnly = true, OpenWorld = false), Description("Says what the headers say of the person.")]
+    public static string WhoAsks(IHttpContextAccessor http)
+    {
+        var headers = http.HttpContext!.Request.Headers;
+        return $"{(headers.TryGetValue(McpConnector.PersonHeader, out var id) ? id : "nobody")} {(headers.TryGetValue(McpConnector.SubjectHeader, out var subject) ? subject : "-")}";
+    }
+
     [McpServerTool(Name = "remove_app", Destructive = true, OpenWorld = false), Description("Removes an app.")]
     public static string RemoveApp([Description("The app.")] string name) => "removed " + name;
 }
@@ -39,6 +46,7 @@ public sealed class McpConnectorTests : IAsyncLifetime
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
+        builder.Services.AddHttpContextAccessor();
         builder.Services.AddMcpServer().WithHttpTransport(options => options.Stateless = true).WithTools<McpTestTools>();
         _server = builder.Build();
         _server.Use(async (context, next) =>
@@ -88,10 +96,22 @@ public sealed class McpConnectorTests : IAsyncLifetime
     [Fact]
     public async Task A_call_passes_its_arguments_and_returns_the_text()
     {
-        var outcome = await new McpConnector(_http).CallAsync(Server(Token), "remove_app", new JsonObject { ["name"] = "web" }, TimeSpan.FromSeconds(10), 1000, CancellationToken.None);
+        var outcome = await new McpConnector(_http).CallAsync(Server(Token), "remove_app", new JsonObject { ["name"] = "web" }, null, TimeSpan.FromSeconds(10), 1000, CancellationToken.None);
 
         Assert.Equal(ToolRunStatus.Done, outcome.Status);
         Assert.Equal("removed web", outcome.Output);
+    }
+
+    [Theory]
+    [InlineData(null, null, "nobody -")]
+    [InlineData(7L, null, "7 -")]
+    [InlineData(7L, "4b1f-ab", "7 4b1f-ab")]
+    [InlineData(7L, "zwei\r\nX-Mat-Person: 1", "7 -")] // what no header can carry is left out
+    public async Task A_call_says_for_whom_it_is(long? id, string? subject, string heard)
+    {
+        var outcome = await new McpConnector(_http).CallAsync(Server(Token), "who_asks", [], id is { } person ? new McpPerson(person, subject) : null, TimeSpan.FromSeconds(10), 1000, CancellationToken.None);
+
+        Assert.Equal(heard, outcome.Output);
     }
 
     [Fact]
@@ -99,7 +119,7 @@ public sealed class McpConnectorTests : IAsyncLifetime
     {
         var connector = new McpConnector(_http);
 
-        var outcome = await connector.CallAsync(Server("wrong"), "list_apps", [], TimeSpan.FromSeconds(10), 1000, CancellationToken.None);
+        var outcome = await connector.CallAsync(Server("wrong"), "list_apps", [], null, TimeSpan.FromSeconds(10), 1000, CancellationToken.None);
 
         Assert.Equal(ToolRunStatus.Failed, outcome.Status);
         await Assert.ThrowsAnyAsync<Exception>(() => connector.ListToolsAsync(Server("wrong"), TimeSpan.FromSeconds(10), CancellationToken.None));
