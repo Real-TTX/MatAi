@@ -1,11 +1,20 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
+using MatAi.Core.Entities;
+using MatAi.Core.Files;
 
 namespace MatAi.Core.Connectors.Web;
 
 /// <summary>A page as the web tools read it: the status, the address it ended at (after redirects), its type and its text.</summary>
-public sealed record WebPage(int Status, Uri Url, string ContentType, PageText Page, bool Truncated);
+public sealed record WebPage(int Status, Uri Url, string ContentType, PageText Page, bool Truncated)
+{
+    /// <summary>The address is no page but a file MatAi can use: a PDF, a picture, an office document.</summary>
+    public WebFile? File { get; init; }
+}
+
+/// <summary>A file found on the web: its name (from the answer or the address), the type of its bytes, the bytes.</summary>
+public sealed record WebFile(string Name, string MediaType, byte[] Content);
 
 /// <summary>A hit of a search.</summary>
 public sealed record SearchHit(string Title, string Url, string Snippet);
@@ -13,7 +22,10 @@ public sealed record SearchHit(string Title, string Url, string Snippet);
 /// <summary>Reading pages and searching for the web tools (a fake in the tests).</summary>
 public interface IWebReader
 {
-    /// <summary>Reads a page: redirects are followed (at most five, each checked by the policy), at most <see cref="WebReader.MaxBytes"/> are read.</summary>
+    /// <summary>
+    /// Reads a page: redirects are followed (at most five, each checked by the policy), at most <see cref="WebReader.MaxBytes"/> are read. A PDF, a picture or an office
+    /// document comes as it is (<see cref="WebPage.File"/>, at most <see cref="ChatFileService.MaxFileBytes"/>).
+    /// </summary>
     Task<WebPage> FetchAsync(Uri url, WebPolicy policy, TimeSpan timeout, CancellationToken ct);
 
     /// <summary>Searches through a SearXNG (its JSON API).</summary>
@@ -62,11 +74,15 @@ public sealed class WebReader : IWebReader
             }
 
             var type = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
-            var (body, truncated) = await ReadAsync(response.Content, cts.Token);
+            await using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
             if (!IsText(type))
             {
-                return new WebPage(status, current, type, new PageText(string.Empty, $"The page is {type} ({body.Length:N0} bytes read); MatAi reads only HTML and text.", []), truncated);
+                return await FileAsync(response, stream, status, current, type, cts.Token);
             }
+
+            using var buffer = new MemoryStream();
+            var truncated = await FillAsync(stream, buffer, MaxBytes, cts.Token);
+            var body = buffer.ToArray();
 
             var charset = response.Content.Headers.ContentType?.CharSet;
             var encoding = Encoding.UTF8;
@@ -116,27 +132,84 @@ public sealed class WebReader : IWebReader
 
     private static bool IsText(string type)
         => type.StartsWith("text/", StringComparison.OrdinalIgnoreCase) || type.Contains("json", StringComparison.OrdinalIgnoreCase)
-           || type.Contains("xml", StringComparison.OrdinalIgnoreCase) || type.Contains("javascript", StringComparison.OrdinalIgnoreCase);
+           // Not the office types, whose name only holds "openxmlformats".
+           || type.EndsWith("xml", StringComparison.OrdinalIgnoreCase) || type.Contains("javascript", StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<(byte[] Body, bool Truncated)> ReadAsync(HttpContent content, CancellationToken ct)
+    /// <summary>
+    /// An answer that is no text by its type: the first bytes say what it is, and only a file MatAi can use is read to its end (never a film or a program).
+    /// </summary>
+    private static async Task<WebPage> FileAsync(HttpResponseMessage response, Stream stream, int status, Uri url, string type, CancellationToken ct)
     {
-        await using var stream = await content.ReadAsStreamAsync(ct);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[16 * 1024];
-        while (true)
+        WebPage Not(string why) => new(status, url, type, new PageText(string.Empty, why, []), false);
+        var unread = $"The address is {type}; MatAi reads pages, texts, PDFs, pictures and office documents.";
+        if (status >= 400 || type.StartsWith("video/", StringComparison.OrdinalIgnoreCase) || type.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
         {
-            var read = await stream.ReadAsync(chunk, ct);
+            return Not(unread);
+        }
+
+        using var buffer = new MemoryStream();
+        await FillAsync(stream, buffer, FileTypes.HeadBytes, ct);
+        var name = NameOf(response, url);
+        var first = FileTypes.Detect(Head(buffer), name, hint: type);
+        if (first.Refusal is { } refusal)
+        {
+            return Not(refusal);
+        }
+
+        if (first is { Kind: ChatFileKind.Other, MediaType: not "application/zip" })
+        {
+            return Not(unread);
+        }
+
+        if (first.Kind == ChatFileKind.Text)
+        {
+            var cut = await FillAsync(stream, buffer, MaxBytes, ct);
+            return new WebPage(status, url, type, new PageText(string.Empty, Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length), []), cut);
+        }
+
+        if (response.Content.Headers.ContentLength > ChatFileService.MaxFileBytes || await FillAsync(stream, buffer, (int)ChatFileService.MaxFileBytes + 1, ct))
+        {
+            return Not($"The file is larger than {ChatFileService.Size(ChatFileService.MaxFileBytes)}.");
+        }
+
+        var found = FileTypes.Detect(Head(buffer), name, buffer, type);
+        if (found.Kind == ChatFileKind.Other)
+        {
+            return Not(unread);
+        }
+
+        // /download.php?id=7 is a PDF all the same: the name says so.
+        var ending = Path.GetExtension(name).ToLowerInvariant();
+        name = FileTypes.CleanName(ending == found.Extension || (ending, found.Extension) is (".jpeg", ".jpg") ? name : name + found.Extension);
+        return new WebPage(status, url, found.MediaType, new PageText(name, string.Empty, []), false) { File = new WebFile(name, found.MediaType, buffer.ToArray()) };
+    }
+
+    private static ReadOnlySpan<byte> Head(MemoryStream buffer) => buffer.GetBuffer().AsSpan(0, (int)Math.Min(buffer.Length, FileTypes.HeadBytes));
+
+    /// <summary>The name the answer gives, else the last part of the address, else the site.</summary>
+    private static string NameOf(HttpResponseMessage response, Uri url)
+    {
+        var given = response.Content.Headers.ContentDisposition;
+        var name = given?.FileNameStar ?? given?.FileName?.Trim('"');
+        return FileTypes.CleanName(string.IsNullOrWhiteSpace(name) ? Uri.UnescapeDataString(url.Segments[^1].Trim('/')) is { Length: > 0 } last ? last : url.Host.Replace('.', '-') : name);
+    }
+
+    /// <summary>Reads on until <paramref name="buffer"/> holds <paramref name="max"/> bytes (true: there may be more) or the answer ends.</summary>
+    private static async Task<bool> FillAsync(Stream stream, MemoryStream buffer, int max, CancellationToken ct)
+    {
+        var chunk = new byte[16 * 1024];
+        while (buffer.Length < max)
+        {
+            var read = await stream.ReadAsync(chunk.AsMemory(0, (int)Math.Min(chunk.Length, max - buffer.Length)), ct);
             if (read == 0)
             {
-                return (buffer.ToArray(), false);
+                return false;
             }
 
-            buffer.Write(chunk, 0, Math.Min(read, MaxBytes - (int)buffer.Length));
-            if (buffer.Length >= MaxBytes)
-            {
-                return (buffer.ToArray(), true);
-            }
+            buffer.Write(chunk, 0, read);
         }
+
+        return true;
     }
 }
 

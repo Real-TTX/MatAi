@@ -373,6 +373,7 @@ public class MatAiDbContext : DbContext
             e.Property(x => x.Subject).HasMaxLength(500);
             e.Property(x => x.Text).HasMaxLength(16000).IsRequired();
             e.Property(x => x.Reference).HasMaxLength(300);
+            e.Ignore(x => x.AttachmentList);
             e.Property(x => x.Status).HasConversion<int>();
             e.Property(x => x.Note).HasMaxLength(500);
             e.HasIndex(x => new { x.AutomationId, x.ExternalId }).IsUnique();

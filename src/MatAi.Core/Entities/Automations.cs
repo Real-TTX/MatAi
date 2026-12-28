@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace MatAi.Core.Entities;
 
 /// <summary>When an automation runs by itself.</summary>
@@ -138,6 +140,12 @@ public enum ConnectorEventStatus
 }
 
 /// <summary>
+/// Something attached to a message that starts a run, only named: it is fetched when the run begins. <see cref="Id"/> is the number of the attachment in the mail, or
+/// Meta's id of the media; <see cref="Type"/> what WhatsApp calls it (image, document, audio, video, sticker) or <c>mail</c>.
+/// </summary>
+public sealed record EventAttachment(string Id, string Type, string Name, string MediaType, long Size = 0);
+
+/// <summary>
 /// A message (a mail, a WhatsApp message) that starts a run of an automation: the inbox between the connector and the runs, because an automation has one open run
 /// at a time and a message must not be lost while one runs. One row per automation that wants the message; its content is deleted with the runs.
 /// </summary>
@@ -167,6 +175,12 @@ public class ConnectorEvent : AuditableEntity
 
     /// <summary>Mail: the folder and the UID (<c>INBOX:42</c>), for the agent's tools and a reply.</summary>
     public string? Reference { get; set; }
+
+    /// <summary>What is attached to it (JSON, <see cref="AttachmentList"/>); null for nothing.</summary>
+    public string? Attachments { get; set; }
+
+    public IReadOnlyList<EventAttachment> AttachmentList
+        => Attachments is null ? [] : JsonSerializer.Deserialize<List<EventAttachment>>(Attachments) ?? [];
 
     public DateTime ReceivedUtc { get; set; }
 

@@ -5,6 +5,7 @@ using MailKit;
 using MailKit.Security;
 using MatAi.Core.Agents;
 using MatAi.Core.Entities;
+using MatAi.Core.Files;
 using MatAi.Core.Mail;
 using static MatAi.Core.Connectors.ConnectorTools;
 
@@ -15,7 +16,8 @@ public sealed record MailPreset(string Id, string Label, string ImapHost, int Im
 
 /// <summary>
 /// A mailbox: <c>mail_folders</c>, <c>mail_list</c> and <c>mail_read</c> read (a mail is not marked as read), <c>mail_send</c> and <c>mail_move</c> change and wait for a
-/// person unless the agent's list allows them (<c>mail_send *@example.com</c>, <c>mail_move Archive</c>). A read-only mailbox offers no sending and no moving. A
+/// person unless the agent's list allows them (<c>mail_send *@example.com</c>, <c>mail_move Archive</c>). <c>mail_attachment</c> brings attachments into the
+/// conversation, <c>mail_send</c> sends files of the conversation along. A read-only mailbox offers no sending and no moving. A
 /// new mail can start an automation (<see cref="AutomationTrigger.Mail"/>).
 /// </summary>
 public sealed class MailConnector : IConnector
@@ -23,8 +25,13 @@ public sealed class MailConnector : IConnector
     public const string Folders = "mail_folders";
     public const string List = "mail_list";
     public const string Read = "mail_read";
+    public const string Attachment = "mail_attachment";
     public const string Send = "mail_send";
     public const string Move = "mail_move";
+
+    /// <summary>The most bytes of files that go with one mail (most servers take 25 MB, encoded).</summary>
+    public const long MaxFiles = 20L * 1024 * 1024;
+
     private const string Arg = "mailbox";
 
     public static readonly IReadOnlyList<MailPreset> Presets =
@@ -59,7 +66,7 @@ public sealed class MailConnector : IConnector
 
     public string Summary => "Mailbox: read and send mail (Gmail, iCloud, GMX, WEB.DE … or any IMAP server)";
 
-    public IReadOnlyList<string> Tools { get; } = [Folders, List, Read, Send, Move];
+    public IReadOnlyList<string> Tools { get; } = [Folders, List, Read, Attachment, Send, Move];
 
     public IReadOnlyList<ConnectorField> Fields { get; } =
     [
@@ -171,12 +178,19 @@ public sealed class MailConnector : IConnector
                 ["search"] = String("Only mails whose subject, sender or text contains this."),
                 ["count"] = Integer("How many (1 to 50, default 15)."),
             });
-        yield return Offer(Read, "Read one mail: its headers and its text (it is not marked as read).", new JsonObject
+        yield return Offer(Read, "Read one mail: its headers, its text and the list of its attachments (it is not marked as read).", new JsonObject
         {
             [Arg] = box.DeepClone(),
             ["id"] = Integer("The id of the mail from mail_list."),
             ["folder"] = String("Its folder (default INBOX)."),
         }, "id");
+        yield return Offer(Attachment, "Bring attachments of a mail into this conversation as files, to read them, look at them or send them on.", new JsonObject
+        {
+            [Arg] = box.DeepClone(),
+            ["id"] = Integer("The id of the mail."),
+            ["folder"] = String("Its folder (default INBOX)."),
+            ["numbers"] = ConnectorTools.Files("The numbers of the attachments from mail_read; without them all."),
+        }, "id") with { NeedsFiles = true };
         var writable = granted.Where(c => !IsReadOnly(c)).ToList();
         if (writable.Count == 0)
         {
@@ -194,6 +208,7 @@ public sealed class MailConnector : IConnector
                 ["body"] = String("The text of the mail."),
                 ["reply_to"] = Integer("Optional: the id of the mail this answers (in INBOX, or reply_folder)."),
                 ["reply_folder"] = String("Optional: the folder of that mail."),
+                ["files"] = ConnectorTools.Files("Optional: the ids of files of this conversation to attach (20 MB together)."),
             }, "to", "body");
         yield return Offer(Move, "Move a mail into another folder (e.g. Archive). Waits for a person unless allowed.", new JsonObject
         {
@@ -207,7 +222,9 @@ public sealed class MailConnector : IConnector
     private ToolOffer Offer(string name, string description, JsonObject properties, params string[] required)
         => new(name, name, Function(name, description, properties, [Arg, .. required]), Kind: Kind, CredentialArg: Arg);
 
-    public ConnectorPlan Plan(Agent agent, string tool, Credential credential, JsonObject args)
+    public ConnectorPlan Plan(Agent agent, string tool, Credential credential, JsonObject args) => Plan(agent, tool, credential, args, []);
+
+    public ConnectorPlan Plan(Agent agent, string tool, Credential credential, JsonObject args, IReadOnlyList<ChatFile> files)
     {
         var folder = Folder(args, "folder");
         var mailbox = TargetOf(credential);
@@ -221,6 +238,12 @@ public sealed class MailConnector : IConnector
                 return Int(args, "id") is { } id and > 0
                     ? new ConnectorPlan(ToolRules.Connector(agent, tool, ToolEffect.Read), $"{folder}:{id}", mailbox)
                     : new ConnectorPlan(ToolDecision.Refuse("Name the mail by its id from mail_list."), folder, mailbox);
+            case Attachment:
+                var numbers = Ids(args, "numbers");
+                return Int(args, "id") is not (> 0 and var mail) ? new ConnectorPlan(ToolDecision.Refuse("Name the mail by its id from mail_list."), folder, mailbox)
+                    : numbers.Contains(0) ? new ConnectorPlan(ToolDecision.Refuse("Name the attachments by their numbers from mail_read."), $"{folder}:{mail}", mailbox)
+                    : new ConnectorPlan(ToolRules.Connector(agent, tool, ToolEffect.Read),
+                        Cut($"{folder}:{mail}, {(numbers.Count == 0 ? "all attachments" : (numbers.Count == 1 ? "attachment " : "attachments ") + string.Join(", ", numbers))}", 8000), mailbox);
         }
 
         if (IsReadOnly(credential))
@@ -245,7 +268,16 @@ public sealed class MailConnector : IConnector
 
         var subject = Text(args, "subject");
         var input = $"to {string.Join(", ", parsed.Addresses)}: {(subject.Length > 0 ? subject : Int(args, "reply_to") is { } r ? "(reply to " + r + ")" : "(no subject)")}";
-        return new ConnectorPlan(ToolRules.Connector(agent, tool, ToolEffect.Change, [.. parsed.Addresses.Select(a => a.ToLowerInvariant())]), Cut(input, 8000), mailbox);
+        var (chosen, error) = ConnectorFiles.Choose(Ids(args, "files"), files);
+        if (error is null && chosen.Sum(f => f.Size) > MaxFiles)
+        {
+            error = $"The files are {ChatFileService.Size(chosen.Sum(f => f.Size))} together; a mail takes {ChatFileService.Size(MaxFiles)}.";
+        }
+
+        // Who approves must see what goes out: a long subject never pushes the files off the line.
+        var attached = chosen.Count == 0 ? string.Empty : "\nAttached: " + string.Join(", ", chosen.Select(ConnectorFiles.Named));
+        input = Cut(input, 8000 - attached.Length) + attached;
+        return new ConnectorPlan(error is null ? ToolRules.Connector(agent, tool, ToolEffect.Change, [.. parsed.Addresses.Select(a => a.ToLowerInvariant())]) : ToolDecision.Refuse(error), input, mailbox);
     }
 
     public async Task<ToolOutcome> RunAsync(string tool, UnlockedCredential credential, JsonObject args, ToolContext context, CancellationToken ct)
@@ -277,13 +309,35 @@ public sealed class MailConnector : IConnector
                 case Read:
                     var mail = await _client.ReadAsync(account, folder, (uint)(Int(args, "id") ?? 0), context.Timeout, ct);
                     return mail is null ? ToolOutcome.Failed($"There is no mail {Int(args, "id")} in {folder}.") : Done(Render(mail), context.Limit);
+                case Attachment:
+                    return await BringAsync(account, folder, args, context, ct);
                 case Move:
                     var moved = await _client.MoveAsync(account, folder, (uint)(Int(args, "id") ?? 0), Text(args, "to").Trim(), context.Timeout, ct);
                     return moved ? new ToolOutcome(ToolRunStatus.Done, $"Moved to {Text(args, "to").Trim()}.") : ToolOutcome.Failed($"There is no mail {Int(args, "id")} in {folder}.");
                 case Send:
-                    var outgoing = await OutgoingAsync(account, args, context, ct);
-                    await _client.SendAsync(account, outgoing, context.Timeout, ct);
-                    return new ToolOutcome(ToolRunStatus.Done, $"Sent to {string.Join(", ", outgoing.To.Concat(outgoing.Cc))}: {outgoing.Subject}");
+                    var attached = new List<MailFile>();
+                    try
+                    {
+                        foreach (var fileId in Ids(args, "files"))
+                        {
+                            if (await context.Files.GetAsync(fileId, ct) is not { } file || context.Files.Open(file) is not { } bytes)
+                            {
+                                return ToolOutcome.Failed($"File {fileId} is gone. The mail was not sent.");
+                            }
+
+                            attached.Add(new MailFile(file.Name, file.MediaType, bytes));
+                        }
+
+                        var outgoing = await OutgoingAsync(account, args, context, ct) with { Files = attached };
+                        await _client.SendAsync(account, outgoing, context.Timeout, ct);
+                        return new ToolOutcome(ToolRunStatus.Done, $"Sent to {string.Join(", ", outgoing.To.Concat(outgoing.Cc))}: {outgoing.Subject}"
+                            + (attached.Count == 0 ? string.Empty : $" (attached: {string.Join(", ", attached.Select(f => f.Name))})"));
+                    }
+                    finally
+                    {
+                        attached.ForEach(f => f.Content.Dispose());
+                    }
+
                 default:
                     return ToolOutcome.Failed("Unknown tool.");
             }
@@ -311,6 +365,38 @@ public sealed class MailConnector : IConnector
         }
     }
 
+    private async Task<ToolOutcome> BringAsync(MailboxAccount account, string folder, JsonObject args, ToolContext context, CancellationToken ct)
+    {
+        var id = Int(args, "id") ?? 0;
+        var found = await _client.AttachmentsAsync(account, folder, (uint)Math.Max(0, id), context.Timeout, ct);
+        if (found is null)
+        {
+            return ToolOutcome.Failed($"There is no mail {id} in {folder}.");
+        }
+
+        if (found.Files.Count == 0)
+        {
+            return ToolOutcome.Failed($"Mail {id} has no attachments.");
+        }
+
+        var numbers = Ids(args, "numbers");
+        if (numbers.FirstOrDefault(n => found.Files.All(f => f.Info.Number != n)) is > 0 and var unknown)
+        {
+            return ToolOutcome.Failed($"Mail {id} has no attachment {unknown}; it has {found.Files.Count}.");
+        }
+
+        var wanted = found.Files.Where(f => numbers.Count == 0 ? !f.Info.IsDecoration : numbers.Contains(f.Info.Number)).ToList();
+        var (ids, notes) = await ConnectorFiles.TakeAsync(wanted, f => f.Info.Name, async f =>
+        {
+            await using var content = f.Content;
+            return f.Info.Size > ChatFileService.MaxFileBytes
+                ? new FileSaved(null, $"The file is larger than {ChatFileService.Size(ChatFileService.MaxFileBytes)}.")
+                : await ConnectorFiles.OnceAsync(context.Files, f.Info.Name, content, ChatFileSource.Mail, f.Info.MediaType, ct);
+        });
+        var text = (ids.Count == 0 ? "Nothing was brought." : $"Brought {ids.Count} attachment{(ids.Count == 1 ? string.Empty : "s")} of mail {id}.") + string.Concat(notes.Select(n => "\n" + n));
+        return new ToolOutcome(ids.Count == 0 ? ToolRunStatus.Failed : ToolRunStatus.Done, text) { Files = ids };
+    }
+
     /// <summary>A mail as the model reads it.</summary>
     public static string Render(MailMessage mail)
     {
@@ -327,7 +413,11 @@ public sealed class MailConnector : IConnector
         text.Append("Subject: ").Append(mail.Subject).Append('\n');
         if (mail.Attachments.Count > 0)
         {
-            text.Append("Attachments: ").Append(string.Join(", ", mail.Attachments)).Append('\n');
+            text.Append("Attachments:\n");
+            foreach (var a in mail.Attachments.Take(50))
+            {
+                text.Append("  ").Append(a.Number).Append(". ").Append(a.Name).Append(" (").Append(a.MediaType).Append(", ").Append(ChatFileService.Size(a.Size)).Append(a.Inline ? ", in the text)" : ")").Append('\n');
+            }
         }
 
         return text.Append('\n').Append(mail.Text).ToString();

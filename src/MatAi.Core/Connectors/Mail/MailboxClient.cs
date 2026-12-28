@@ -4,7 +4,9 @@ using MailKit.Net.Smtp;
 using MailKit.Search;
 using MailKit.Security;
 using MatAi.Core.Connectors.Web;
+using MatAi.Core.Files;
 using MimeKit;
+using MimeKit.IO;
 
 namespace MatAi.Core.Connectors.Mail;
 
@@ -25,16 +27,38 @@ public sealed record MailboxAccount(
 /// <summary>A mail in a list: its UID in the folder, the date, who wrote it to whom, the subject, whether it was read, the start of its text.</summary>
 public sealed record MailSummary(uint Uid, DateTimeOffset Date, string From, string To, string Subject, bool Seen, bool HasAttachments);
 
-/// <summary>A whole mail as the tools give it to the model (the text, never the attachments themselves).</summary>
+/// <summary>
+/// An attachment of a mail: its number in the mail (from 1), the name, the type its sender named, the size. <see cref="Inline"/>: it is shown in the text (a photo an
+/// iPhone sends, a logo of a signature), not named as an attachment.
+/// </summary>
+public sealed record MailAttachment(int Number, string Name, string MediaType, long Size, bool Inline = false)
+{
+    /// <summary>A small picture in the text of a mail, as signatures have them: nobody means it as an attachment.</summary>
+    public bool IsDecoration => Inline && Size < 10 * 1024 && MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>An attachment with its bytes (the reader disposes the stream).</summary>
+public sealed record MailAttachmentContent(MailAttachment Info, Stream Content);
+
+/// <summary>The attachments of one mail, all of them, with the Message-ID that says which mail it was.</summary>
+public sealed record MailAttachments(string MessageId, IReadOnlyList<MailAttachmentContent> Files);
+
+/// <summary>A file to send with a mail; the bytes are read when the mail goes out.</summary>
+public sealed record MailFile(string Name, string MediaType, Stream Content);
+
+/// <summary>A whole mail as the tools give it to the model (the text and what is attached, never the attachments themselves).</summary>
 public sealed record MailMessage(
     uint Uid, string Folder, string MessageId, DateTimeOffset Date, string FromAddress, string? FromName, string To, string Cc, string Subject, string Text,
-    IReadOnlyList<string> Attachments, string? References, bool AutoSubmitted = false, bool Bulk = false)
+    IReadOnlyList<MailAttachment> Attachments, string? References, bool AutoSubmitted = false, bool Bulk = false)
 {
     public string From => FromName is { Length: > 0 } name ? $"{name} <{FromAddress}>" : FromAddress;
 }
 
-/// <summary>A mail to send: to whom, the subject, the text, and the mail it answers (its Message-ID and references).</summary>
-public sealed record MailDraft(IReadOnlyList<string> To, IReadOnlyList<string> Cc, string Subject, string Body, string? InReplyTo = null, string? References = null);
+/// <summary>A mail to send: to whom, the subject, the text, the mail it answers (its Message-ID and references) and the files that go with it.</summary>
+public sealed record MailDraft(IReadOnlyList<string> To, IReadOnlyList<string> Cc, string Subject, string Body, string? InReplyTo = null, string? References = null)
+{
+    public IReadOnlyList<MailFile> Files { get; init; } = [];
+}
 
 /// <summary>What a look at a folder found: the new mails (oldest first) and where the next look starts (<c>uidvalidity:uid</c>).</summary>
 public sealed record MailPoll(string Cursor, IReadOnlyList<MailMessage> Messages);
@@ -49,6 +73,9 @@ public interface IMailboxClient
 
     /// <summary>One mail (it is not marked as read); null when there is none with that UID.</summary>
     Task<MailMessage?> ReadAsync(MailboxAccount account, string folder, uint uid, TimeSpan timeout, CancellationToken ct);
+
+    /// <summary>The attachments of one mail with their bytes; null when there is none with that UID.</summary>
+    Task<MailAttachments?> AttachmentsAsync(MailboxAccount account, string folder, uint uid, TimeSpan timeout, CancellationToken ct);
 
     Task SendAsync(MailboxAccount account, MailDraft mail, TimeSpan timeout, CancellationToken ct);
 
@@ -115,6 +142,14 @@ public sealed class MailboxClient : IMailboxClient
     }
 
     public async Task<MailMessage?> ReadAsync(MailboxAccount account, string folder, uint uid, TimeSpan timeout, CancellationToken ct)
+        => await MessageAsync(account, folder, uid, timeout, ct) is var (message, name) ? Of(message, name, uid) : null;
+
+    public async Task<MailAttachments?> AttachmentsAsync(MailboxAccount account, string folder, uint uid, TimeSpan timeout, CancellationToken ct)
+        => await MessageAsync(account, folder, uid, timeout, ct) is var (message, name)
+            ? new MailAttachments(IdOf(message, name, uid), Parts(message).Select(p => new MailAttachmentContent(p.Info, Content(p.Entity))).ToList())
+            : null;
+
+    private static async Task<(MimeMessage Message, string Folder)?> MessageAsync(MailboxAccount account, string folder, uint uid, TimeSpan timeout, CancellationToken ct)
     {
         if (uid == 0)
         {
@@ -132,10 +167,21 @@ public sealed class MailboxClient : IMailboxClient
 
         var message = await box.GetMessageAsync(found[0], ct);
         await imap.DisconnectAsync(true, ct);
-        return Of(message, box.FullName, uid);
+        return (message, box.FullName);
     }
 
     public async Task SendAsync(MailboxAccount account, MailDraft mail, TimeSpan timeout, CancellationToken ct)
+    {
+        using var message = Compose(account, mail);
+        using var smtp = new SmtpClient { Timeout = (int)timeout.TotalMilliseconds };
+        await smtp.ConnectAsync(account.SmtpHost, account.SmtpPort, Options(account.SmtpSecurity), ct);
+        await smtp.AuthenticateAsync(account.Username, account.Password, ct);
+        await smtp.SendAsync(message, ct);
+        await smtp.DisconnectAsync(true, ct);
+    }
+
+    /// <summary>The mail as it goes out: plain text, and the files as attachments after it.</summary>
+    public static MimeMessage Compose(MailboxAccount account, MailDraft mail)
     {
         var message = new MimeMessage();
         message.From.Add(new MailboxAddress(account.DisplayName ?? string.Empty, account.Address));
@@ -151,12 +197,29 @@ public sealed class MailboxClient : IMailboxClient
             }
         }
 
-        message.Body = new TextPart("plain") { Text = mail.Body };
-        using var smtp = new SmtpClient { Timeout = (int)timeout.TotalMilliseconds };
-        await smtp.ConnectAsync(account.SmtpHost, account.SmtpPort, Options(account.SmtpSecurity), ct);
-        await smtp.AuthenticateAsync(account.Username, account.Password, ct);
-        await smtp.SendAsync(message, ct);
-        await smtp.DisconnectAsync(true, ct);
+        var text = new TextPart("plain") { Text = mail.Body };
+        if (mail.Files.Count == 0)
+        {
+            message.Body = text;
+            return message;
+        }
+
+        var parts = new Multipart("mixed") { text };
+        foreach (var file in mail.Files)
+        {
+            // A mail inside a mail may not be base64: it goes as a plain file.
+            var type = file.MediaType == "message/rfc822" ? "application/octet-stream" : file.MediaType;
+            parts.Add(new MimePart(ContentType.Parse(type))
+            {
+                Content = new MimeContent(file.Content),
+                ContentDisposition = new ContentDisposition(ContentDisposition.Attachment),
+                ContentTransferEncoding = ContentEncoding.Base64,
+                FileName = file.Name,
+            });
+        }
+
+        message.Body = parts;
+        return message;
     }
 
     public async Task<bool> MoveAsync(MailboxAccount account, string folder, uint uid, string target, TimeSpan timeout, CancellationToken ct)
@@ -233,7 +296,63 @@ public sealed class MailboxClient : IMailboxClient
         return parts.Length == 2 && uint.TryParse(parts[0], out var v) && uint.TryParse(parts[1], out var u) ? (v, u) : (0, 0);
     }
 
-    /// <summary>A MimeKit message as the tools give it: the plain text (or the HTML as text), cut, and the names of the attachments.</summary>
+    /// <summary>
+    /// What is attached to a mail, numbered from 1: the parts named as attachments, and whatever else is not its text (photos an iPhone puts into the text, a forwarded
+    /// mail, an invitation). Signatures and keys of a signed mail are none.
+    /// </summary>
+    public static IReadOnlyList<(MailAttachment Info, MimeEntity Entity)> Parts(MimeMessage message)
+    {
+        var result = new List<(MailAttachment, MimeEntity)>();
+        foreach (var part in message.BodyParts)
+        {
+            var type = part.ContentType.MimeType.ToLowerInvariant();
+            if (type is "application/pgp-signature" or "application/pgp-encrypted" or "application/pkcs7-signature" or "application/x-pkcs7-signature"
+                || (part is TextPart && !part.IsAttachment && type != "text/calendar" && string.IsNullOrEmpty(part.ContentDisposition?.FileName ?? part.ContentType.Name)))
+            {
+                continue;
+            }
+
+            var number = result.Count + 1;
+            var name = part.ContentDisposition?.FileName ?? part.ContentType.Name;
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                name = part is MessagePart forwarded ? (forwarded.Message?.Subject is { Length: > 0 } subject ? subject : "mail") + ".eml"
+                    : $"attachment-{number}" + (type == "text/calendar" ? ".ics" : MimeTypes.TryGetExtension(type, out var extension) ? extension : string.Empty);
+            }
+
+            using var size = new MeasuringStream();
+            if (part is MessagePart inner)
+            {
+                inner.Message?.WriteTo(size);
+            }
+            else
+            {
+                (part as MimePart)?.Content?.DecodeTo(size);
+            }
+
+            result.Add((new MailAttachment(number, FileTypes.CleanName(name), type, size.Length, !part.IsAttachment), part));
+        }
+
+        return result;
+    }
+
+    /// <summary>The bytes of an attachment, decoded.</summary>
+    private static Stream Content(MimeEntity part)
+    {
+        if (part is MimePart { Content: { } content })
+        {
+            return content.Open();
+        }
+
+        var stream = new MemoryStream();
+        (part as MessagePart)?.Message?.WriteTo(stream);
+        stream.Position = 0;
+        return stream;
+    }
+
+    private static string IdOf(MimeMessage message, string folder, uint uid) => message.MessageId ?? $"{folder}:{uid}";
+
+    /// <summary>A MimeKit message as the tools give it: the plain text (or the HTML as text), cut, and what is attached.</summary>
     public static MailMessage Of(MimeMessage message, string folder, uint uid)
     {
         var from = message.From.Mailboxes.FirstOrDefault();
@@ -247,7 +366,7 @@ public sealed class MailboxClient : IMailboxClient
         return new MailMessage(
             uid,
             folder,
-            message.MessageId ?? $"{folder}:{uid}",
+            IdOf(message, folder, uid),
             message.Date,
             from?.Address ?? string.Empty,
             from?.Name,
@@ -255,7 +374,7 @@ public sealed class MailboxClient : IMailboxClient
             message.Cc.ToString(),
             message.Subject ?? string.Empty,
             text,
-            message.Attachments.Select(a => a.ContentDisposition?.FileName ?? a.ContentType.Name ?? "attachment").ToList(),
+            Parts(message).Select(p => p.Info).ToList(),
             message.References.Count > 0 ? string.Join(' ', message.References.Select(r => "<" + r + ">")) : null,
             AutoSubmitted: (message.Headers["Auto-Submitted"] is { Length: > 0 } auto && !auto.Trim().Equals("no", StringComparison.OrdinalIgnoreCase))
                            || message.Headers.Contains("X-Autoreply") || message.Headers.Contains("X-Autorespond")

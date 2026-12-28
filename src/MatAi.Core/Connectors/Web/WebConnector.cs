@@ -2,13 +2,14 @@ using System.Text;
 using System.Text.Json.Nodes;
 using MatAi.Core.Agents;
 using MatAi.Core.Entities;
+using MatAi.Core.Files;
 using static MatAi.Core.Connectors.ConnectorTools;
 
 namespace MatAi.Core.Connectors.Web;
 
 /// <summary>
 /// The web: <c>web_fetch</c> reads a page as text (headings, lists, numbered links), <c>web_search</c> searches through a SearXNG of one's own. Both only read; the
-/// connector says where the agent may go (public sites only unless the local network is allowed, a list of sites, a list of blocked ones).
+/// PDF, a picture or an office document becomes a file of the conversation, and its text begins the answer. The connector says where the agent may go (public sites only unless the local network is allowed, a list of sites, a list of blocked ones).
 /// </summary>
 public sealed class WebConnector : IConnector
 {
@@ -80,7 +81,7 @@ public sealed class WebConnector : IConnector
     {
         var list = List(granted, TargetOf);
         yield return new ToolOffer(Fetch, Fetch, Function(Fetch,
-            $"Read a web page as text: its title, its text with headings and lists, and its links numbered [n]. Access: {list}. For a long page, read on with start.",
+            $"Read a web page as text: its title, its text with headings and lists, and its links numbered [n]. A PDF, a picture or an office document becomes a file of this conversation. Access: {list}. For a long page, read on with start.",
             new JsonObject
             {
                 [Arg] = Connection(granted, "The web access to use."),
@@ -158,6 +159,11 @@ public sealed class WebConnector : IConnector
 
             var page = await _reader.FetchAsync(new Uri(Text(args, "url").Trim()), PolicyOf(credential.Credential), context.Timeout, ct);
             var start = Math.Max(0, Int(args, "start") ?? 0);
+            if (page.File is { } file)
+            {
+                return await FileAsync(page, file, start, context, ct);
+            }
+
             var body = page.Page with { Text = start > 0 ? (start < page.Page.Text.Length ? "…" + page.Page.Text[start..] : "(the text ends before this point)") : page.Page.Text };
             var rendered = body.Render(page.Url.ToString(), context.Limit);
             var cut = rendered.Length >= context.Limit || page.Truncated;
@@ -175,6 +181,33 @@ public sealed class WebConnector : IConnector
         {
             return ToolOutcome.Failed(ex.Message);
         }
+    }
+
+    /// <summary>The address was a file: it joins the conversation (once, also when it is read on), a text begins at once, a picture follows the result.</summary>
+    private static async Task<ToolOutcome> FileAsync(WebPage page, WebFile found, int start, ToolContext context, CancellationToken ct)
+    {
+        using var content = new MemoryStream(found.Content, writable: false);
+        var (file, error) = await ConnectorFiles.OnceAsync(context.Files, found.Name, content, ChatFileSource.Web, found.MediaType, ct);
+        if (file is null)
+        {
+            return new ToolOutcome(ToolRunStatus.Failed, $"{page.Url} is a file ({found.MediaType}). {error}", page.Status);
+        }
+
+        var text = new StringBuilder("File: ").Append(file.Name).Append("\nAddress: ").Append(page.Url).Append('\n');
+        if (file.Kind == ChatFileKind.Image || file.IsScan)
+        {
+            text.Append(ConnectorFiles.Seen(file, context.Vision));
+        }
+        else if (await context.Files.TextAsync(file, start, Math.Max(500, context.Limit - text.Length - 300), ct) is { } part)
+        {
+            text.Append(part.Next is { } next ? $"Characters {part.Offset} to {next} of {part.Total}; read on with file_read, offset {next}.\n\n" : "\n").Append(part.Text);
+        }
+        else
+        {
+            text.Append("Its text cannot be read. ").Append(file.TextNote);
+        }
+
+        return new ToolOutcome(ToolRunStatus.Done, text.ToString(), page.Status) { Files = [file.Id] };
     }
 
     public async Task<ConnectorTest> TestAsync(UnlockedCredential credential, CancellationToken ct)

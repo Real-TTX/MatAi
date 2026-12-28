@@ -17,9 +17,12 @@ using Microsoft.Extensions.Logging;
 namespace MatAi.Core.Agents;
 
 /// <summary>A tool the agent is offered: the function the model sees and what it stands for (a tool kind, a credential, the name of an MCP server's tool).</summary>
-/// <remarks>A connector's tool names its connection in an argument (<see cref="CredentialArg"/>) among the granted credentials of its <see cref="Kind"/>.</remarks>
+/// <remarks>
+/// A connector's tool names its connection in an argument (<see cref="CredentialArg"/>) among the granted credentials of its <see cref="Kind"/>. One that is only about
+/// files of the conversation (<see cref="NeedsFiles"/>) is not offered to an agent without them.
+/// </remarks>
 public sealed record ToolOffer(string Function, string Tool, JsonObject Definition, Credential? Credential = null, string? McpTool = null, McpHints? Hints = null,
-    CredentialKind? Kind = null, string? CredentialArg = null);
+    CredentialKind? Kind = null, string? CredentialArg = null, bool NeedsFiles = false);
 
 /// <summary>The tools of an agent for one turn and the notes about what could not be offered (an MCP server that did not answer).</summary>
 public sealed record ToolBox(IReadOnlyList<ToolOffer> Offers, IReadOnlyList<string> Notes, IReadOnlyList<Credential> Granted)
@@ -159,7 +162,7 @@ public sealed partial class AgentRunner
             var mine = granted.Where(c => c.Kind == connector.Kind).ToList();
             if (mine.Count > 0)
             {
-                offers.AddRange(connector.Offer(mine));
+                offers.AddRange(connector.Offer(mine).Where(o => agent.Files || !o.NeedsFiles));
             }
         }
 
@@ -458,7 +461,7 @@ public sealed partial class AgentRunner
                 continue;
             }
 
-            var run = Plan(agent, person, conversationId, box, await _files.OfConversationAsync(conversationId, ct), id, function, arguments, out var decision);
+            var run = Plan(agent, person, conversationId, box, agent.Files ? await _files.OfConversationAsync(conversationId, ct) : [], id, function, arguments, out var decision);
             _db.ToolRuns.Add(run);
             await _db.SaveChangesAsync(CancellationToken.None);
             if (decision.Verdict == ToolVerdict.Ask)
@@ -646,7 +649,8 @@ public sealed partial class AgentRunner
         try
         {
             var args = await ArgumentsAsync(run);
-            var files = new ConversationFiles(_files, person.UserId, run.ConversationId!.Value);
+            // Without "Files" an agent's connectors bring none in and send none out either.
+            IToolFiles files = agent.Files ? new ConversationFiles(_files, person.UserId, run.ConversationId!.Value) : NoToolFiles.Instance;
             outcome = unlocked is null ? await FileTools.RunAsync(run.Tool, args, files, limit, none)
                 : _connectors.ForTool(run.Tool) is { } connector ? await ConnectorAsync(connector, agent, unlocked, run, args, files, timeout, limit)
                 : run.Tool switch

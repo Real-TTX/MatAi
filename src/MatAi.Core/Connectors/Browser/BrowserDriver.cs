@@ -54,6 +54,9 @@ public sealed record BrowserView(string Title, string Url, string Text, IReadOnl
     }
 }
 
+/// <summary>A picture of a page (PNG); <see cref="Cut"/>: the page is higher than the picture may be.</summary>
+public sealed record BrowserShot(string Title, string Url, byte[] Png, bool Cut = false);
+
 /// <summary>The browser of the browser tools (a fake in the tests).</summary>
 public interface IBrowserDriver
 {
@@ -61,6 +64,9 @@ public interface IBrowserDriver
 
     /// <summary>The page as it is now (after a click, or after waiting).</summary>
     Task<BrowserView> ReadAsync(BrowserSessionKey key, BrowserTarget target, TimeSpan timeout, CancellationToken ct);
+
+    /// <summary>A picture of the open page: what the window shows, or the whole page up to <see cref="CdpBrowserDriver.MaxShotHeight"/>.</summary>
+    Task<BrowserShot> ScreenshotAsync(BrowserSessionKey key, BrowserTarget target, bool fullPage, TimeSpan timeout, CancellationToken ct);
 
     Task<BrowserView> ClickAsync(BrowserSessionKey key, BrowserTarget target, int reference, TimeSpan timeout, CancellationToken ct);
 
@@ -76,12 +82,16 @@ public sealed class BrowserRefusedException(string message) : Exception(message)
 /// <summary>
 /// Chrome over the DevTools protocol (PuppeteerSharp, no browser in MatAi's image: it connects to one). Each session is an incognito context with one page, kept
 /// ten minutes after its last use (at most <see cref="MaxSessions"/>). Every navigation of the page is checked like the web tools (<see cref="WebGuard"/>, and the
-/// address the name resolves to), so a page cannot lead the browser into the local network unless the connector allows it.
+/// address the name resolves to), so a page cannot lead the browser into the local network unless the connector allows it, nor show pictures or frames of it.
 /// </summary>
 public sealed class CdpBrowserDriver : IBrowserDriver, IAsyncDisposable
 {
     public const int MaxSessions = 8;
     public static readonly TimeSpan IdleTime = TimeSpan.FromMinutes(10);
+
+    /// <summary>The highest picture of a whole page, in pixels: a model gets it at most 2048 high, so a longer one could not be read.</summary>
+    public const int MaxShotHeight = 4000;
+
     private const int MaxText = 60_000;
     private const int MaxElements = 150;
 
@@ -163,6 +173,39 @@ public sealed class CdpBrowserDriver : IBrowserDriver, IAsyncDisposable
             }
 
             return await ViewAsync(session.Page);
+        }
+        finally
+        {
+            session.Refused = null;
+            session.Lock.Release();
+        }
+    }
+
+    public async Task<BrowserShot> ScreenshotAsync(BrowserSessionKey key, BrowserTarget target, bool fullPage, TimeSpan timeout, CancellationToken ct)
+    {
+        var session = Existing(key);
+        await session.Lock.WaitAsync(ct);
+        try
+        {
+            await SettleAsync(session.Page);
+            if (session.Refused is { } refused)
+            {
+                throw new BrowserRefusedException(refused);
+            }
+
+            var options = new ScreenshotOptions { Type = ScreenshotType.Png };
+            var cut = false;
+            if (fullPage)
+            {
+                var height = await session.Page.EvaluateExpressionAsync<double>("Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0, innerHeight)");
+                var width = await session.Page.EvaluateExpressionAsync<double>("innerWidth");
+                cut = height > MaxShotHeight;
+                options.Clip = new PuppeteerSharp.Media.Clip { X = 0, Y = 0, Width = (decimal)width, Height = (decimal)Math.Min(height, MaxShotHeight) };
+                options.CaptureBeyondViewport = true;
+            }
+
+            var png = await session.Page.ScreenshotDataAsync(options);
+            return new BrowserShot(await session.Page.GetTitleAsync(), session.Page.Url, png, cut);
         }
         finally
         {
@@ -285,14 +328,18 @@ public sealed class CdpBrowserDriver : IBrowserDriver, IAsyncDisposable
         return session;
     }
 
-    /// <summary>Lets a request go unless it is a navigation to where the connector may not go (the address, and what its name resolves to).</summary>
+    /// <summary>
+    /// Lets a request go unless it leads where the connector may not go (the address, and what its name resolves to). What a page embeds is checked too, because a
+    /// screenshot shows it: a picture of the router in a public page would otherwise reach the model. Only the list of allowed sites is about the pages alone (a page
+    /// gets its scripts and pictures from other hosts); what is refused there is simply missing.
+    /// </summary>
     private async Task GuardAsync(Session session, WebPolicy policy, IRequest request)
     {
         try
         {
-            if (request.IsNavigationRequest && Uri.TryCreate(request.Url, UriKind.Absolute, out var url) && url.Scheme is not ("data" or "about" or "blob"))
+            if (Uri.TryCreate(request.Url, UriKind.Absolute, out var url) && url.Scheme is not ("data" or "about" or "blob"))
             {
-                var refused = WebGuard.Check(url, policy);
+                var refused = WebGuard.Check(url, request.IsNavigationRequest ? policy : policy with { AllowedHosts = [] });
                 if (refused is null && !policy.AllowLocal)
                 {
                     var addresses = IPAddress.TryParse(url.Host.Trim('[', ']'), out var literal) ? [literal] : await Dns.GetHostAddressesAsync(url.Host);
@@ -304,7 +351,11 @@ public sealed class CdpBrowserDriver : IBrowserDriver, IAsyncDisposable
 
                 if (refused is not null)
                 {
-                    session.Refused = refused;
+                    if (request.IsNavigationRequest)
+                    {
+                        session.Refused = refused;
+                    }
+
                     await request.AbortAsync(RequestAbortErrorCode.BlockedByClient);
                     return;
                 }
