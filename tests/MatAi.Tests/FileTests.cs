@@ -132,7 +132,7 @@ public sealed class FileTests
     [Fact]
     public async Task A_model_that_sees_gets_the_picture_and_the_text_and_the_history_shows_them()
     {
-        var model = await ModelAsync("openai", vision: true);
+        var model = await ModelAsync("openai", vision: true, ProviderKind.OpenAi);
         var (browser, token, _) = await PersonAsync();
         var ids = await IdsAsync(browser, token, ("photo.jpg", SampleFiles.PhoneJpeg(3000, 1500)), ("offer.pdf", SampleFiles.Pdf("Total 4711 EUR")), ("scan.pdf", SampleFiles.ScanPdf()));
 
@@ -164,6 +164,21 @@ public sealed class FileTests
         // Sent once: not again with another question, and not taken back.
         Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(browser, "/chat/api/send", new JsonObject { ["model"] = model, ["content"] = "x", ["files"] = Ids(ids) }, token)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await PostAsync(browser, "/chat/api/files/delete", new JsonObject { ["id"] = ids[0] }, token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_server_that_takes_no_pdf_reads_that_there_was_a_scan()
+    {
+        var model = await ModelAsync("openai", vision: true);
+        var (browser, token, _) = await PersonAsync();
+        var ids = await IdsAsync(browser, token, ("scan.pdf", SampleFiles.ScanPdf()));
+
+        var events = await SendAsync(browser, token, new JsonObject { ["model"] = model, ["content"] = "read it", ["files"] = Ids(ids) });
+
+        Assert.Equal("done", (string?)events[^1]["type"]);
+        var parts = (await LastRequestAsync(model))["messages"]!.AsArray()[^1]!["content"]!.AsArray();
+        Assert.DoesNotContain(parts, p => (string?)p!["type"] == "file");
+        Assert.Contains(parts, p => ((string?)p!["text"])?.StartsWith("[The file \"scan.pdf\" could not be read", StringComparison.Ordinal) == true);
     }
 
     [Fact]
@@ -446,10 +461,10 @@ public sealed class FileTests
 
     // ------------------------------------------------------------------ helpers
 
-    private async Task<string> ModelAsync(string mode, bool vision)
+    private async Task<string> ModelAsync(string mode, bool vision, ProviderKind kind = ProviderKind.OpenAiCompatible)
     {
         var tag = AiFactory.Tag();
-        var profile = await _site.ProfileAsync(tag, mode);
+        var profile = await _site.ProfileAsync(tag, mode, kind);
         await _site.ModelAsync(tag, [(profile, "gpt-test")], m => m with { Vision = vision });
         return tag;
     }

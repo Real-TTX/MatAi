@@ -436,7 +436,7 @@ public sealed class GatewayService
         await RecordAsync(call, route, usage, timer, attempts, UsageStatus.Ok, stream, null);
         if (call.Caller.Client is { LogPrompts: true } client && text is not null)
         {
-            await _usage.WritePromptAsync(client.Id, call.Model.Name, call.Body["messages"]?.ToJsonString() ?? "[]", text);
+            await _usage.WritePromptAsync(client.Id, call.Model.Name, ContentParts.WithoutData(call.Body["messages"])?.ToJsonString() ?? "[]", text);
         }
     }
 

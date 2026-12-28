@@ -392,6 +392,36 @@ public sealed class GatewayApiTests
         Assert.Equal(("base64", "image/png", "iVBORw0KGgo="), ((string?)block["source"]!["type"], (string?)block["source"]!["media_type"], (string?)block["source"]!["data"]));
     }
 
+    [Fact]
+    public async Task The_prompt_log_keeps_the_words_and_never_the_data_of_a_picture_or_a_pdf()
+    {
+        var tag = AiFactory.Tag();
+        var profile = await _site.ProfileAsync(tag, "openai", ProviderKind.OpenAi);
+        await _site.ModelAsync(tag, [(profile, "gpt-test")], m => m with { Vision = true });
+        var (client, key) = await _site.ClientAsync(tag, logPrompts: true);
+        var data = Convert.ToBase64String(new byte[300_000]);
+        var request = Chat(tag);
+        request["messages"] = new JsonArray(new JsonObject
+        {
+            ["role"] = "user",
+            ["content"] = new JsonArray(
+                new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = "data:image/png;base64," + data } },
+                new JsonObject { ["type"] = "file", ["file"] = new JsonObject { ["filename"] = "scan.pdf", ["file_data"] = "data:application/pdf;base64," + data } },
+                new JsonObject { ["type"] = "text", ["text"] = "the words after them" }),
+        });
+
+        Assert.Equal(HttpStatusCode.OK, (await _site.OpenAi(key).PostAsync("/v1/chat/completions", Json(request))).StatusCode);
+
+        var logged = await _site.WithScopeAsync(async sp => (await sp.GetRequiredService<UsageService>().PromptsAsync(client.Id, 0, 10)).Items.Single().Request);
+        Assert.Contains("the words after them", logged);
+        Assert.Contains("scan.pdf", logged);
+        Assert.Contains("[image/png, 293 KB]", logged);
+        Assert.Contains("[application/pdf, 293 KB]", logged);
+        Assert.True(logged.Length < 1000);
+        // The provider got all of it.
+        Assert.Contains(data, (await FakeProvider.InstanceAsync()).Of(tag).Single().Body!.ToJsonString());
+    }
+
     private static JsonArray Tools() => new(new JsonObject
     {
         ["type"] = "function",

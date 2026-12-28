@@ -5,6 +5,7 @@
 // network with the alias "ollama":
 //   docker run -d --name matai-dev-stub --network matai-dev_default --network-alias ollama -v <this folder>:/stub:ro node:22-alpine node /stub/server.js
 const http = require('http');
+const zlib = require('zlib');
 
 const port = Number(process.env.PORT || 11434);
 const models = ['llama3.1:8b', 'qwen2.5:7b', 'nomic-embed-text'];
@@ -76,6 +77,20 @@ function agent(body) {
   const args = m[1] === 'run' ? { server, command: m[2] } : { server, path: m[2] };
   return { role: 'assistant', content: null, tool_calls: [{ id: 'call_' + Date.now().toString(36), type: 'function', function: { name, arguments: JSON.stringify(args) } }] };
 }
+
+// A PNG of 640 x 400: a plain landscape in two colours.
+const photo = (() => {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const length = Buffer.alloc(4), crc = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    crc.writeUInt32BE(zlib.crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const head = Buffer.from([0, 0, 2, 128, 0, 0, 1, 144, 8, 2, 0, 0, 0]);
+  const rows = Buffer.concat(Array.from({ length: 400 }, (_, y) => Buffer.concat([Buffer.from([0]), Buffer.alloc(640 * 3, Buffer.from(y < 240 ? [120, 170 + (y >> 3), 215] : [96, 140, 84]))])));
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+})();
 
 function json(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -174,6 +189,14 @@ http.createServer((req, res) => {
     }
     if (req.method === 'GET' && path === '/mail') {
       return json(res, 200, mails); // what the SMTP server below kept
+    }
+    // A stand-in for the media of WhatsApp's Graph API, in its two steps (the connector gets .../graph/v21.0 as its address): what the picture is, then the picture.
+    if (req.method === 'GET' && path === '/graph/v21.0/e2e-photo') {
+      return json(res, 200, { id: 'e2e-photo', mime_type: 'image/png', file_size: photo.length, url: `http://${req.headers.host}/graph/media/e2e-photo` });
+    }
+    if (req.method === 'GET' && path === '/graph/media/e2e-photo') {
+      res.writeHead(200, { 'Content-Type': 'image/png' });
+      return res.end(photo);
     }
     // A stand-in for the window of MatOS's home screen: a page of another origin that frames ?src= (MatAi allows it when MAT_FRAME_ANCESTORS names this origin).
     if (req.method === 'GET' && path === '/frame') {

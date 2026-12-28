@@ -62,6 +62,18 @@ internal static class ContentParts
         ["text"] = $"[The file \"{Name(part)}\" could not be read: this model takes no PDF files. Say so instead of guessing what is in it.]",
     };
 
+    /// <summary>
+    /// A copy of messages for the prompt log: every data URL (a picture, a PDF) only as its type and its size. The log keeps words; the pictures of a person do not
+    /// belong into it, and one alone would fill it.
+    /// </summary>
+    public static JsonNode? WithoutData(JsonNode? node) => node switch
+    {
+        JsonObject o => new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, WithoutData(p.Value)))),
+        JsonArray a => new JsonArray(a.Select(WithoutData).ToArray()),
+        _ when Text(node) is { } text && ProviderHttp.DataUrl(text) is { } data => JsonValue.Create($"[{ProviderHttp.Cut(data.MediaType, 100)}, {(data.Data.Length * 3L / 4 / 1024) + 1} KB]"),
+        _ => node?.DeepClone(),
+    };
+
     /// <summary>The name of the file on one short line and without quotes: it goes into a sentence and a title, and must not break out of them.</summary>
     private static string Name(JsonObject part)
     {

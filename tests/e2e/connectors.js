@@ -43,7 +43,7 @@ async function waitFor(page, what, test, seconds) {
   return false;
 }
 
-module.exports = async function checkConnectors({ base, page, tag, expect, submit, idOf, confirmed, stubUrl }) {
+module.exports = async function checkConnectors({ base, page, tag, expect, submit, idOf, confirmed, stubUrl, shots }) {
   const chrome = process.env.MATAI_E2E_CHROME;
   const imap = process.env.MATAI_E2E_IMAP;
   const smtp = process.env.MATAI_E2E_SMTP;
@@ -106,12 +106,23 @@ module.exports = async function checkConnectors({ base, page, tag, expect, submi
   expect(fetched, 'web_fetch ran in the chat');
   await page.locator('#chat-composer [data-send]').waitFor({ state: 'visible', timeout: 30000 });
   expect((await page.locator('.ai-tool', { hasText: 'web_fetch' }).last().textContent()).includes('Title: Sign in'), 'and read the page as text');
+  await page.fill('.ai-composer textarea', `tool: web_fetch {"url":"${base}/img/icon-192.png"}`);
+  await page.click('[data-send]');
+  await page.locator('#chat-composer [data-send]').waitFor({ state: 'visible', timeout: 30000 });
+  expect(await page.locator('.ai-tool + .ai-files .ai-file-picture').count() === 1 && /The tool showed 1 picture/.test(await page.locator('.ai-msg--assistant').last().innerText()),
+    'a picture it fetches is a file of the chat, and the model sees it');
   if (browserId) {
     await page.fill('.ai-composer textarea', `tool: browser_open {"url":"${base}/Account/Login"}`);
     await page.click('[data-send]');
     await page.locator('#chat-composer [data-send]').waitFor({ state: 'visible', timeout: 60000 });
     const opened = await page.locator('.ai-tool', { hasText: 'browser_open' }).last().textContent();
     expect(/Title: Sign in/.test(opened) && /\[\d+\] input/.test(opened), 'browser_open opened the page in Chrome and numbered its fields');
+    await page.fill('.ai-composer textarea', 'tool: browser_screenshot {}');
+    await page.click('[data-send]');
+    await page.locator('#chat-composer [data-send]').waitFor({ state: 'visible', timeout: 60000 });
+    const taken = page.locator('.ai-tool + .ai-files .ai-file-picture[data-name^="screenshot-"]').last();
+    expect(await taken.count() === 1 && /The tool showed 1 picture/.test(await page.locator('.ai-msg--assistant').last().innerText()), 'browser_screenshot shows the page below its card and to the model');
+    if (shots) { await page.screenshot({ path: `${shots}/files-screenshot.png` }); }
     await page.fill('.ai-composer textarea', 'tool: browser_type {"ref":1,"text":"someone"}');
     await page.click('[data-send]');
     const waits = await page.locator('.ai-approval').last().waitFor({ timeout: 20000 }).then(() => true, () => false);
@@ -154,15 +165,16 @@ module.exports = async function checkConnectors({ base, page, tag, expect, submi
   await submit(page);
   const waBotId = await idOf(page, 'Automations', `${tag}-wa-bot`);
   expect(waBotId, 'the automation of the number is saved');
-  const delivery = JSON.stringify({
+  const deliveryOf = message => JSON.stringify({
     object: 'whatsapp_business_account',
     entry: [{ id: '1', changes: [{ field: 'messages', value: { metadata: { phone_number_id: '1234567' }, contacts: [{ wa_id: '4917012345678', profile: { name: 'E2E' } }],
-      messages: [{ from: '4917012345678', id: `wamid.${tag}`, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: 'Hello from the browser check' } }] } }] }],
+      messages: [{ from: '4917012345678', timestamp: String(Math.floor(Date.now() / 1000)), ...message }] } }] }],
   });
+  const sign = body => 'sha256=' + crypto.createHmac('sha256', 'e2e-secret').update(body).digest('hex');
+  const delivery = deliveryOf({ id: `wamid.${tag}`, type: 'text', text: { body: 'Hello from the browser check' } });
   const unsigned = await page.request.post(`${base}/hooks/whatsapp/${waId}`, { data: delivery, headers: { 'Content-Type': 'application/json' } });
   expect(unsigned.status() === 403, 'an unsigned delivery is refused');
-  const signature = 'sha256=' + crypto.createHmac('sha256', 'e2e-secret').update(delivery).digest('hex');
-  const signed = await page.request.post(`${base}/hooks/whatsapp/${waId}`, { data: delivery, headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': signature } });
+  const signed = await page.request.post(`${base}/hooks/whatsapp/${waId}`, { data: delivery, headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sign(delivery) } });
   expect(signed.status() === 200, 'a signed delivery is taken');
   const waRun = await waitFor(page, 'the run', async () => (await (await page.request.get(`${base}/Automations/Runs?automation=${waBotId}`)).text()).includes('A WhatsApp message'), 40);
   expect(waRun, 'the message started a run');
@@ -174,6 +186,21 @@ module.exports = async function checkConnectors({ base, page, tag, expect, submi
     const text = await page.locator('main').innerText();
     expect(done && text.includes('The WhatsApp message that started it') && text.includes('did not go out'), 'the run ended, shows the message, and says that the answer was refused by the (stub) Graph API');
     pages.push(runHref, `/Automations/Edit?id=${waBotId}`);
+
+    // A photo: WhatsApp names only its id, the run fetches it (from the stub) and shows it.
+    const pictured = deliveryOf({ id: `wamid.${tag}.photo`, type: 'image', image: { id: 'e2e-photo', mime_type: 'image/png', caption: 'Where is this?' } });
+    await page.request.post(`${base}/hooks/whatsapp/${waId}`, { data: pictured, headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sign(pictured) } });
+    let photoHref = null;
+    await waitFor(page, 'the run of the photo', async () => {
+      await page.goto(`${base}/Automations/Runs?automation=${waBotId}`);
+      photoHref = (await page.locator('a[href*="/Automations/Run?id="]').evaluateAll(all => all.map(a => a.getAttribute('href')))).find(h => h !== runHref) || null;
+      return photoHref && /Done|Failed/.test(await (await page.request.get(base + photoHref)).text());
+    }, 40);
+    if (photoHref) { await page.goto(base + photoHref); }
+    expect(photoHref && await page.locator('.ai-file-picture img').first().evaluate(i => i.complete && i.naturalWidth > 0).catch(() => false) && (await page.locator('main').innerText()).includes('It got 1 picture(s)'),
+      'the photo of a WhatsApp message comes with the run, stands on its page and reaches the model');
+    if (shots) { await page.screenshot({ path: `${shots}/files-run.png`, fullPage: true }); }
+    if (photoHref) { pages.push(photoHref); }
   }
 
   if (imap && smtp) {

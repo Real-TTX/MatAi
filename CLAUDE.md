@@ -92,7 +92,7 @@ drop the line with the next `update-matui.ps1`. The chat is in MatAi's shell lik
   `dotnet run --project src/MatAi.Web` (Development, its own `MatAi__DataPath`, `ASPNETCORE_URLS`, `MatAi__ChatGpt__Issuer=http://127.0.0.1:<p>`,
   `MatAi__ChatGpt__BackendBase=http://127.0.0.1:<p>/backend-api/codex`; `dotnet run --no-launch-profile`, else the profile's port 2310 wins), then
   `MATAI_E2E_STUB_URL=http://127.0.0.1:<p> MATAI_E2E_SSHD=off MATAI_E2E_MAIL=off node run.js <site>`. The connectors (`tests/e2e/connectors.js`: the start page, the
-  form of a connector, `web_fetch` in the chat, a WhatsApp number's webhook with a signed message that starts an automation; its answer goes to the stub, never to
+  form of a connector, `web_fetch` in the chat (also of a picture), a WhatsApp number's webhook with a signed message that starts an automation; its answer goes to the stub, never to
   Meta) add a real browser with `MATAI_E2E_CHROME=http://localhost:9333` and a real mail server with `MATAI_E2E_IMAP=host:port MATAI_E2E_SMTP=host:port` (a mail
   sent to it starts an automation whose answer goes back). On Windows `run.js` uses Playwright's headless shell, never Edge (every Edge start with a fresh
   profile counts as a failed sign-in of the Windows account).
@@ -130,7 +130,8 @@ src/MatAi.Core             domain, no web types
                              AutomationReport (the mail of a run, pure)
   Mail/                      IMailSender, SmtpMailSender (MailKit; MailServer from MATSMTP_*, the host reads them), MailAddresses (what a person enters, checked)
   Providers/                 IProviderAdapter: OpenAiAdapter (OpenAI, Mistral, Azure, compatible), AnthropicAdapter, GeminiAdapter (both translate to and from
-                             OpenAI's shape, also the streams); ProviderHttp (SSE reader, errors, data URLs), ProviderRegistry
+                             OpenAI's shape, also the streams); ContentParts (the pictures and PDFs of a message, read once for all of them; their data never gets into the
+                             prompt log), ProviderHttp (SSE reader, errors, data URLs), ProviderRegistry
   Providers/ChatGpt/         a ChatGPT account (taken over from MatCMS Cloud): ChatGptAccount (the device sign-in, the tokens, renewal, models; pure but for HTTP and its
                              store), ChatGptAccounts (one login state and lock per profile; the tokens in Profile.AccountProtected, encrypted, in a scope of their own),
                              ChatGptAdapter (chat completions to the Responses API of the Codex backend and back, also tools and streams; the plan's limit),

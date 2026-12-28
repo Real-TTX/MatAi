@@ -272,7 +272,7 @@ async function layoutOk(page, label) {
 
   const chatPage = await checkChat({ base, page, browser, cookies, tag, expect, layoutOk, stubUrl, shots: process.env.MATAI_E2E_SHOTS, chatModelId, expectedErrors });
   const filesPage = await checkFiles({ base, page, browser, cookies, tag, expect, layoutOk, idOf, submit, shots: process.env.MATAI_E2E_SHOTS, expectedErrors });
-  const connectorPages = await checkConnectors({ base, page, tag, expect, submit, idOf, confirmed, stubUrl });
+  const connectorPages = await checkConnectors({ base, page, tag, expect, submit, idOf, confirmed, stubUrl, shots: process.env.MATAI_E2E_SHOTS });
 
   const agentPages = [];
   if (sshd !== 'off') {

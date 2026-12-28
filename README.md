@@ -59,10 +59,12 @@ gives every app its own relay user.
 - **Limits on three levels** – the client, the virtual model, and the client with that model: requests per minute, tokens per month, the most output tokens.
   Every one that applies is checked, **the tightest wins**, and the answer is OpenAI's own `429` (`rate_limit_exceeded` with `Retry-After`, or `insufficient_quota`)
 - Translated **server-side**: an app always speaks OpenAI; Anthropic gets its Messages API (system, image blocks, `tool_use` / `tool_result`), Gemini its
-  `generateContent` (system instruction, `inlineData`, function calls), and the answers and their streams come back as OpenAI's
+  `generateContent` (system instruction, `inlineData`, function calls), and the answers and their streams come back as OpenAI's. **PDFs** too (OpenAI's `file`
+  part): each of them gets its own shape, a server that takes none (Mistral, Ollama, compatible ones) reads that there was one
 - **Usage** of every request (tokens in and out, the virtual and the real model, the time, a **cost estimate** from a price table you edit), as tables with bars
   **per client, per virtual model and per day**; never the content
-- **Prompt logging** is **off** by default; switched on per client it keeps prompt and answer for the days of the settings
+- **Prompt logging** is **off** by default; switched on per client it keeps prompt and answer for the days of the settings (of a picture
+  or a PDF only the type and size)
 
 **The chat**
 - **The start page** (`/`), like ChatGPT or Claude: the conversations at the side, the composer at the bottom; administrators reach the overview (`/Overview`)
@@ -70,8 +72,8 @@ gives every app its own relay user.
 - Conversations per person, with history: rename, delete, **stop**, **answer again**, **copy**
 - The answer **streams** in and is shown as **Markdown that cannot inject HTML** (the text becomes elements, never markup)
 - The person picks one of the virtual models **their role may use** (everyone, administrators, nobody)
-- **Files** in a question: pictures for a model that reads them (without the place a phone writes into them), PDFs, Word, Excel, PowerPoint, OpenDocument, mails and
-  texts for every model; an **agent** reads them, looks at them and makes new ones to download
+- **Files** in a question (attached, dropped or pasted; up to ten of 25 MB): photos for a model that sees (without the place a phone writes into them), PDFs, Word,
+  Excel, PowerPoint, OpenDocument, mails and texts for every model. Pictures stand in the chat as thumbnails and open large, everything else is a card to download
 
 **Agents and the vault**
 - **Connectors** (*Agents, Connectors*), each with its own fields and a **Test** button:
@@ -92,6 +94,9 @@ gives every app its own relay user.
 - **Tools that run in MatAi**: `ssh_exec` (a command on a granted server), `ssh_read_file` (over SFTP, never through a shell), `http_request` (below the token's
   address; the token only in its header, no redirects), and the **tools of an MCP server** – so MatOS's MCP endpoint (apps, backups, updates) is a tool source
   with a personal access token in the vault. A **timeout** and an **output cap** per agent
+- **Files for agents**: `file_list`, `file_read`, `file_view` and `file_create` – an agent reads what is attached, looks at pictures and **makes files to
+  download** (texts, tables as CSV, HTML, code), only in its own conversation; attachments of mails and WhatsApp messages, files from the web and screenshots
+  come in through the connectors and go out with a mail or a WhatsApp message. One checkbox per agent switches it off
 - **Confirm before a change**: a read runs (a file, an HTTP GET, an MCP tool that says it only reads, a mail, a page); a command runs without asking only when it
   is on the agent's **list of allowed commands** (`uptime`, `docker ps*`, `systemctl status *`), one that changes something only when the list names it exactly, a
   pipe or chain only when every part is listed and none changes something; a redirection or substitution, a `DELETE`, a destructive MCP tool **always wait**.
@@ -382,6 +387,7 @@ password.
 │                         prices, conversations, assistants, transcripts, credentials (secrets encrypted), agents and their grants, the tool log,
 │                         automations (webhook tokens hashed) and their runs, activity
 ├─ config/system.json     JSON: the settings
+├─ files/                 the files of the chat under random names, with their text and their small pictures; gone with their conversation
 └─ dataprotection-keys/   the keys of Data Protection: cookies, the provider keys of the profiles, the secrets of the vault, TOTP secrets
 ```
 

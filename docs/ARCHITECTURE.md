@@ -116,6 +116,12 @@ OpenAI's request shape is the lingua franca inside MatAi:
 - **Gemini**: `systemInstruction`, roles `user`/`model`, `inlineData` (data URLs only), `functionCall` / `functionResponse` (the name found by the id of the call),
   the parameter schema cleaned of what Gemini does not know; `streamGenerateContent?alt=sse`; `batchEmbedContents`. The key goes in `x-goog-api-key`.
 
+**A PDF** in a message is OpenAI's `file` part (`{"type":"file","file":{"filename","file_data":"data:application/pdf;base64,…"}}`, read once in `ContentParts`). OpenAI
+and Azure get it as it is, Anthropic a base64 `document` block, Gemini `inlineData`, a ChatGPT account `input_file`; Mistral, Ollama and compatible servers get a
+sentence in its place (the request itself stays whole, so the next route may still read it). Any other type is a 400 in words; a `file_id` works only at OpenAI and
+Azure. Whether the Codex backend and older Azure api-versions take the part is not documented: a refusal there is the provider's 400. The prompt log keeps of a
+picture or a PDF only its type and size (`ContentParts.WithoutData`).
+
 The HTTP client has no timeout of its own; the gateway cancels each attempt after the setting *Wait per provider* (opening a stream counts, reading it does not).
 
 ## A ChatGPT account
@@ -143,7 +149,7 @@ OpenAI's chat completions with tools and streams (MatCMS only sends text), a wor
 - **The calls** (`ChatGptAdapter`): the Responses API of `chatgpt.com/backend-api/codex/responses` with `Authorization`, `ChatGPT-Account-ID`,
   `originator: matai`, MatAi's own `User-Agent` (OpenAI's edge answers 530 to a library's default) and `OpenAI-Beta: responses=experimental`. The backend
   insists on `stream: true` and `store: false` and takes no sampling or length parameters (they are dropped). System and developer messages become
-  `instructions` (a neutral one when there are none; only instructions become the task), the rest `input` items: `input_text` and `input_image`,
+  `instructions` (a neutral one when there are none; only instructions become the task), the rest `input` items: `input_text`, `input_image` and `input_file`,
   `output_text`, `function_call` and `function_call_output`; tools become function tools, `tool_choice`, `response_format` → `text.format`,
   `reasoning_effort` → `reasoning.effort`. JSON mode (`json_object`) is refused unless a message of the `input` says "json", and apps say it in the system
   message, which is not in the `input` here: when no message of the person says it, a short developer message in front does. The event stream comes back as OpenAI's chunks (text, tool calls with their arguments in pieces or whole, the finish
@@ -201,8 +207,8 @@ Claude. Its icon on MatOS's home screen (`img/chat.svg`, see "The platform contr
   person going up stops that (a growing answer never does), and "Jump to latest" then appears. A view that gets smaller (a growing composer, the keyboard of a
   phone) keeps the end in view. A live region says how an answer ended: complete, stopped or the error; for an agent also that a step waits for approval.
 - **The composer** is always at the bottom: it grows with the text, Enter sends and Shift+Enter is a new line (on a touch screen Enter is a new line and the button
-  sends), Stop while it answers, the model and (for a new chat) the assistant (a plain chat or one of the person's agents) as compact pickers, images for a model that
-  reads them (attach, paste or drop), and starters in an empty chat.
+  sends), Stop while it answers, the model and (for a new chat) the assistant (a plain chat or one of the person's agents) as compact pickers, files
+  (attach, paste or drop; "Files" below), and starters in an empty chat.
 - **Messages**: copy on each, Answer again on the last answer, Edit on the last question (`/chat/api/edit`: the question and everything after it are replaced, its files
   stay; not with an agent, whose tools may have changed things; the screen changes only once the server took the change, a refusal leaves the field open with
   the reason), code blocks with their language and a copy button, an agent's tool calls as cards that fold.
