@@ -77,13 +77,13 @@ gives every app its own relay user.
 - **Connectors** (*Agents, Connectors*), each with its own fields and a **Test** button:
   - a **mailbox** (IMAP to read, SMTP to send) with presets for **Gmail**, iCloud, GMX, WEB.DE, Telekom, IONOS, Posteo, mailbox.org or any server; Gmail and
     iCloud with an **app password**; optionally **read only**. Tools: `mail_folders`, `mail_list`, `mail_read` (nothing is marked as read), `mail_send`
-    (also as a reply in the thread), `mail_move`
-  - **WhatsApp** through Meta's official **Cloud API** (a business number, a system user's token, the app secret): `whatsapp_send`; its **webhook**
+    (also as a reply in the thread, with files), `mail_move`, `mail_attachment` (brings attachments into the conversation)
+  - **WhatsApp** through Meta's official **Cloud API** (a business number, a system user's token, the app secret): `whatsapp_send`, `whatsapp_send_file`; its **webhook**
     (`/hooks/whatsapp/{id}`, Meta's check and **signed** deliveries) brings the messages to the number
-  - the **web**: `web_fetch` reads a page as text (headings, lists, numbered links), `web_search` searches through your **SearXNG**; public sites only unless
+  - the **web**: `web_fetch` reads a page as text (headings, lists, numbered links) and takes a PDF, a picture or an office document as a file, `web_search` searches through your **SearXNG**; public sites only unless
     the connector allows the local network, a list of allowed and of blocked sites (checked again for every redirect and at the connection itself)
   - a **headless Chrome** (`http://chrome:9222` or browserless): `browser_open` and `browser_read` see a page as a person does (JavaScript included) with its
-    links, buttons and fields numbered, `browser_click` and `browser_type` use them; one page per conversation, the same rules where it may go
+    links, buttons and fields numbered, `browser_click` and `browser_type` use them, `browser_screenshot` takes a picture; one page per conversation, the same rules where it may go
 - **Credentials**: an **SSH key** (MatAi makes an **ed25519** pair and shows the public key for `authorized_keys`, or you paste one), an
   **SSH password**, an **API token** for one base address (its header and scheme), an **MCP server** (Streamable HTTP, an optional bearer token). The secret is
   **encrypted** (Data Protection) and **never shown again**; the first host key a server shows is **pinned**, a server that shows another is refused
@@ -103,7 +103,7 @@ gives every app its own relay user.
   (`POST /hooks/automations/{id}` with its own token; the body is the run's input – another app's message, a monitor's alert) or by hand. A mail or message
   automation takes only the **senders of its list** (`*@example.com`, `4917*`) and, if you like, only messages with certain words; it can **answer the sender**
   with the agent's last answer (a reply mail in the thread, a WhatsApp message; never a mailing list) and keep **one conversation per sender**, so the agent
-  remembers. Messages wait in line while a run goes on, none is lost, the same one never runs twice. One run at a time, a **token budget** per run; a call that
+  remembers. The **attachments** of the mail, or the picture or document of the message, come with the run. Messages wait in line while a run goes on, none is lost, the same one never runs twice. One run at a time, a **token budget** per run; a call that
   needs an approval **stops the run** until an administrator approves or denies it on the run's page (a badge in the menu); nothing retries by itself. Every run
   has its report and its steps. A template: the **weekly security audit** of every server the agent has an SSH key for (updates, open ports, SSH settings,
   failed logins, sudo, set-uid files, disk, containers, firewall), with the read-only commands it needs for the agent's list. The **report by mail** through

@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using MatAi.Core.Agents;
 using MatAi.Core.Connectors.Web;
 using MatAi.Core.Entities;
+using MatAi.Core.Files;
 using static MatAi.Core.Connectors.ConnectorTools;
 
 namespace MatAi.Core.Connectors.Browser;
@@ -9,6 +10,7 @@ namespace MatAi.Core.Connectors.Browser;
 /// <summary>
 /// A headless Chrome the agent uses like a person: <c>browser_open</c> and <c>browser_read</c> read a page (also one that needs JavaScript) with its text and the
 /// numbered things on it; <c>browser_click</c> and <c>browser_type</c> act on the page and wait for a person unless the agent's list allows them. The page stays
+/// <c>browser_screenshot</c> takes a picture of it. The page stays
 /// open for the conversation (ten minutes after its last step). Where the browser may go is the connector's, as for the web tools.
 /// </summary>
 public sealed class BrowserConnector : IConnector
@@ -17,6 +19,7 @@ public sealed class BrowserConnector : IConnector
     public const string ReadPage = "browser_read";
     public const string Click = "browser_click";
     public const string Type = "browser_type";
+    public const string Screenshot = "browser_screenshot";
     private const string Arg = "browser";
 
     private readonly IBrowserDriver _driver;
@@ -29,7 +32,7 @@ public sealed class BrowserConnector : IConnector
 
     public string Summary => "Browser: a headless Chrome to open, read and use pages (also with JavaScript)";
 
-    public IReadOnlyList<string> Tools { get; } = [Open, ReadPage, Click, Type];
+    public IReadOnlyList<string> Tools { get; } = [Open, ReadPage, Screenshot, Click, Type];
 
     public IReadOnlyList<ConnectorField> Fields { get; } =
     [
@@ -82,6 +85,8 @@ public sealed class BrowserConnector : IConnector
         yield return Make(Open, $"Open a page in a real browser (it runs JavaScript) and get its visible text and the numbered links, buttons and fields on it. Browsers: {browsers}. The page stays open for the next steps.",
             new JsonObject { [Arg] = which.DeepClone(), ["url"] = String("The full address, https://…") }, "url");
         yield return Make(ReadPage, "Read the open page again as it is now (after a click, or when it loaded more).", new JsonObject { [Arg] = which.DeepClone() });
+        yield return Make(Screenshot, "Take a picture of the open page as it looks now; it becomes a file of this conversation.",
+            new JsonObject { [Arg] = which.DeepClone(), ["full_page"] = Boolean($"The whole page (at most {CdpBrowserDriver.MaxShotHeight:N0} pixels high), not only the part in the window.") }) with { NeedsFiles = true };
         yield return Make(Click, "Click a link, button or other element of the open page by its ref number; then you get the page as it is after the click. Waits for a person unless allowed.",
             new JsonObject { [Arg] = which.DeepClone(), ["ref"] = Integer("The number in [ ] from the last view of the page.") }, "ref");
         yield return Make(Type, "Type text into a field of the open page by its ref number (what is in it is replaced), and press Enter if submit is true. Waits for a person unless allowed.",
@@ -114,6 +119,8 @@ public sealed class BrowserConnector : IConnector
                 return new ConnectorPlan(ToolRules.Connector(agent, tool, ToolEffect.Read, url!.ToString()), Cut(url.ToString(), 8000), url.ToString());
             case ReadPage:
                 return new ConnectorPlan(ToolRules.Connector(agent, tool, ToolEffect.Read), "the open page", target);
+            case Screenshot:
+                return new ConnectorPlan(ToolRules.Connector(agent, tool, ToolEffect.Read), Bool(args, "full_page") ? "the whole open page" : "the open page", target);
         }
 
         if (Int(args, "ref") is not { } reference || reference < 1)
@@ -137,6 +144,11 @@ public sealed class BrowserConnector : IConnector
         var target = TargetFor(credential);
         try
         {
+            if (tool == Screenshot)
+            {
+                return await ScreenshotAsync(await _driver.ScreenshotAsync(key, target, Bool(args, "full_page"), context.Timeout, ct), context, ct);
+            }
+
             var view = tool switch
             {
                 Open => await _driver.OpenAsync(key, target, new Uri(Text(args, "url").Trim()), context.Timeout, ct),
@@ -160,6 +172,18 @@ public sealed class BrowserConnector : IConnector
         {
             return ToolOutcome.Failed("The browser: " + ex.Message);
         }
+    }
+
+    private static async Task<ToolOutcome> ScreenshotAsync(BrowserShot shot, ToolContext context, CancellationToken ct)
+    {
+        var site = Uri.TryCreate(shot.Url, UriKind.Absolute, out var url) && url.Host.Length > 0 ? url.Host : "page";
+        var (file, error) = await context.Files.SaveAsync($"screenshot-{site}.png", shot.Png, ChatFileSource.Browser, "image/png", ct);
+        return file is null
+            ? ToolOutcome.Failed("The picture could not be kept. " + error)
+            : new ToolOutcome(ToolRunStatus.Done, $"Title: {shot.Title}\nAddress: {shot.Url}\n{(shot.Cut ? "The page is longer; only its top is in the picture. " : string.Empty)}{ConnectorFiles.Seen(file, context.Vision)}")
+            {
+                Files = [file.Id],
+            };
     }
 
     public async Task<ConnectorTest> TestAsync(UnlockedCredential credential, CancellationToken ct)

@@ -804,6 +804,9 @@ namespace MatAi.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("Attachments")
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("AutomationId")
                         .HasColumnType("INTEGER");
 

@@ -60,7 +60,9 @@ drop the line with the next `update-matui.ps1`. The chat is in MatAi's shell lik
   local network, `HtmlText`, the browser's view, WhatsApp's signature, messages and numbers, `ConnectorEventRules` (senders, words, the input), a mail's
   auto-reply and list flags), `ConnectorTests` (the site: a mailbox made on its page, secrets never shown, the Test button; an agent with mail, web, browser and
   WhatsApp tools, reads run, sends wait; a signed WhatsApp delivery starts an automation that answers, one conversation per sender; a new mail starts it once,
-  an auto-reply never, no answer to a list; a failing mailbox says why). Mailboxes, Meta, the web and the browser are `FakeMailbox`, `FakeWhatsApp`, `FakeWeb`,
+  an auto-reply never, no answer to a list; a failing mailbox says why), `ConnectorFileRulesTests` (pure, the real web reader and WhatsApp client on a stand-in of the
+  network: the attachments of a mail, a mail with files, the approvals that name files, where WhatsApp's token may go, a page or a file by its bytes), `ConnectorFileTests`
+  (the site: an attachment brought in and sent on, a file of the web, a screenshot, an agent without files, the attachments of a run). Mailboxes, Meta, the web and the browser are `FakeMailbox`, `FakeWhatsApp`, `FakeWeb`,
   `FakeBrowser` (`FakeConnectors.cs`, put in by `AiFactory`); `FakeProvider`'s agent calls any offered tool with `tool: <name> <json>`. **The real clients**
   against real counterparts: `dotnet run tests/real/connectors.cs -- --chrome http://localhost:9333 --imap host:port --smtp host:port` (its own page server and a
   stand-in of the Graph API; a headless Chrome such as Playwright's `chrome-headless-shell --remote-debugging-port=9333 --user-data-dir=<tmp>`; a GreenMail with
@@ -118,11 +120,11 @@ src/MatAi.Core             domain, no web types
   Files/                     ChatFileService (the store: bytes under a random name in <data>/files, their text and pictures beside them, attach, delete, cleanup, the caps),
                              FileTypes (the type by content, names; pure), FileText (PDF, Office, OpenDocument, mail, HTML, text; caps, never throws), ImageVariants (SkiaSharp:
                              the picture for a model and the thumbnail, upright, without EXIF), ToolFiles (IToolFiles: what a tool may do with the files of its conversation)
-  Connectors/                IConnector (fields, tools, plan, run, test), ConnectorSettings, ConnectorRegistry, ConnectorTools; Mail/ (MailConnector + presets,
+  Connectors/                IConnector (fields, tools, plan, run, test), ConnectorSettings, ConnectorRegistry, ConnectorTools, ConnectorFiles (choose, bring in once, the words); Mail/ (MailConnector + presets,
                              MailboxClient: MailKit IMAP/SMTP, the cursor), WhatsApp/ (WhatsAppConnector, WhatsAppClient: the Graph API, WhatsAppWebhook: signature and
                              messages, WhatsAppNumbers), Web/ (WebConnector, WebReader, WebGuard + SafeWebHandler: the local network, HtmlText: HTML to text),
-                             Browser/ (BrowserConnector, CdpBrowserDriver: PuppeteerSharp, a page per conversation, the guard of every navigation),
-                             Events/ (ConnectorEventService: the inbox, the mail look, the dispatcher; ConnectorReplier; ConnectorWorker; ConnectorEventRules, pure)
+                             Browser/ (BrowserConnector, CdpBrowserDriver: PuppeteerSharp, a page per conversation, the guard of every navigation and of what a page embeds, screenshots),
+                             Events/ (ConnectorEventService: the inbox, the mail look, the dispatcher; ConnectorAttachments: what was attached comes with the run; ConnectorReplier; ConnectorWorker; ConnectorEventRules, pure)
   Automations/               AutomationService (settings, start, the run on the agent runner, decide, stop, the schedule's tick, recover), AutomationSchedule (pure),
                              AutomationQueue + AutomationWorker (one run at a time, the tick every 30 s), AutomationTemplates (the weekly security audit, its commands),
                              AutomationReport (the mail of a run, pure)

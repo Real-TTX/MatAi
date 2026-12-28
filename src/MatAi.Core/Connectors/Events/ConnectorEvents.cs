@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using MatAi.Core.Agents;
 using MatAi.Core.Automations;
@@ -121,6 +122,9 @@ public sealed class ConnectorEventService
     /// <summary>The most mails taken from a mailbox in one look.</summary>
     public const int MailBatch = 10;
 
+    /// <summary>The most attachments an event names (a run takes ten of them and says what it left out).</summary>
+    private const int MaxAttachments = 50;
+
     // One look at the mailboxes and one dispatch at a time in the whole process (the worker, and a test or a page that asks for one).
     private static readonly SemaphoreSlim PollLock = new(1, 1);
     private static readonly SemaphoreSlim DispatchLock = new(1, 1);
@@ -166,6 +170,7 @@ public sealed class ConnectorEventService
                     Sender = Cut(WhatsAppNumbers.Digits(message.From), 320),
                     SenderName = message.Name is null ? null : Cut(message.Name, 200),
                     Text = Cut(message.Text, AutomationService.MaxInput - 400),
+                    Attachments = Attachments(message.Media is { } m ? [new EventAttachment(m.Id, m.Type, Cut(m.FileName ?? string.Empty, 200), Cut(m.MediaType, 200))] : []),
                     ReceivedUtc = message.SentUtc,
                 }, old ? "The message was older than a day when it arrived." : null, ct);
             }
@@ -237,6 +242,8 @@ public sealed class ConnectorEventService
                         Subject = Cut(mail.Subject, 500),
                         Text = Cut(mail.Text, AutomationService.MaxInput - 600),
                         Reference = Cut($"{mail.Folder}:{mail.Uid}", 300),
+                        Attachments = Attachments(mail.Attachments.Where(a => !a.IsDecoration)
+                            .Take(MaxAttachments).Select(a => new EventAttachment(a.Number.ToString(CultureInfo.InvariantCulture), "mail", a.Name, Cut(a.MediaType, 200), a.Size))),
                         ReceivedUtc = mail.Date == DateTimeOffset.MinValue ? nowUtc : mail.Date.UtcDateTime,
                         NoReply = mail.Bulk,
                     }, null, ct);
@@ -340,6 +347,9 @@ public sealed class ConnectorEventService
 
         return skip is null ? 1 : 0;
     }
+
+    private static string? Attachments(IEnumerable<EventAttachment> attachments)
+        => attachments.ToList() is { Count: > 0 } list ? JsonSerializer.Serialize(list) : null;
 
     private static string Cut(string text, int max) => text.Length <= max ? text : text[..max];
 }

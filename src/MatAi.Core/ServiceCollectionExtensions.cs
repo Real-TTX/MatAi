@@ -79,7 +79,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ConnectorRegistry>();
         services.AddSingleton<ConnectorSignal>();
         services.AddScoped<IConnectorReplier, ConnectorReplier>();
-        services.TryAddScoped<IAutomationAttachments, NoAutomationAttachments>();
+        services.TryAddScoped<IAutomationAttachments, ConnectorAttachments>();
         services.AddScoped<ConnectorEventService>();
         services.AddHostedService<ConnectorWorker>();
 
