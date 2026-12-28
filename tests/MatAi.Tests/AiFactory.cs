@@ -72,6 +72,7 @@ public class AiFactory : WebApplicationFactory<Program>
         System.Environment.SetEnvironmentVariable("MatAi__RateLimits__SignIn", "100000");
         System.Environment.SetEnvironmentVariable("MatAi__RateLimits__Api", "100000");
         System.Environment.SetEnvironmentVariable("MatAi__RateLimits__Public", "100000");
+        System.Environment.SetEnvironmentVariable("MatAi__RateLimits__Upload", "100000");
         return base.CreateHost(builder);
     }
 

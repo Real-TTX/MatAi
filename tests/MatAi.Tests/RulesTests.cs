@@ -79,7 +79,7 @@ public sealed class RulesTests
             ],
         };
 
-        var request = ConversationService.RequestOf(conversation, "vision");
+        var request = ConversationContext.Compose(ConversationContext.Recent(conversation), new Dictionary<long, List<System.Text.Json.Nodes.JsonObject>>(), "vision", vision: true);
 
         Assert.Equal("vision", (string?)request["model"]);
         var messages = request["messages"]!.AsArray();
