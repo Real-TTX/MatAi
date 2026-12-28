@@ -6,8 +6,8 @@ using System.Text.Json.Nodes;
 namespace MatAi.Core.Providers;
 
 /// <summary>
-/// Anthropic's Messages API, translated to and from OpenAI's chat completions: the system messages become <c>system</c>, images become image blocks, tools and
-/// tool calls become <c>tool_use</c> and <c>tool_result</c> blocks; the answer and its stream come back as OpenAI's. Anthropic has no embeddings.
+/// Anthropic's Messages API, translated to and from OpenAI's chat completions: the system messages become <c>system</c>, images become image blocks, PDFs document blocks,
+/// tools and tool calls become <c>tool_use</c> and <c>tool_result</c> blocks; the answer and its stream come back as OpenAI's. Anthropic has no embeddings.
 /// </summary>
 public sealed class AnthropicAdapter : IProviderAdapter
 {
@@ -262,14 +262,24 @@ public sealed class AnthropicAdapter : IProviderAdapter
             {
                 switch ((string?)part["type"])
                 {
-                    case "text":
-                        blocks.Add(new JsonObject { ["type"] = "text", ["text"] = (string?)part["text"] ?? string.Empty });
+                    // The Messages API refuses a blank text block (a picture sent without a word).
+                    case "text" when !string.IsNullOrWhiteSpace((string?)part["text"]):
+                        blocks.Add(new JsonObject { ["type"] = "text", ["text"] = (string?)part["text"] });
                         break;
                     case "image_url":
-                        var url = (string?)part["image_url"]?["url"] ?? (string?)part["image_url"];
+                        var url = ContentParts.ImageUrl(part);
                         blocks.Add(ProviderHttp.DataUrl(url) is { } data
                             ? new JsonObject { ["type"] = "image", ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = data.MediaType, ["data"] = data.Data } }
                             : new JsonObject { ["type"] = "image", ["source"] = new JsonObject { ["type"] = "url", ["url"] = url } });
+                        break;
+                    case "file":
+                        var pdf = ContentParts.Pdf(part);
+                        blocks.Add(new JsonObject
+                        {
+                            ["type"] = "document",
+                            ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = PdfPart.MediaType, ["data"] = pdf.Data },
+                            ["title"] = pdf.Name,
+                        });
                         break;
                 }
             }

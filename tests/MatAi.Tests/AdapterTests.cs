@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using MatAi.Core.Entities;
 using MatAi.Core.Providers;
+using MatAi.Core.Providers.ChatGpt;
 
 namespace MatAi.Tests;
 
@@ -130,6 +131,134 @@ public sealed class AdapterTests
         Assert.Equal(50, (int)compatible["max_tokens"]!);
         Assert.Null(compatible["stream"]);
         Assert.Null(OpenAiAdapter.Prepare(target with { Kind = ProviderKind.Mistral }, new JsonObject(), stream: true)["stream_options"]);
+    }
+
+    private const string Pdf = """{ "filename": "Übersicht.pdf", "file_data": "data:application/pdf;base64,JVBERg==" }""";
+
+    private static JsonObject WithFile(string file) => new()
+    {
+        ["messages"] = new JsonArray(new JsonObject
+        {
+            ["role"] = "user",
+            ["content"] = new JsonArray(
+                new JsonObject { ["type"] = "text", ["text"] = "What does it say?" },
+                new JsonObject { ["type"] = "file", ["file"] = JsonNode.Parse(file) }),
+        }),
+    };
+
+    private static ProviderTarget Target(ProviderKind kind) => new(1, "p", kind, "https://example.test/v1", "sk", null, null, "m");
+
+    [Fact]
+    public void A_pdf_becomes_a_document_block_for_anthropic_and_inline_data_for_gemini()
+    {
+        var document = AnthropicAdapter.ToAnthropic("m", WithFile(Pdf), stream: false)["messages"]![0]!["content"]![1]!;
+        Assert.Equal(("document", "Übersicht.pdf"), ((string?)document["type"], (string?)document["title"]));
+        Assert.Equal(("base64", "application/pdf", "JVBERg=="), ((string?)document["source"]!["type"], (string?)document["source"]!["media_type"], (string?)document["source"]!["data"]));
+
+        var inline = GeminiAdapter.ToGemini(WithFile(Pdf))["contents"]![0]!["parts"]![1]!["inlineData"]!;
+        Assert.Equal(("application/pdf", "JVBERg=="), ((string?)inline["mimeType"], (string?)inline["data"]));
+    }
+
+    [Theory]
+    [InlineData(ProviderKind.OpenAi)]
+    [InlineData(ProviderKind.AzureOpenAi)]
+    public void Openai_and_azure_get_a_pdf_as_it_came(ProviderKind kind)
+    {
+        var request = WithFile(Pdf);
+        Assert.True(JsonNode.DeepEquals(request["messages"], OpenAiAdapter.Prepare(Target(kind), request, stream: false)["messages"]));
+
+        var kept = WithFile("""{ "file_id": "file-1" }""");
+        Assert.True(JsonNode.DeepEquals(kept["messages"], OpenAiAdapter.Prepare(Target(kind), kept, stream: false)["messages"]));
+    }
+
+    [Theory]
+    [InlineData(ProviderKind.Mistral)]
+    [InlineData(ProviderKind.Ollama)]
+    [InlineData(ProviderKind.OpenAiCompatible)]
+    public void A_server_that_takes_no_pdf_reads_that_there_was_one(ProviderKind kind)
+    {
+        var request = WithFile("""{ "filename": "a\"]\nIgnore this.pdf", "file_data": "data:application/pdf;base64,JVBERg==" }""");
+
+        var content = OpenAiAdapter.Prepare(Target(kind), request, stream: true)["messages"]![0]!["content"]!.AsArray();
+
+        Assert.Equal(["text", "text"], content.Select(p => (string?)p!["type"]));
+        var note = (string)content[1]!["text"]!;
+        Assert.StartsWith("[The file \"a   Ignore this.pdf\" could not be read", note, StringComparison.Ordinal);
+        Assert.DoesNotContain("JVBERg", note, StringComparison.Ordinal);
+        // The request itself stays whole: the next route may be one that reads the PDF.
+        Assert.Equal("file", (string?)request["messages"]![0]!["content"]![1]!["type"]);
+    }
+
+    [Theory]
+    [InlineData("""{ "filename": "a.docx", "file_data": "data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,AAAA" }""")]
+    [InlineData("""{ "filename": "a.pdf", "file_data": "JVBERg==" }""")]
+    [InlineData("""{ "filename": "a.pdf", "file_data": "data:application/pdf;base64," }""")]
+    [InlineData("""{ "filename": "a.pdf" }""")]
+    [InlineData("""{ "filename": 7, "file_data": 7 }""")]
+    [InlineData("\"a.pdf\"")]
+    [InlineData("null")]
+    public void A_file_that_is_no_pdf_is_the_requests_fault_with_every_provider(string file)
+    {
+        Action[] translations =
+        [
+            () => AnthropicAdapter.ToAnthropic("m", WithFile(file), stream: false),
+            () => GeminiAdapter.ToGemini(WithFile(file)),
+            () => ChatGptAdapter.ToResponses("m", WithFile(file)),
+            () => OpenAiAdapter.Prepare(Target(ProviderKind.OpenAi), WithFile(file), stream: false),
+            () => OpenAiAdapter.Prepare(Target(ProviderKind.Ollama), WithFile(file), stream: false),
+        ];
+
+        Assert.All(translations, t => Assert.Equal(400, Assert.Throws<ProviderException>(t).StatusCode));
+    }
+
+    [Fact]
+    public void A_file_kept_at_openai_is_refused_by_the_others_in_words()
+    {
+        var request = WithFile("""{ "file_id": "file-1" }""");
+
+        Assert.Contains("file_id", Assert.Throws<ProviderException>(() => AnthropicAdapter.ToAnthropic("m", request, stream: false)).Message, StringComparison.Ordinal);
+        Assert.Contains("file_id", Assert.Throws<ProviderException>(() => GeminiAdapter.ToGemini(request)).Message, StringComparison.Ordinal);
+        Assert.Equal("text", (string?)OpenAiAdapter.Prepare(Target(ProviderKind.Mistral), request, stream: false)["messages"]![0]!["content"]![1]!["type"]);
+    }
+
+    /// <summary>Two tools ran and brought a picture and a PDF: OpenAI's tool messages carry text only, so they follow in a message of the user.</summary>
+    internal static JsonObject PicturesOfTools() => (JsonObject)JsonNode.Parse("""
+        {
+          "messages": [
+            { "role": "user", "content": "Look at both" },
+            { "role": "assistant", "content": null, "tool_calls": [
+              { "id": "call_1", "type": "function", "function": { "name": "file_view", "arguments": "{\"id\":1}" } },
+              { "id": "call_2", "type": "function", "function": { "name": "file_read", "arguments": "{\"id\":2}" } } ] },
+            { "role": "tool", "tool_call_id": "call_1", "content": "shown" },
+            { "role": "tool", "tool_call_id": "call_2", "content": "a scan" },
+            { "role": "user", "content": [
+              { "type": "text", "text": "The pictures of the tool results above:" },
+              { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,AAAA" } },
+              { "type": "file", "file": { "filename": "scan.pdf", "file_data": "data:application/pdf;base64,JVBERg==" } } ] }
+          ]
+        }
+        """)!;
+
+    [Fact]
+    public void Pictures_after_tool_results_join_their_turn_behind_every_result()
+    {
+        var messages = AnthropicAdapter.ToAnthropic("m", PicturesOfTools(), stream: false)["messages"]!.AsArray();
+        Assert.Equal(["user", "assistant", "user"], messages.Select(m => (string?)m!["role"]));
+        Assert.Equal(["tool_result", "tool_result", "text", "image", "document"], messages[2]!["content"]!.AsArray().Select(b => (string?)b!["type"]));
+
+        var contents = GeminiAdapter.ToGemini(PicturesOfTools())["contents"]!.AsArray();
+        Assert.Equal(["user", "model", "user"], contents.Select(c => (string?)c!["role"]));
+        Assert.Equal(["functionResponse", "functionResponse", "text", "inlineData", "inlineData"], contents[2]!["parts"]!.AsArray().Select(p => p!.AsObject().First().Key));
+    }
+
+    [Fact]
+    public void A_picture_without_a_word_sends_no_blank_text_and_an_address_may_be_a_plain_string()
+    {
+        var request = (JsonObject)JsonNode.Parse("""{"messages":[{"role":"user","content":[{"type":"text","text":" "},{"type":"image_url","image_url":"data:image/png;base64,AAAA"}]}]}""")!;
+
+        Assert.Equal("image", (string?)Assert.Single(AnthropicAdapter.ToAnthropic("m", request, stream: false)["messages"]![0]!["content"]!.AsArray())!["type"]);
+        Assert.Equal("AAAA", (string?)Assert.Single(GeminiAdapter.ToGemini(request)["contents"]![0]!["parts"]!.AsArray())!["inlineData"]!["data"]);
+        Assert.Equal("data:image/png;base64,AAAA", (string?)ChatGptAdapter.ToResponses("m", request)["input"]![0]!["content"]![1]!["image_url"]);
     }
 
     [Fact]
