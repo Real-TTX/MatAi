@@ -1,20 +1,38 @@
 @model IReadOnlyList<MatAi.Core.Entities.ChatFile>?
 @using MatAi.Core.Entities
-@using MatAi.Core.Files
-@* The files of a message: pictures as thumbnails, the others as links to their download. *@
+@* The files of a message or of a tool call: first the pictures as thumbnails (a click shows them large), then the others as cards that download. js/matai.js draws
+   the same markup for a turn (drawFileCards; keep both alike). *@
 @if (Model is { Count: > 0 })
 {
-    <div class="ai-msg__images" data-files>
-        @foreach (var f in Model)
+    var pictures = Model.Where(f => f.Kind == ChatFileKind.Image).ToList();
+    var others = Model.Where(f => f.Kind != ChatFileKind.Image).ToList();
+    <div class="ai-files" data-files>
+        @if (pictures.Count > 0)
         {
-            if (f.Kind == ChatFileKind.Image)
-            {
-                <a href="/chat/files/@f.Id/view" target="_blank" rel="noopener" data-file="@f.Id" title="@f.Name"><img src="/chat/files/@f.Id/thumb" alt="@f.Name" loading="lazy" /></a>
-            }
-            else
-            {
-                <a class="mat-btn mat-btn--secondary mat-btn--sm" href="/chat/files/@f.Id" data-file="@f.Id" title="@f.TextNote"><icon name="file-text" /><span>@f.Name, @ChatFileService.Size(f.Size)</span></a>
-            }
+            <div class="ai-files__row">
+                @foreach (var f in pictures)
+                {
+                    var shown = FileView.Shown(f);
+                    <a class="ai-file-picture" href="/chat/files/@f.Id/view" target="_blank" rel="noopener" data-file="@f.Id" data-file-view data-name="@f.Name" title="@f.Name"><img src="/chat/files/@f.Id/thumb" alt="@f.Name" width="@shown?.Width" height="@shown?.Height" loading="lazy" /></a>
+                }
+            </div>
+        }
+        @if (others.Count > 0)
+        {
+            <div class="ai-files__row">
+                @foreach (var f in others)
+                {
+                    <a class="ai-file" href="/chat/files/@f.Id" download data-file="@f.Id" title="@f.Name">
+                        <span class="ai-file__face"><icon name="@FileView.Icon(f)" /></span>
+                        <span class="ai-file__text">
+                            <span class="ai-file__name">@f.Name</span>
+                            <span class="ai-file__meta">@FileView.Meta(f)</span>
+                            @if (f.TextNote is { } note) { <span class="ai-file__meta">@note</span> }
+                        </span>
+                        <icon name="download" />
+                    </a>
+                }
+            </div>
         }
     </div>
 }

@@ -10,7 +10,6 @@
     ViewData["ChatId"] = Model.Current?.Id;
     var current = Model.Current;
     var agentConversation = Model.IsAgentConversation;
-    var vision = !agentConversation && Model.AgentChoice is null && Model.Models.FirstOrDefault(m => m.Name == Model.SelectedModel)?.Vision == true;
     var agentName = Model.Agent?.Name ?? "Agent";
     var offerAgents = current is null && Model.Agents.Count > 0;
     var noModel = Model.Models.Count == 0 && !agentConversation && !offerAgents;
@@ -40,7 +39,8 @@
 }
 else
 {
-    <div class="ai-chat" data-chat data-conversation="@current?.Id" data-agent-conversation="@(agentConversation ? "true" : null)" data-admin="@(User.IsAdmin() ? "true" : null)">
+    <div class="ai-chat" data-chat data-conversation="@current?.Id" data-agent-conversation="@(agentConversation ? "true" : null)" data-admin="@(User.IsAdmin() ? "true" : null)"
+         data-agent-name="@(agentConversation ? agentName : null)" data-agent-files="@(agentConversation ? (Model.Agent?.Files == true ? "true" : "false") : null)" data-agent-vision="@(agentConversation ? (Model.Agent is not null && Model.SeeingAgents.Contains(Model.Agent.Id) ? "true" : "false") : null)">
         <section class="ai-chat__main" aria-label="Conversation">
 
             <div class="ai-chat__log" data-chat-log tabindex="-1">
@@ -130,14 +130,17 @@ else
                 <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm ai-chat__jump" data-chat-jump hidden><icon name="arrow-down" /><span>Jump to latest</span></button>
             </div>
             <div class="mat-sr-only" aria-live="polite" data-chat-status></div>
+            <div class="ai-chat__drop" data-chat-drop hidden><span class="ai-chat__drop-text"><icon name="upload" /><span>Drop the files here</span></span></div>
 
             <form method="post" class="ai-composer" id="chat-composer" data-composer>
                 <div class="ai-composer__box">
-                    <div class="ai-composer__files" hidden></div>
+                    <div class="ai-composer__files" data-attached role="group" aria-label="Attached files" hidden></div>
+                    <div class="ai-composer__note" data-composer-note hidden></div>
                     <textarea class="ai-composer__text" rows="1" placeholder="@(agentConversation || Model.AgentChoice is not null ? "Tell the agent what to do" : "Ask anything")" aria-label="Message" maxlength="32000" enterkeyhint="send" disabled="@noModel"></textarea>
                     <div class="ai-composer__tools">
-                        <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-attach aria-label="Attach images" title="Attach images (or paste them)" hidden="@(!vision)"><icon name="paperclip" /></button>
-                        <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden aria-label="Images" />
+                        <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-attach aria-label="Attach files" title="Attach files (or drop or paste them)" hidden="@noModel"><icon name="paperclip" /></button>
+                        @* No accept: any file may be attached, and a phone then offers its camera, its photos and its files (capture would force the camera). *@
+                        <input type="file" multiple hidden aria-label="Files" />
                         @if (offerAgents)
                         {
                             <select class="mat-select mat-select--sm ai-composer__pick" data-agent aria-label="Assistant" title="Assistant: a plain chat or one of your agents">
@@ -147,7 +150,7 @@ else
                                 }
                                 @foreach (var a in Model.Agents)
                                 {
-                                    <option value="@a.Id" selected="@(a.Id == Model.AgentChoice)">@a.Name</option>
+                                    <option value="@a.Id" selected="@(a.Id == Model.AgentChoice)" data-files="@(a.Files ? "true" : "false")" data-vision="@(Model.SeeingAgents.Contains(a.Id) ? "true" : "false")">@a.Name</option>
                                 }
                             </select>
                         }

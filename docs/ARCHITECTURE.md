@@ -230,6 +230,9 @@ type, size, hash, source) and the bytes in `<data>/files` under a random key.
   file). They reach the files of the conversation only and run without asking (`ToolRules.File`), except with *Ask before every tool*. A connector gets the same files as
   `ToolContext.Files` (`IToolFiles`), names what it brought in `ToolOutcome.Files`, and its approval may show the files a call names (`IConnector.Plan` with the files).
   `IAutomationAttachments` brings the attachments of the message that starts an automation into its first question.
+- **The page** uploads one file after the other as soon as it is attached (the paperclip, a drop anywhere, paste), so their order stays; Send waits for them. What fails stays as
+  a chip with the reason. A picture the server cannot open (HEIC, AVIF) becomes a JPEG in a browser that can open it. Before sending, the page names the models that see
+  when the chosen one does not; a question the server refuses goes back into the composer with its files.
 - **Reading them** (`/chat/files/{id}`, `/view`, `/thumb`): the person's own; an administrator also those of an automation's run. Only raster pictures are shown in the browser,
   anything else is a download (HTML, SVG and scripts as plain bytes), every answer with `nosniff` and the policy `sandbox; default-src 'none'`.
 - **Deleting is real**: with the chat, the question that is replaced (its own files move to the new version), the person, the run's transcript; the cleanup also removes
