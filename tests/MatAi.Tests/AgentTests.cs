@@ -376,8 +376,8 @@ public sealed class AgentTests
         Assert.Equal("echo: hi", (string?)events.Last(e => (string?)e["type"] == "text")["text"]);
         var page = await browser.GetStringAsync("/Chat");
         // The picker of the assistant of a new chat: a plain chat or the agents the role may talk to.
-        Assert.Matches(@$"<select[^>]*data-agent[^>]*>[\s\S]*?<option value=""{forAll.Id}"">", page);
-        Assert.DoesNotContain($"<option value=\"{adminsOnly.Id}\">", page, StringComparison.Ordinal);
+        Assert.Matches(@$"<select[^>]*data-agent[^>]*>[\s\S]*?<option value=""{forAll.Id}""[ >]", page);
+        Assert.DoesNotContain($"<option value=\"{adminsOnly.Id}\"", page, StringComparison.Ordinal);
         // The pages of the agents and the vault are the administrators'.
         Assert.NotEqual(HttpStatusCode.OK, (await browser.GetAsync("/Credentials")).StatusCode);
         Assert.NotEqual(HttpStatusCode.OK, (await browser.GetAsync("/Agents/Runs")).StatusCode);

@@ -9,9 +9,11 @@
    - data-model-pick            a list of a profile's models beside the field that is posted (data-model-name); "Another name …" opens the field
    - data-model-picker          such a list with a fixed address (data-models-url): the next step on a profile's page
    - data-chat                  AI Chat, the chat of a signed-in person (/Chat): send, stream (followed while the person is at the end, else "Jump to
-                                latest"), stop, regenerate, edit and resend the last question, copy, images (attach, paste, drop), the starters; the
+                                latest"), stop, regenerate, edit and resend the last question, copy, files (attach, paste, drop: uploaded at once, sent with the
+                                next question), the starters; the
                                 past chats at the side (grouped by day, search, rename, pin, delete; a drawer on a narrow screen); with an agent its
                                 tool calls and the approve / deny step (POST /chat/api/decide)
+   - data-file-view             a picture of a message (Pages/Chat/_Files): a click shows it large, with the others of its message
    - data-assistant-chat        the chat of a public assistant (/a/{slug}): the conversation stays in the visitor's tab only
    - data-markdown              text that is shown as Markdown; the Markdown becomes elements (never HTML from the text: no injection)
    - data-chatgpt               the sign-in of a ChatGPT account on its profile: OpenAI's code, the countdown, asking until it was confirmed */
@@ -444,6 +446,367 @@
     if (window.MatUi && window.MatUi.toast) { window.MatUi.toast(text, tone ? { tone: tone } : undefined); }
   }
 
+  // ------------------------------------------------------------------ files: how they look (Pages/Chat/_Files and Support/FileView draw the same) and a picture large
+
+  function extensionOf(name) {
+    var dot = String(name).lastIndexOf('.');
+    return dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
+  }
+
+  function fileIcon(name, kind) {
+    if (kind === 'image') { return icon('image'); }
+    var type = extensionOf(name);
+    if (/^(xlsx|ods|csv|tsv)$/.test(type)) { return icon('table'); }
+    if (type === 'eml') { return icon('mail'); }
+    if (/^(zip|7z|rar|gz|tar)$/.test(type)) { return icon('archive'); }
+    return kind === 'other' ? icon('file') : icon('file-text');
+  }
+
+  function fileSize(bytes) {
+    if (bytes < 1024) { return bytes + ' bytes'; }
+    if (bytes < 1024 * 1024) { return Math.floor((bytes + 512) / 1024) + ' KB'; }
+    return String(Math.round(bytes / (1024 * 1024) * 10) / 10) + ' MB';
+  }
+
+  function fileMeta(name, size) {
+    var type = extensionOf(name);
+    return (type && type.length <= 5 ? type.toUpperCase() + ', ' : '') + fileSize(size);
+  }
+
+  // The files of a message or of a tool call, as the server describes them ({ id, name, kind, size, url, view, thumb, … }).
+  function drawFileCards(files) {
+    var box = el('div', 'ai-files');
+    box.setAttribute('data-files', '');
+    var rows = {};
+    // The pictures first, then the others: two rows of their own.
+    var pictures = files.filter(function (f) { return f.kind === 'image'; });
+    pictures.concat(files.filter(function (f) { return f.kind !== 'image'; })).forEach(function (f) {
+      var card = el('a', f.kind === 'image' ? 'ai-file-picture' : 'ai-file');
+      card.setAttribute('data-file', String(f.id));
+      card.title = f.name;
+      if (f.kind === 'image') {
+        card.href = f.view;
+        card.target = '_blank';
+        card.rel = 'noopener';
+        card.setAttribute('data-file-view', '');
+        card.setAttribute('data-name', f.name);
+        var img = el('img');
+        img.alt = f.name;
+        if (f.width && f.height) {
+          var scale = Math.min(1, 320 / f.width, 288 / f.height);
+          img.width = Math.max(1, Math.round(f.width * scale));
+          img.height = Math.max(1, Math.round(f.height * scale));
+        }
+        img.src = f.thumb;
+        card.appendChild(img);
+      } else {
+        card.href = f.url;
+        card.setAttribute('download', '');
+        var face = el('span', 'ai-file__face');
+        face.appendChild(fileIcon(f.name, f.kind));
+        card.appendChild(face);
+        var text = el('span', 'ai-file__text');
+        text.appendChild(el('span', 'ai-file__name', f.name));
+        text.appendChild(el('span', 'ai-file__meta', fileMeta(f.name, f.size)));
+        if (f.note) { text.appendChild(el('span', 'ai-file__meta', f.note)); }
+        card.appendChild(text);
+        card.appendChild(icon('download'));
+      }
+      var row = f.kind === 'image' ? 'pictures' : 'others';
+      if (!rows[row]) { rows[row] = el('div', 'ai-files__row'); box.appendChild(rows[row]); }
+      rows[row].appendChild(card);
+    });
+    return box;
+  }
+
+  // The dialog that shows a picture large; the arrows (also of the keyboard) go through the pictures of its message.
+  var viewer = null;
+  function pictureViewer() {
+    if (viewer) { return viewer; }
+    var dialog = el('dialog', 'mat-dialog ai-viewer');
+    dialog.setAttribute('aria-labelledby', 'file-viewer-name');
+    var head = el('div', 'mat-dialog__head');
+    var name = el('h2', 'mat-dialog__title ai-viewer__name');
+    name.id = 'file-viewer-name';
+    var back = iconButton('chevron-left', 'Previous picture');
+    var count = el('span', 'mat-hint ai-viewer__count');
+    count.setAttribute('aria-live', 'polite');
+    var next = iconButton('chevron-right', 'Next picture');
+    var save = el('a', 'mat-btn mat-btn--ghost mat-btn--icon');
+    save.setAttribute('aria-label', 'Download');
+    save.setAttribute('download', '');
+    save.title = 'Download';
+    save.appendChild(icon('download'));
+    var close = iconButton('x', 'Close');
+    [back, next, close].forEach(function (b) { b.classList.remove('mat-btn--sm'); });
+    close.classList.add('mat-dialog__close');
+    close.setAttribute('data-dialog-close', '');
+    [name, back, count, next, save, close].forEach(function (n) { head.appendChild(n); });
+    var body = el('div', 'mat-dialog__body ai-viewer__body');
+    var img = el('img');
+    var wait = el('span', 'mat-spinner');
+    img.addEventListener('load', function () { wait.hidden = true; });
+    img.addEventListener('error', function () { wait.hidden = true; });
+    body.appendChild(img);
+    body.appendChild(wait);
+    dialog.appendChild(head);
+    dialog.appendChild(body);
+    document.body.appendChild(dialog);
+    var pictures = [];
+    var at = 0;
+    function show(n) {
+      at = (n + pictures.length) % pictures.length;
+      var link = pictures[at];
+      name.textContent = link.getAttribute('data-name');
+      name.title = name.textContent;
+      img.removeAttribute('src');
+      wait.hidden = false;
+      img.alt = name.textContent;
+      img.src = link.getAttribute('href');
+      save.href = '/chat/files/' + link.getAttribute('data-file');
+      back.hidden = next.hidden = count.hidden = pictures.length < 2;
+      count.textContent = (at + 1) + ' of ' + pictures.length;
+    }
+    back.addEventListener('click', function () { show(at - 1); });
+    next.addEventListener('click', function () { show(at + 1); });
+    dialog.addEventListener('keydown', function (e) {
+      if (pictures.length < 2 || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) { return; }
+      e.preventDefault();
+      show(at + (e.key === 'ArrowLeft' ? -1 : 1));
+    });
+    dialog.addEventListener('close', function () { img.removeAttribute('src'); });
+    viewer = {
+      open: function (link) {
+        pictures = $$('[data-file-view]', link.closest('[data-files]') || link.parentNode);
+        show(pictures.indexOf(link));
+        window.MatUi.dialog.open(dialog, link);
+      }
+    };
+    return viewer;
+  }
+
+  document.addEventListener('click', function (e) {
+    var link = e.target.closest && e.target.closest('a[data-file-view]');
+    // With a key of the browser (a new tab, a new window) the link is a link.
+    if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || !window.MatUi || !window.MatUi.dialog) { return; }
+    e.preventDefault();
+    pictureViewer().open(link);
+  });
+
+  // ------------------------------------------------------------------ the files of the composer: uploaded at once, sent with the next question
+
+  var MAX_FILES = 10;
+  var MAX_BYTES = 25 * 1024 * 1024;
+  var AT_ONCE = 1; // one after the other: the files keep the order of the person (the page and the model get them by their id)
+
+  // What the server cannot open but some browsers can (Safari knows HEIC, all know AVIF): such a picture is sent as a JPEG.
+  function foreignPicture(file) {
+    return /^image\/(heic|heif|avif|tiff)/.test(file.type) || /^(heic|heif|avif|tiff?)$/.test(extensionOf(file.name));
+  }
+
+  function toJpeg(file) {
+    if (!window.createImageBitmap) { return Promise.reject(new Error('no createImageBitmap')); }
+    return createImageBitmap(file).then(function (bitmap) {
+      var scale = Math.min(1, 4096 / Math.max(bitmap.width, bitmap.height)); // a phone has a limit for a canvas
+      var canvas = el('canvas');
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      return new Promise(function (done, fail) {
+        canvas.toBlob(function (blob) {
+          canvas.width = canvas.height = 0;
+          if (blob) { done(new File([blob], file.name.replace(/\.[^.]*$/, '') + '.jpg', { type: 'image/jpeg' })); } else { fail(new Error('no blob')); }
+        }, 'image/jpeg', 0.9);
+      });
+    });
+  }
+
+  /* The files a person attached, drawn as chips in host. An item: { name, size, picture, state: queued | preparing | uploading | done | failed, share, error,
+     again (it can be tried once more), blob, file (the server's description once it is done) }. changed(wrong, acted) is called after every change of a state: what went
+     wrong, and whether the person did it (removed one, tried it again). */
+  function attachments(host, changed) {
+    var items = [];
+
+    function of(state) { return items.filter(function (i) { return i.state === state; }); }
+
+    function draw(item) {
+      var chip = item.chip;
+      if (!chip) {
+        chip = item.chip = el('div', 'ai-file ai-attach');
+        chip.setAttribute('role', 'group');
+        chip.setAttribute('aria-label', item.name);
+        chip.title = item.name;
+        item.face = el('span', 'ai-file__face');
+        item.face.appendChild(fileIcon(item.name, item.picture ? 'image' : ''));
+        var text = el('span', 'ai-file__text');
+        text.appendChild(el('span', 'ai-file__name', item.name));
+        item.meta = el('span', 'ai-file__meta');
+        text.appendChild(item.meta);
+        item.meter = el('span', 'mat-meter mat-meter--sm ai-attach__meter');
+        item.meter.appendChild(el('span', 'mat-meter__fill'));
+        text.appendChild(item.meter);
+        chip.appendChild(item.face);
+        chip.appendChild(text);
+        item.retry = iconButton('refresh', 'Try ' + item.name + ' again');
+        item.retry.addEventListener('click', function () { item.state = 'queued'; item.error = ''; draw(item); changed('', true); next(); });
+        chip.appendChild(item.retry);
+        item.off = iconButton('x', 'Remove ' + item.name);
+        item.off.addEventListener('click', function () { remove(item, true); });
+        chip.appendChild(item.off);
+      }
+      if (item.preview && !item.shown) {
+        item.shown = true;
+        var img = el('img');
+        img.alt = '';
+        img.addEventListener('load', function () { while (item.face.firstChild !== img) { item.face.removeChild(item.face.firstChild); } });
+        img.addEventListener('error', function () { img.remove(); });
+        item.face.appendChild(img);
+        img.src = item.preview;
+      }
+      var running = item.state === 'uploading' || item.state === 'preparing' || item.state === 'queued';
+      chip.classList.toggle('is-error', item.state === 'failed');
+      item.retry.hidden = !(item.state === 'failed' && item.again);
+      item.meter.hidden = !running;
+      item.meter.firstChild.style.width = Math.round((item.share || 0) * 100) + '%';
+      item.meta.textContent = item.state === 'failed' ? item.error
+        : item.state === 'uploading' ? (item.share < 1 ? Math.round(item.share * 100) + ' % of ' + fileSize(item.size) : 'Reading it …')
+          : item.state === 'preparing' ? 'Converting it …'
+            : item.state === 'queued' ? 'Waiting …'
+              : fileMeta(item.name, item.size) + (item.file && item.file.note ? '. ' + item.file.note : '');
+    }
+
+    function fail(item, reason, again) {
+      item.state = 'failed';
+      item.error = reason;
+      item.again = !!again;
+      item.xhr = null;
+      draw(item);
+      changed(item.name + ': ' + reason);
+      next();
+    }
+
+    function upload(item) {
+      item.state = 'uploading';
+      item.share = 0;
+      draw(item);
+      var xhr = item.xhr = new XMLHttpRequest();
+      xhr.open('POST', '/chat/api/files');
+      xhr.setRequestHeader('RequestVerificationToken', antiforgery());
+      xhr.setRequestHeader('Accept', 'application/json');
+      xhr.upload.addEventListener('progress', function (e) { if (e.lengthComputable && item.state === 'uploading') { item.share = e.loaded / e.total; draw(item); } });
+      xhr.addEventListener('load', function () {
+        var answer = {};
+        try { answer = JSON.parse(xhr.responseText); } catch (err) { /* a page instead of an answer */ }
+        if (xhr.status === 200 && answer.files && answer.files.length) {
+          item.xhr = null;
+          item.file = answer.files[0];
+          item.name = item.file.name;
+          item.size = item.file.size;
+          item.picture = item.file.kind === 'image';
+          item.state = 'done';
+          item.blob = null;
+          // The server knows what it is: the thumbnail of a picture the browser did not show, else the icon of the kind.
+          if (!item.preview && item.picture) { item.preview = item.file.thumb; }
+          if (!item.preview) { item.face.replaceChildren(fileIcon(item.name, item.file.kind)); }
+          draw(item);
+          changed();
+          next();
+          return;
+        }
+        var refused = answer.refused && answer.refused[0];
+        if (refused) { fail(item, refused.reason); return; }
+        fail(item, answer.error || (xhr.status === 401 ? 'You are signed out. Sign in again.' : xhr.status === 413 ? 'The file is too large.'
+          : xhr.status === 429 ? 'Too many uploads. Try again in a minute.' : 'The upload failed (' + xhr.status + ').'), xhr.status !== 413 && xhr.status !== 401);
+      });
+      xhr.addEventListener('error', function () { fail(item, 'The connection broke off.', true); });
+      var form = new FormData();
+      form.append('files', item.blob, item.name);
+      xhr.send(form);
+    }
+
+    function next() {
+      of('queued').slice(0, Math.max(0, AT_ONCE - of('uploading').length - of('preparing').length)).forEach(function (item) {
+        if (!foreignPicture(item.blob)) { upload(item); return; }
+        item.state = 'preparing';
+        draw(item);
+        toJpeg(item.blob).then(function (jpeg) {
+          if (items.indexOf(item) < 0) { return; }
+          item.blob = jpeg;
+          item.name = jpeg.name;
+          item.size = jpeg.size;
+          item.chip.querySelector('.ai-file__name').textContent = item.name;
+          preview(item);
+          upload(item);
+        }, function () {
+          if (items.indexOf(item) >= 0) { fail(item, 'This browser cannot open ' + extensionOf(item.name).toUpperCase() + ' pictures. Save it as JPEG.'); }
+        });
+      });
+    }
+
+    function preview(item) {
+      if (/^image\/(png|jpeg|gif|webp|bmp)$/.test(item.blob.type)) { item.preview = URL.createObjectURL(item.blob); }
+    }
+
+    function drop(item) {
+      if (item.preview) { URL.revokeObjectURL(item.preview); }
+      if (item.xhr) { item.xhr.abort(); }
+      item.chip.remove();
+    }
+
+    // Taken back by the person: also on the server (what is never sent, it deletes by itself a day later).
+    function remove(item, focus) {
+      var at = items.indexOf(item);
+      if (at < 0) { return; }
+      items.splice(at, 1);
+      drop(item);
+      if (item.file) { post('/chat/api/files/delete', { id: item.file.id }).catch(function () { /* the cleanup takes it */ }); }
+      host.hidden = items.length === 0;
+      changed('', true);
+      next();
+      if (focus && items.length) { items[Math.min(at, items.length - 1)].off.focus(); }
+    }
+
+    return {
+      get items() { return items; },
+      get running() { return of('queued').length + of('preparing').length + of('uploading').length; },
+      get failed() { return of('failed').length; },
+      get pictures() { return items.some(function (i) { return i.picture && i.state !== 'failed'; }); },
+      /* Takes files; returns how many there was no room for. */
+      add: function (picked) {
+        var room = Math.max(0, MAX_FILES - items.length);
+        picked.slice(0, room).forEach(function (file) {
+          var item = { name: file.name || 'file', size: file.size, blob: file, state: 'queued', share: 0, picture: /^image\/(?!svg)/.test(file.type) || foreignPicture(file) };
+          items.push(item);
+          if (!foreignPicture(file)) { preview(item); }
+          draw(item);
+          host.appendChild(item.chip);
+          if (file.size > MAX_BYTES && !foreignPicture(file)) { fail(item, 'Larger than ' + fileSize(MAX_BYTES) + '.'); }
+        });
+        host.hidden = items.length === 0;
+        host.scrollLeft = host.scrollWidth;
+        host.scrollTop = host.scrollHeight;
+        changed();
+        next();
+        return Math.max(0, picked.length - room);
+      },
+      /* The files go with a question: the chips leave the composer. */
+      take: function () {
+        var taken = items;
+        items = [];
+        taken.forEach(function (i) { i.chip.remove(); });
+        host.hidden = true;
+        return taken;
+      },
+      /* The server did not take the question: they are back, before what was attached since. */
+      restore: function (taken) {
+        taken.slice().reverse().forEach(function (i) { items.unshift(i); host.insertBefore(i.chip, host.firstChild); });
+        host.hidden = items.length === 0;
+      },
+      sent: function (taken) { taken.forEach(function (i) { if (i.preview) { URL.revokeObjectURL(i.preview); i.preview = null; } }); }
+    };
+  }
+
   // ------------------------------------------------------------------ the list of past chats: grouped by day in the browser's time, searched, renamed, pinned, deleted
 
   // The group of a chat: Pinned, Today, Yesterday, Previous 7 days, Previous 30 days, then its month ("October 2026").
@@ -649,7 +1012,8 @@
     var agentPick = root.querySelector('[data-agent]');
     var attach = form.querySelector('[data-attach]');
     var fileInput = form.querySelector('input[type=file]');
-    var files = form.querySelector('.ai-composer__files');
+    var note = form.querySelector('[data-composer-note]');
+    var dropZone = root.querySelector('[data-chat-drop]');
     var title = document.getElementById('chat-title');
     var empty = root.querySelector('[data-chat-empty]');
     var status = root.querySelector('[data-chat-status]');
@@ -658,8 +1022,10 @@
     var agentConversation = root.getAttribute('data-agent-conversation') === 'true';
     var admin = root.getAttribute('data-admin') === 'true';
     var touch = window.matchMedia('(pointer: coarse)').matches;
-    var images = [];
     var controller = null;
+    var waiting = false; // Send was pressed while files were still on their way
+    var said = '';       // what the line above the composer's buttons says until the next change
+    var files = attachments(form.querySelector('[data-attached]'), filesChanged);
     // The chats are the menu "Chat" of the switcher (_ChatNav), outside the conversation.
     var list = chatList(document.getElementById('chat-nav') || root, function () { location.href = '/Chat'; }, root);
     var fit = autoGrow(textarea);
@@ -694,40 +1060,89 @@
 
     function chosenAgent() { return agentPick && agentPick.value ? Number(agentPick.value) : null; }
 
-    function updateAttach() {
-      var option = model && !model.hidden && model.options[model.selectedIndex];
-      var vision = !agentConversation && !chosenAgent() && !!option && option.getAttribute('data-vision') === 'true';
-      attach.hidden = !vision;
-      if (!vision && images.length) { images = []; drawFiles(); }
-    }
+    // ---- the files: attached with the paperclip, dropped anywhere on the page or pasted; the line under them says what keeps them from being sent
 
-    function drawFiles() {
-      while (files.firstChild) { files.removeChild(files.firstChild); }
-      images.forEach(function (src, n) {
-        var img = el('img');
-        img.src = src;
-        img.alt = 'Image ' + (n + 1);
-        files.appendChild(img);
-      });
-      if (images.length) {
-        var clear = iconButton('x', 'Remove the images');
-        clear.addEventListener('click', function () { images = []; drawFiles(); textarea.focus(); });
-        files.appendChild(clear);
+    // Who answers: whether it takes files at all (an agent may not) and whether it sees pictures.
+    function answerer() {
+      if (agentConversation) {
+        return { agent: root.getAttribute('data-agent-name') || 'The agent', files: root.getAttribute('data-agent-files') !== 'false', sees: root.getAttribute('data-agent-vision') === 'true' };
       }
-      files.hidden = images.length === 0;
+      var pick = chosenAgent() ? agentPick : model;
+      var option = pick && pick.options[pick.selectedIndex];
+      return {
+        agent: chosenAgent() ? option.textContent : null, model: option && !chosenAgent() ? option.value : '',
+        files: !chosenAgent() || option.getAttribute('data-files') !== 'false', sees: !!option && option.getAttribute('data-vision') === 'true'
+      };
     }
 
-    function addImages(picked) {
-      if (attach.hidden) { return false; }
-      var taken = false;
-      Array.prototype.slice.call(picked || []).forEach(function (file) {
-        if (images.length >= 4 || !/^image\/(png|jpeg|gif|webp)$/.test(file.type) || file.size > 4 * 1024 * 1024) { return; }
-        taken = true;
-        var reader = new FileReader();
-        reader.onload = function () { if (images.length < 4) { images.push(String(reader.result)); drawFiles(); } };
-        reader.readAsDataURL(file);
+    // What stands in the way of the files of the composer: { text, choices: the models that see }, or null.
+    function obstacle() {
+      if (!files.items.length) { return null; }
+      var who = answerer();
+      if (!who.files) { return { text: who.agent + ' takes no files. Remove them to send.' }; }
+      if (files.pictures && !who.sees) {
+        if (who.agent) { return { text: who.agent + ' does not see pictures. Remove them to send.' }; }
+        var seeing = $$('option[data-vision="true"]', model).map(function (o) { return o.value; });
+        return seeing.length ? { text: who.model + ' does not see pictures. Use:', choices: seeing.slice(0, 3) } : { text: who.model + ' does not see pictures. Remove them to send.' };
+      }
+      return null;
+    }
+
+    function drawNote() {
+      var stops = obstacle();
+      while (note.firstChild) { note.removeChild(note.firstChild); }
+      note.hidden = !said && !stops;
+      if (note.hidden) { return; }
+      note.appendChild(icon(waiting ? 'clock' : 'alert'));
+      note.appendChild(el('span', null, said || stops.text));
+      if (said || !stops.choices) { return; }
+      stops.choices.forEach(function (name) {
+        var use = el('button', 'mat-btn mat-btn--secondary mat-btn--sm', name);
+        use.type = 'button';
+        use.addEventListener('click', function () { model.value = name; tell(''); textarea.focus(); });
+        note.appendChild(use);
       });
-      return taken;
+    }
+
+    // Says something at the files, for the eye and for a screen reader; '' takes it away.
+    function tell(text) {
+      said = text;
+      drawNote();
+      if (text) { status.textContent = text; }
+    }
+
+    function hold(on) {
+      waiting = on;
+      send.hidden = on || !!controller;
+      stop.hidden = !on && !controller;
+    }
+
+    // A file was added, removed, arrived or failed (with what went wrong). What was said stays until the person does something about it.
+    function filesChanged(wrong, acted) {
+      if (acted) { said = ''; }
+      if (wrong) { status.textContent = wrong; }
+      if (waiting && !files.items.length && !textarea.value.trim()) { hold(false); }
+      if (waiting && files.failed) { hold(false); tell('Not sent: a file did not arrive.'); return; }
+      if (waiting && !files.running) { hold(false); said = ''; drawNote(); form.requestSubmit(); return; }
+      if (waiting) { said = 'Sends as soon as the files have arrived.'; }
+      drawNote();
+    }
+
+    function updateAttach() {
+      said = waiting ? said : '';
+      attach.hidden = textarea.disabled || !answerer().files;
+      drawNote();
+    }
+
+    function addFiles(picked) {
+      picked = Array.prototype.slice.call(picked || []);
+      if (!picked.length) { return; }
+      if (textarea.disabled) { return; }
+      said = '';
+      var who = answerer();
+      if (!who.files) { tell(who.agent + ' takes no files.'); return; }
+      var left = files.add(picked);
+      if (left) { tell('At most ' + MAX_FILES + ' files with one question: ' + left + (left === 1 ? ' was' : ' were') + ' left out.'); }
     }
 
     // ---- the tools of the messages: copy each, Answer again on the last answer, Edit on the last question (not with an agent: its tools may have changed things)
@@ -788,8 +1203,8 @@
       }
     }
 
-    // hooks (edit and resend): started() when the server took the question (its start event), refused(text) when it refused it before it began; without
-    // refused a refusal is drawn in the answer. The live region says how it ended: complete, stopped, or the error.
+    // hooks: started() when the server took the question (its start event), refused(text) when it did not begin (edit, answer again), rejected(text) when the server
+    // said no (a new question: it goes back into the composer); without them that is drawn in the answer. The live region says how it ended: complete, stopped, or the error.
     function stream(url, payload, answer, hooks) {
       controller = new AbortController();
       busy(true);
@@ -802,12 +1217,13 @@
       var refused = false;
       var outcome = '';
       function draw() { frame = 0; markdown(text, body); answer._raw = text; follow(); }
-      function fail(messageText) {
+      function fail(messageText, answered) {
         outcome = messageText;
-        if (!begun && hooks && hooks.refused) {
+        var back = !begun && hooks && (hooks.refused || (answered && hooks.rejected));
+        if (back) {
           refused = true;
           answer.remove();
-          hooks.refused(messageText);
+          back(messageText);
           return;
         }
         answer.classList.add('is-error');
@@ -819,7 +1235,7 @@
         body: JSON.stringify(payload)
       }).then(function (response) {
         if (!response.ok) {
-          return response.json().catch(function () { return {}; }).then(function (d) { fail(d.error || ('The request failed (' + response.status + ').')); });
+          return response.json().catch(function () { return {}; }).then(function (d) { fail(d.error || ('The request failed (' + response.status + ').'), true); });
         }
         return readEvents(response, function (ev) {
           if (ev.type === 'start') {
@@ -855,7 +1271,7 @@
         controller = null;
         busy(false);
         // A refused edit says why where the person is (role=alert in the field); everything else is said here.
-        status.textContent = refused ? '' : (outcome || (text ? 'The answer is complete.' : ''));
+        status.textContent = refused && hooks.refused ? '' : (outcome || (text ? 'The answer is complete.' : ''));
         follow();
         if (!touch && !refused) { textarea.focus({ preventScroll: true }); }
       });
@@ -918,7 +1334,19 @@
       return card;
     }
 
-    function agentStream(url, payload) {
+    // The files a call brought or made stand below its card, not inside it: they are seen while it is closed.
+    function runFiles(run) {
+      var old = log.querySelector('[data-files-of="' + run.id + '"]');
+      if (old) { old.remove(); }
+      if (!run.files || !run.files.length) { return; }
+      var cards = drawFileCards(run.files);
+      cards.setAttribute('data-files-of', String(run.id));
+      log.querySelector('[data-run="' + run.id + '"]:not(button)').after(cards);
+      follow();
+    }
+
+    // rejected(text): the server did not take the question (without it, that is a line of the conversation).
+    function agentStream(url, payload, rejected) {
       controller = new AbortController();
       busy(true);
       var agent = null;
@@ -940,13 +1368,21 @@
         body: JSON.stringify(payload)
       }).then(function (response) {
         if (!response.ok) {
-          return response.json().catch(function () { return {}; }).then(function (d) { note(d.error || ('The request failed (' + response.status + ').'), true); });
+          return response.json().catch(function () { return {}; }).then(function (d) {
+            var reason = d.error || ('The request failed (' + response.status + ').');
+            if (rejected) { failed = reason; rejected(reason); } else { note(reason, true); }
+          });
         }
         return readEvents(response, function (ev) {
           if (ev.type === 'start') {
             agent = ev.agent || agent;
             if (!conversationId && ev.conversationId) { started(ev); } else { moved(); }
             if (!agentConversation) {
+              // The page asks about the open conversation's agent from now on.
+              var who = answerer();
+              root.setAttribute('data-agent-name', agent || who.agent || 'The agent');
+              root.setAttribute('data-agent-files', String(who.files));
+              root.setAttribute('data-agent-vision', String(who.sees));
               agentConversation = true;
               root.setAttribute('data-agent-conversation', 'true');
               if (agentPick) { agentPick.disabled = true; }
@@ -955,6 +1391,7 @@
             place(message(log, 'assistant', ev.text, agent || 'Agent'));
           } else if (ev.type === 'tool') {
             swap(ev.run, drawRun(ev.run));
+            runFiles(ev.run);
           } else if (ev.type === 'approval') {
             swap(ev.run, drawApproval(ev.run, agent));
           } else if (ev.type === 'notice') {
@@ -993,7 +1430,10 @@
       if (!conversationId || controller) { return; }
       answerBox.remove();
       toEnd();
-      stream('/chat/api/regenerate', { conversationId: Number(conversationId), model: modelName() }, message(log, 'assistant', '', modelName() || 'Answer'));
+      // Refused (a picture and a model that does not see, a limit), the answer stays: nothing changed on the server.
+      stream('/chat/api/regenerate', { conversationId: Number(conversationId), model: modelName() }, message(log, 'assistant', '', modelName() || 'Answer'), {
+        refused: function (reason) { log.appendChild(answerBox); say(reason, 'danger'); }
+      });
     }
 
     // Edit and resend: the last question becomes a field in its place; Send asks it instead (the answer and what came after it go), Cancel puts it back.
@@ -1027,8 +1467,8 @@
       editor.addEventListener('submit', function (e) {
         e.preventDefault();
         var content = field.value.trim();
-        var hasImages = !!question.querySelector('.ai-msg__images');
-        if ((!content && !hasImages) || controller) { return; }
+        var hasFiles = !!question.querySelector('.ai-files, .ai-msg__images'); // they stay with the question
+        if ((!content && !hasFiles) || controller) { return; }
         // Nothing changes on the screen until the server took the change: a refusal (a model that reads no images, a model of another role, too long, an old
         // page) leaves the conversation as it is on the server, and the field stays open with the reason.
         var before = editor.querySelector('.ai-msg__note--error');
@@ -1065,34 +1505,48 @@
       e.preventDefault();
       var content = textarea.value.trim();
       var agentId = agentConversation ? null : chosenAgent();
-      if ((!content && !images.length) || controller || (!model && !agentConversation && !agentId)) { return; }
-      if (empty) { empty.remove(); empty = null; }
-      var question = message(log, 'user', content, null);
-      if (images.length) {
-        var strip = el('div', 'ai-msg__images');
-        images.forEach(function (src) { var img = el('img'); img.src = src; img.alt = 'Attached image'; strip.appendChild(img); });
-        question.insertBefore(strip, question.firstChild);
+      if ((!content && !files.items.length) || controller || waiting || (!model && !agentConversation && !agentId)) { return; }
+      if (obstacle()) {
+        tell('');
+        status.textContent = note.textContent;
+        var choice = note.querySelector('button');
+        if (choice) { choice.focus(); }
+        return;
       }
+      if (files.failed) { tell('Remove the file that did not arrive, or try it again.'); return; }
+      if (files.running) { hold(true); tell('Sends as soon as the files have arrived.'); return; }
+      tell('');
+      if (empty) { empty.remove(); }
+      var question = message(log, 'user', content, null);
+      var taken = files.take();
+      if (taken.length) { question.insertBefore(drawFileCards(taken.map(function (i) { return i.file; }).sort(function (a, b) { return a.id - b.id; })), question.firstChild); }
       if (!content) { question.querySelector('.ai-msg__body').hidden = true; }
-      var payload = { conversationId: conversationId ? Number(conversationId) : null, model: agentConversation || agentId ? null : modelName(), content: content, images: images };
+      var payload = { conversationId: conversationId ? Number(conversationId) : null, model: agentConversation || agentId ? null : modelName(), content: content, files: taken.map(function (i) { return i.file.id; }) };
       if (agentId) { payload.agentId = agentId; }
       textarea.value = '';
       fit();
-      images = [];
-      drawFiles();
       toEnd();
-      if (agentConversation || agentId) {
-        agentStream('/chat/api/send', payload);
-        return;
-      }
-      stream('/chat/api/send', payload, message(log, 'assistant', '', modelName()));
+      // The server did not take it (a limit, a file that is gone): the question and its files are back in the composer with the reason, nothing is lost.
+      var rejected = function (reason) {
+        question.remove();
+        if (empty && !log.querySelector('.ai-msg')) { log.insertBefore(empty, log.firstChild); }
+        files.restore(taken);
+        textarea.value = content + (textarea.value ? '\n' + textarea.value : '');
+        fit();
+        tell(reason);
+      };
+      var answered = agentConversation || agentId ? agentStream('/chat/api/send', payload, rejected)
+        : stream('/chat/api/send', payload, message(log, 'assistant', '', modelName()), { rejected: rejected });
+      answered.then(function () { if (question.parentNode) { files.sent(taken); } });
     });
 
     // Enter sends, Shift+Enter is a new line; on a touch screen Enter is a new line and the button sends.
     textarea.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) { e.preventDefault(); form.requestSubmit(); }
     });
-    stop.addEventListener('click', function () { if (controller) { controller.abort(); } });
+    stop.addEventListener('click', function () {
+      if (controller) { controller.abort(); } else if (waiting) { hold(false); tell(''); textarea.focus(); }
+    });
     if (model) { model.addEventListener('change', updateAttach); }
     if (agentPick) {
       agentPick.addEventListener('change', function () {
@@ -1107,22 +1561,34 @@
       });
     }
     attach.addEventListener('click', function () { fileInput.click(); });
-    fileInput.addEventListener('change', function () { addImages(fileInput.files); fileInput.value = ''; });
+    fileInput.addEventListener('change', function () { addFiles(fileInput.files); fileInput.value = ''; if (!touch) { textarea.focus(); } });
     textarea.addEventListener('paste', function (e) {
-      var pasted = e.clipboardData && Array.prototype.slice.call(e.clipboardData.files || []);
-      if (pasted && pasted.length && addImages(pasted)) { e.preventDefault(); }
-    });
-    box.addEventListener('dragover', function (e) {
-      if (attach.hidden || !e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') < 0) { return; }
+      var data = e.clipboardData;
+      // A table or a text copied in an office app comes with a picture of itself: the text is meant.
+      if (!data || !data.files || !data.files.length || Array.prototype.indexOf.call(data.types || [], 'text/plain') >= 0) { return; }
       e.preventDefault();
-      box.classList.add('ai-composer__box--drop');
+      addFiles(data.files);
     });
-    box.addEventListener('dragleave', function () { box.classList.remove('ai-composer__box--drop'); });
-    box.addEventListener('drop', function (e) {
-      box.classList.remove('ai-composer__box--drop');
-      if (attach.hidden || !e.dataTransfer) { return; }
+
+    // Files may be dropped anywhere on the page: beside the composer the browser would open them and the chat would be gone.
+    function draggedFiles(e) { return !!e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; }
+    document.addEventListener('dragover', function (e) {
+      if (!draggedFiles(e)) { return; }
       e.preventDefault();
-      addImages(e.dataTransfer.files);
+      var takes = !textarea.disabled && answerer().files;
+      e.dataTransfer.dropEffect = takes ? 'copy' : 'none';
+      dropZone.hidden = !takes;
+    });
+    document.addEventListener('dragleave', function (e) { if (!e.relatedTarget) { dropZone.hidden = true; } });
+    document.addEventListener('drop', function (e) {
+      if (!draggedFiles(e)) { return; }
+      e.preventDefault();
+      dropZone.hidden = true;
+      var dropped = Array.prototype.slice.call(e.dataTransfer.files);
+      var folders = Array.prototype.filter.call(e.dataTransfer.items || [], function (i) { return i.webkitGetAsEntry && (i.webkitGetAsEntry() || {}).isDirectory; })
+        .map(function (i) { return i.webkitGetAsEntry().name; });
+      addFiles(dropped.filter(function (f) { return folders.indexOf(f.name) < 0; }));
+      if (folders.length) { tell('A folder cannot be attached, only its files.'); }
     });
 
     // The starters of an empty chat: a click writes the beginning of the question, the person finishes it.
@@ -1141,7 +1607,6 @@
     });
 
     updateAttach();
-    drawFiles();
     refreshTools();
     toEnd();
     if (!touch && !textarea.disabled) { textarea.focus({ preventScroll: true }); }

@@ -33,10 +33,12 @@ public class IndexModel : PageModel
     private readonly AgentService _agents;
     private readonly ToolRunService _runs;
     private readonly ChatFileService _files;
+    private readonly AgentRunner _runner;
 
-    public IndexModel(ConversationService conversations, VirtualModelService models, SystemConfigService config, AgentService agents, ToolRunService runs, ChatFileService files)
+    public IndexModel(ConversationService conversations, VirtualModelService models, SystemConfigService config, AgentService agents, ToolRunService runs, ChatFileService files, AgentRunner runner)
     {
         _files = files;
+        _runner = runner;
         _conversations = conversations;
         _models = models;
         _config = config;
@@ -52,6 +54,9 @@ public class IndexModel : PageModel
 
     /// <summary>The agent of the open conversation; null for a plain chat or when it was deleted.</summary>
     public Agent? Agent { get; private set; }
+
+    /// <summary>The agents of the page (offered, or the open conversation's) whose model sees pictures: the composer says so before a picture is sent.</summary>
+    public IReadOnlySet<long> SeeingAgents { get; private set; } = new HashSet<long>();
 
     /// <summary>The conversation belongs to an agent (also one that is gone).</summary>
     public bool IsAgentConversation => Current?.AgentId is not null;
@@ -125,6 +130,17 @@ public class IndexModel : PageModel
         {
             AgentChoice = Agents[0].Id;
         }
+
+        var seeing = new HashSet<long>();
+        foreach (var agent in Agent is null ? Agents : [Agent])
+        {
+            if (await _runner.SeesAsync(agent, HttpContext.RequestAborted))
+            {
+                seeing.Add(agent.Id);
+            }
+        }
+
+        SeeingAgents = seeing;
 
         var wanted = Current?.VirtualModel ?? config.DefaultChatModel;
         SelectedModel = Models.FirstOrDefault(m => string.Equals(m.Name, wanted, StringComparison.OrdinalIgnoreCase))?.Name ?? Models.FirstOrDefault()?.Name ?? string.Empty;

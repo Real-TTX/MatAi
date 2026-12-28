@@ -1,3 +1,5 @@
+using MatAi.Core.Entities;
+using MatAi.Web.Support;
 using System.Text.RegularExpressions;
 
 namespace MatAi.Tests;
@@ -130,6 +132,39 @@ public partial class WebUiTests
             Assert.Contains(m.Groups[1].Value, sprite);
         }
     }
+
+    [Fact]
+    public void The_icons_of_tool_calls_and_of_files_are_in_the_sprite()
+    {
+        // These are chosen in code: the check of the pages does not see their names.
+        var sprite = Sprite();
+        foreach (var file in new[] { "RunView.cs", "FileView.cs" })
+        {
+            var names = Regex.Matches(Read("Support", file), @"=> ""([a-z-]+)""|\? ""([a-z-]+)""|: ""([a-z-]+)""").Select(m => m.Groups.Cast<Group>().Skip(1).First(g => g.Success).Value)
+                .Where(n => !n.StartsWith("mat-pill", StringComparison.Ordinal)).ToList();
+            Assert.NotEmpty(names);
+            Assert.DoesNotContain(names, n => !sprite.Contains(n));
+        }
+    }
+
+    [Theory]
+    [InlineData("Report.PDF", ChatFileKind.Pdf, "file-text", "PDF, 2 KB")]
+    [InlineData("contacts.csv", ChatFileKind.Text, "table", "CSV, 2 KB")]
+    [InlineData("photo.jpg", ChatFileKind.Image, "image", "JPG, 2 KB")]
+    [InlineData("data.something", ChatFileKind.Other, "file", "2 KB")]
+    public void A_file_has_the_icon_of_its_type_and_says_its_size(string name, ChatFileKind kind, string icon, string meta)
+    {
+        var file = new ChatFile { Name = name, Kind = kind, Size = 2048 };
+        Assert.Equal(icon, FileView.Icon(file));
+        Assert.Equal(meta, FileView.Meta(file));
+    }
+
+    [Theory]
+    [InlineData(1600, 1000, 320, 200)]
+    [InlineData(1200, 1600, 216, 288)]
+    [InlineData(40, 20, 40, 20)]
+    public void A_picture_alone_has_a_size_that_fits_and_keeps_its_shape(int width, int height, int shownWidth, int shownHeight)
+        => Assert.Equal((shownWidth, shownHeight), FileView.Shown(new ChatFile { Width = width, Height = height }));
 
     [Fact]
     public void The_pages_find_their_icons_by_name_at_all()
