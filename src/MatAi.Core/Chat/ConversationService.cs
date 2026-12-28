@@ -1,14 +1,14 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using MatAi.Core.Data;
 using MatAi.Core.Entities;
+using MatAi.Core.Files;
 using Microsoft.EntityFrameworkCore;
 
 namespace MatAi.Core.Chat;
 
 /// <summary>
 /// The conversations of the chat: each belongs to one person (every method takes the user, so nobody reads another's), with its messages, a title and the virtual
-/// model it uses. Deleting is real (the content is gone).
+/// model it uses. Deleting is real (the content is gone, its files from the disk too). What a model gets of one is <see cref="ConversationContext"/>.
 /// </summary>
 public sealed class ConversationService
 {
@@ -19,13 +19,12 @@ public sealed class ConversationService
     /// <summary>The longest question.</summary>
     public const int MaxMessageChars = 32_000;
 
-    /// <summary>The most earlier messages that are sent along with a question.</summary>
-    public const int MaxHistory = 40;
-
     private readonly MatAiDbContext _db;
+    private readonly ChatFileService _files;
 
-    public ConversationService(MatAiDbContext db)
+    public ConversationService(MatAiDbContext db, ChatFileService files)
     {
+        _files = files;
         _db = db;
     }
 
@@ -88,9 +87,10 @@ public sealed class ConversationService
 
     /// <summary>
     /// Edit and resend: takes away the person's last question and everything after it (the answer, an agent's steps), so that the changed question is asked in its
-    /// place. Returns the question that was taken away, or null when there is none (an empty conversation) or the conversation is not the person's.
+    /// place. Returns the question that was taken away and its files, which wait for the changed one (<see cref="AddMessageAsync"/>), or null when there is none (an empty
+    /// conversation) or the conversation is not the person's.
     /// </summary>
-    public async Task<ChatMessage?> RemoveLastQuestionAsync(long userId, long id, CancellationToken ct = default)
+    public async Task<(ChatMessage Question, IReadOnlyList<long> Files)?> RemoveLastQuestionAsync(long userId, long id, CancellationToken ct = default)
     {
         var conversation = await GetAsync(userId, id, ct);
         var question = conversation?.Messages.LastOrDefault(m => m.Role == "user");
@@ -99,8 +99,9 @@ public sealed class ConversationService
             return null;
         }
 
+        var files = await _files.ReleaseAsync(id, question.Id, ct);
         await _db.ChatMessages.Where(m => m.ConversationId == id && m.Id >= question.Id).ExecuteDeleteAsync(ct);
-        return question;
+        return (question, files);
     }
 
     public async Task<bool> SetModelAsync(long userId, long id, string model, CancellationToken ct = default)
@@ -113,12 +114,21 @@ public sealed class ConversationService
             return false;
         }
 
-        await _db.ChatMessages.Where(m => m.ConversationId == id).ExecuteDeleteAsync(ct);
-        await _db.Conversations.Where(c => c.Id == id).ExecuteDeleteAsync(ct);
+        await DropAsync(id, ct);
         return true;
     }
 
-    public async Task<ChatMessage> AddMessageAsync(long conversationId, string role, string content, IReadOnlyList<string>? images = null, string? model = null, bool incomplete = false, string? toolCalls = null, string? toolCallId = null, long? toolRunId = null)
+    /// <summary>Deletes a conversation, whoever's it is (the cleanup): its messages, its files with their bytes, itself.</summary>
+    public async Task DropAsync(long id, CancellationToken ct = default)
+    {
+        await _db.ChatMessages.Where(m => m.ConversationId == id).ExecuteDeleteAsync(ct);
+        await _db.Conversations.Where(c => c.Id == id).ExecuteDeleteAsync(ct);
+        await _files.DeleteOfConversationAsync(id, ct);
+    }
+
+    /// <summary>Adds a message; <paramref name="files"/> of the conversation's person hang on it from now on (<see cref="ChatFileService.AttachAsync"/>).</summary>
+    public async Task<ChatMessage> AddMessageAsync(long conversationId, string role, string content, IReadOnlyList<string>? images = null, string? model = null, bool incomplete = false, string? toolCalls = null, string? toolCallId = null, long? toolRunId = null,
+        IReadOnlyCollection<long>? files = null)
     {
         var message = new ChatMessage
         {
@@ -136,6 +146,12 @@ public sealed class ConversationService
         await _db.Conversations.Where(c => c.Id == conversationId).ExecuteUpdateAsync(s => s.SetProperty(c => c.LastMessageUtc, DateTime.UtcNow), CancellationToken.None);
         // The answer is kept even when the person left the page.
         await _db.SaveChangesAsync(CancellationToken.None);
+        if (files is { Count: > 0 })
+        {
+            var userId = await _db.Conversations.Where(c => c.Id == conversationId).Select(c => c.UserId).FirstOrDefaultAsync(CancellationToken.None);
+            await _files.AttachAsync(userId, conversationId, message.Id, files, CancellationToken.None);
+        }
+
         return message;
     }
 
@@ -162,54 +178,4 @@ public sealed class ConversationService
         => dataUrl is { Length: > 30 and <= MaxImageChars }
            && (dataUrl.StartsWith("data:image/png;base64,", StringComparison.Ordinal) || dataUrl.StartsWith("data:image/jpeg;base64,", StringComparison.Ordinal)
                || dataUrl.StartsWith("data:image/gif;base64,", StringComparison.Ordinal) || dataUrl.StartsWith("data:image/webp;base64,", StringComparison.Ordinal));
-
-    /// <summary>OpenAI's request for the conversation as it is now: the last <see cref="MaxHistory"/> messages, the images of a question as image parts.</summary>
-    public static JsonObject RequestOf(Conversation conversation, string model)
-    {
-        var messages = new JsonArray();
-        var recent = conversation.Messages.OrderBy(m => m.Id).TakeLast(MaxHistory).ToList();
-        // The cut never starts in the middle of an agent's step (a tool result without the call it answers).
-        while (recent.Count > 0 && recent[0].Role != "user")
-        {
-            recent.RemoveAt(0);
-        }
-
-        foreach (var message in recent)
-        {
-            if (message.Role == "tool")
-            {
-                messages.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = message.ToolCallId, ["content"] = message.Content });
-                continue;
-            }
-
-            if (message.Role == "assistant" && message.ToolCalls is { } calls)
-            {
-                messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = message.Content.Length > 0 ? message.Content : null, ["tool_calls"] = JsonNode.Parse(calls) });
-                continue;
-            }
-
-            var images = ImagesOf(message);
-            if (message.Role == "user" && images.Count > 0)
-            {
-                var parts = new JsonArray();
-                if (!string.IsNullOrWhiteSpace(message.Content))
-                {
-                    parts.Add(new JsonObject { ["type"] = "text", ["text"] = message.Content });
-                }
-
-                foreach (var image in images)
-                {
-                    parts.Add(new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = image } });
-                }
-
-                messages.Add(new JsonObject { ["role"] = "user", ["content"] = parts });
-            }
-            else if (!string.IsNullOrEmpty(message.Content))
-            {
-                messages.Add(new JsonObject { ["role"] = message.Role == "assistant" ? "assistant" : "user", ["content"] = message.Content });
-            }
-        }
-
-        return new JsonObject { ["model"] = model, ["messages"] = messages };
-    }
 }

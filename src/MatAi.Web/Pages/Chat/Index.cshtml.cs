@@ -2,6 +2,7 @@ using MatAi.Core.Agents;
 using MatAi.Core.Chat;
 using MatAi.Core.Configuration;
 using MatAi.Core.Entities;
+using MatAi.Core.Files;
 using MatAi.Core.Gateway;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -31,9 +32,11 @@ public class IndexModel : PageModel
     private readonly SystemConfigService _config;
     private readonly AgentService _agents;
     private readonly ToolRunService _runs;
+    private readonly ChatFileService _files;
 
-    public IndexModel(ConversationService conversations, VirtualModelService models, SystemConfigService config, AgentService agents, ToolRunService runs)
+    public IndexModel(ConversationService conversations, VirtualModelService models, SystemConfigService config, AgentService agents, ToolRunService runs, ChatFileService files)
     {
+        _files = files;
         _conversations = conversations;
         _models = models;
         _config = config;
@@ -55,6 +58,9 @@ public class IndexModel : PageModel
 
     /// <summary>The tool calls of the open conversation by their id.</summary>
     public IReadOnlyDictionary<long, ToolRun> Runs { get; private set; } = new Dictionary<long, ToolRun>();
+
+    /// <summary>The files of the open conversation by the id of their message: a question's, and those a tool brought, made or showed (<c>_Files</c> draws them).</summary>
+    public IReadOnlyDictionary<long, IReadOnlyList<ChatFile>> Files { get; private set; } = new Dictionary<long, IReadOnlyList<ChatFile>>();
 
     /// <summary>The tool call that waits for the person, if any.</summary>
     public ToolRun? Waiting { get; private set; }
@@ -98,6 +104,7 @@ public class IndexModel : PageModel
                 return NotFound();
             }
 
+            Files = await _files.ByMessageAsync(Current, HttpContext.RequestAborted);
             LastQuestionId = Current.Messages.LastOrDefault(m => m.Role == "user")?.Id;
         }
 

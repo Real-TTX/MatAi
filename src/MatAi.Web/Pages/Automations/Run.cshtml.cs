@@ -2,6 +2,7 @@ using MatAi.Core.Activity;
 using MatAi.Core.Agents;
 using MatAi.Core.Automations;
 using MatAi.Core.Entities;
+using MatAi.Core.Files;
 using MatAi.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -17,9 +18,11 @@ public class RunModel : PageModel
     private readonly AutomationService _automations;
     private readonly ToolRunService _runs;
     private readonly ActivityService _activity;
+    private readonly ChatFileService _files;
 
-    public RunModel(AutomationService automations, ToolRunService runs, ActivityService activity)
+    public RunModel(AutomationService automations, ToolRunService runs, ActivityService activity, ChatFileService files)
     {
+        _files = files;
         _automations = automations;
         _runs = runs;
         _activity = activity;
@@ -33,6 +36,9 @@ public class RunModel : PageModel
     public Conversation? Conversation { get; private set; }
 
     public IReadOnlyDictionary<long, ToolRun> Runs { get; private set; } = new Dictionary<long, ToolRun>();
+
+    /// <summary>The files of the run's conversation by the id of their message (<c>_Files</c> draws them).</summary>
+    public IReadOnlyDictionary<long, IReadOnlyList<ChatFile>> Files { get; private set; } = new Dictionary<long, IReadOnlyList<ChatFile>>();
 
     public ToolRun? Waiting { get; private set; }
 
@@ -54,6 +60,7 @@ public class RunModel : PageModel
         if (Current.ConversationId is { } conversationId)
         {
             Conversation = await _automations.TranscriptAsync(Current, HttpContext.RequestAborted);
+            Files = Conversation is null ? Files : await _files.ByMessageAsync(Conversation, HttpContext.RequestAborted);
             Runs = await _runs.OfConversationAsync(conversationId, HttpContext.RequestAborted);
             Waiting = Current.Status == AutomationRunStatus.Waiting ? await _runs.WaitingAsync(conversationId, HttpContext.RequestAborted) : null;
         }

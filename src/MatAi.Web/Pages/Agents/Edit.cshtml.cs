@@ -62,6 +62,8 @@ public class EditModel : PageModel
 
         public bool AskAlways { get; set; }
 
+        public bool Files { get; set; } = true;
+
         public int MaxSteps { get; set; } = 8;
 
         public int TimeoutSeconds { get; set; } = 30;
@@ -96,6 +98,7 @@ public class EditModel : PageModel
             Access = Current.Access,
             AllowedCommands = Current.AllowedCommands,
             AskAlways = Current.AskAlways,
+            Files = Current.Files,
             MaxSteps = Current.MaxSteps,
             TimeoutSeconds = Current.TimeoutSeconds,
             OutputLimit = Current.OutputLimit,
@@ -119,7 +122,7 @@ public class EditModel : PageModel
 
         var input = new AgentInput(Input.Name, Input.Description, Input.VirtualModel, Input.Instructions, Input.Enabled,
             Input.Access == ChatAccess.Everyone ? ChatAccess.Everyone : ChatAccess.Admins, Input.AllowedCommands, Input.AskAlways,
-            Input.MaxSteps, Input.TimeoutSeconds, Input.OutputLimit, Input.CredentialIds);
+            Input.MaxSteps, Input.TimeoutSeconds, Input.OutputLimit, Input.CredentialIds, Input.Files);
         var (agent, errors) = await _agents.SaveAsync(Id, input, HttpContext.RequestAborted);
         if (agent is null)
         {
@@ -132,6 +135,11 @@ public class EditModel : PageModel
         }
 
         var granted = Credentials.Where(c => Input.CredentialIds.Contains(c.Id)).Select(c => c.Name).ToList();
+        if (agent.Files)
+        {
+            granted.Insert(0, "files");
+        }
+
         await _activity.WriteAsync(ActivityKind.AgentChanged, User.GetUsername(),
             $"Agent {agent.Name} {(Id is null ? "created" : "changed")}; may use {(granted.Count == 0 ? "nothing" : string.Join(", ", granted))}", ct: HttpContext.RequestAborted);
         TempData["StatusMessage"] = "Saved.";

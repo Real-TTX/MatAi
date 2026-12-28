@@ -1,5 +1,6 @@
 using MatAi.Core.Data;
 using MatAi.Core.Entities;
+using MatAi.Core.Files;
 using MatAi.Core.Security;
 using Microsoft.EntityFrameworkCore;
 
@@ -43,9 +44,11 @@ public sealed class UserService
     private readonly MatAiDbContext _db;
     private readonly IPasswordHasher _hasher;
     private readonly ISecretProtector _protector;
+    private readonly ChatFileService _files;
 
-    public UserService(MatAiDbContext db, IPasswordHasher hasher, ISecretProtector protector)
+    public UserService(MatAiDbContext db, IPasswordHasher hasher, ISecretProtector protector, ChatFileService files)
     {
+        _files = files;
         _db = db;
         _hasher = hasher;
         _protector = protector;
@@ -142,6 +145,7 @@ public sealed class UserService
         await _db.UserSessions.Where(s => s.UserId == id).ExecuteDeleteAsync(ct);
         await _db.ChatMessages.Where(m => m.Conversation!.UserId == id).ExecuteDeleteAsync(ct);
         await _db.Conversations.Where(c => c.UserId == id).ExecuteDeleteAsync(ct);
+        await _files.DeleteOfUserAsync(id, ct);
         _db.Users.Remove(user);
         await _db.SaveChangesAsync(ct);
         return null;

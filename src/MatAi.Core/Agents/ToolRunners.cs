@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using MatAi.Core.Connectors;
 using MatAi.Core.Entities;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
@@ -15,6 +16,12 @@ namespace MatAi.Core.Agents;
 /// <summary>What a tool returned: how it ended, the exit code of a command, the output (cut at the agent's limit) and the host key a server showed.</summary>
 public sealed record ToolOutcome(ToolRunStatus Status, string Output, int? ExitCode = null, bool Truncated = false, string? HostKey = null)
 {
+    /// <summary>
+    /// The files the tool brought into the conversation, made or shows (ids of <see cref="ChatFile"/>, saved through <see cref="ToolContext.Files"/>). They hang on its
+    /// result: the person sees them, the model hears their ids, and a model that sees gets the pictures.
+    /// </summary>
+    public IReadOnlyList<long> Files { get; init; } = [];
+
     public static ToolOutcome Failed(string message) => new(ToolRunStatus.Failed, message);
 }
 

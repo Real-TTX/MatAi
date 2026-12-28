@@ -11,7 +11,7 @@ namespace MatAi.Core.Maintenance;
 
 /// <summary>
 /// Once an hour: deletes what is kept only for a time (prompt logs after their days, transcripts after their assistant's days, usage after its months,
-/// expired sessions, the activity after 90 days). Privacy depends on it, so it also runs right after the start.
+/// expired sessions, the activity after 90 days, uploads nobody sent after a day). Privacy depends on it, so it also runs right after the start.
 /// </summary>
 public sealed class MaintenanceWorker : BackgroundService
 {
@@ -55,5 +55,6 @@ public sealed class MaintenanceWorker : BackgroundService
         await provider.GetRequiredService<ActivityService>().PruneAsync(ct);
         await provider.GetRequiredService<MatAi.Core.Agents.ToolRunService>().PruneAsync(ct);
         await provider.GetRequiredService<MatAi.Core.Automations.AutomationService>().PruneAsync(ct);
+        await provider.GetRequiredService<MatAi.Core.Files.ChatFileService>().PruneAsync(DateTime.UtcNow, ct);
     }
 }

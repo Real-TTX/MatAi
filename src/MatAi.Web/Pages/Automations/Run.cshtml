@@ -101,12 +101,14 @@
                         <summary>The task <icon name="chevron-down" class="mat-accordion__chev" /></summary>
                         <div class="mat-accordion__body"><pre class="ai-output">@m.Content</pre></div>
                     </details>
+                    <partial name="/Pages/Chat/_Files.cshtml" model="Model.Files.GetValueOrDefault(m.Id)" />
                 }
                 else if (m.Role == "tool")
                 {
                     if (m.ToolRunId is { } runId && Model.Runs.TryGetValue(runId, out var run))
                     {
                         <partial name="/Pages/Chat/_ToolRun.cshtml" model="run" />
+                        <partial name="/Pages/Chat/_Files.cshtml" model="Model.Files.GetValueOrDefault(m.Id)" />
                     }
                 }
                 else if (!string.IsNullOrEmpty(m.Content))

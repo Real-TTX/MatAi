@@ -114,10 +114,10 @@ builder.Services.AddAuthentication(AuthConstants.CookieScheme)
         options.ExpireTimeSpan = TimeSpan.FromDays(SystemConfigService.MaxSessionDays);
         options.SlidingExpiration = true;
         options.Events.OnValidatePrincipal = SessionValidation.ValidateAsync;
-        // An API call of a signed-out script gets 401, not the sign-in page.
+        // An API call of a signed-out script (and a picture of the chat) gets 401, not the sign-in page.
         options.Events.OnRedirectToLogin = context =>
         {
-            if (context.Request.Path.StartsWithSegments("/chat/api"))
+            if (context.Request.Path.StartsWithSegments("/chat/api") || context.Request.Path.StartsWithSegments("/chat/files"))
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 return Task.CompletedTask;

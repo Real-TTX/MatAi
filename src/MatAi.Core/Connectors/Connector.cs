@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using MatAi.Core.Agents;
 using MatAi.Core.Entities;
+using MatAi.Core.Files;
 
 namespace MatAi.Core.Connectors;
 
@@ -147,7 +148,14 @@ public sealed record SecretState(bool Creating, bool HasSecret, bool HasSecret2,
 public sealed record ConnectorPlan(ToolDecision Decision, string Input, string? Target = null);
 
 /// <summary>Where a tool runs: for which agent and conversation (a browser keeps its page per conversation), with which timeout and output limit.</summary>
-public sealed record ToolContext(long AgentId, long? ConversationId, TimeSpan Timeout, int Limit);
+public sealed record ToolContext(long AgentId, long? ConversationId, TimeSpan Timeout, int Limit)
+{
+    /// <summary>The files of the conversation: bring one in, send one out.</summary>
+    public IToolFiles Files { get; init; } = NoToolFiles.Instance;
+
+    /// <summary>The agent's model reads pictures: one named in <see cref="ToolOutcome.Files"/> is shown to it after the result.</summary>
+    public bool Vision { get; init; }
+}
 
 /// <summary>The result of the Test button: whether the connector answered, and what to tell the person.</summary>
 public sealed record ConnectorTest(bool Ok, string Message);
@@ -186,6 +194,12 @@ public interface IConnector
 
     /// <summary>What the rules say about a call of <paramref name="tool"/> with these arguments on <paramref name="credential"/> (pure).</summary>
     ConnectorPlan Plan(Agent agent, string tool, Credential credential, JsonObject args);
+
+    /// <summary>
+    /// The same for a call that may name files: <paramref name="files"/> are those of the conversation, so the approval can show their names and sizes and an id that
+    /// is none of them is refused. A connector whose tools take no files leaves this alone. This is the one the agent runner asks.
+    /// </summary>
+    ConnectorPlan Plan(Agent agent, string tool, Credential credential, JsonObject args, IReadOnlyList<ChatFile> files) => Plan(agent, tool, credential, args);
 
     Task<ToolOutcome> RunAsync(string tool, UnlockedCredential credential, JsonObject args, ToolContext context, CancellationToken ct);
 
@@ -286,6 +300,19 @@ public static class ConnectorTools
             JsonValue v when v.TryGetValue<string>(out var s) => s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             _ => [],
         };
+
+    /// <summary>The ids of files in an argument: an array of numbers (or of texts with one), one number, or a text with commas; what is no id is 0.</summary>
+    public static IReadOnlyList<long> Ids(JsonObject args, string key)
+    {
+        static long One(string text) => long.TryParse(text.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) ? id : 0;
+        static IEnumerable<long> Of(JsonNode? node) => node is JsonValue v
+            ? (v.TryGetValue<string>(out var s) ? s : v.ToJsonString()).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(One)
+            : [];
+        return (args[key] is JsonArray a ? a.SelectMany(Of) : Of(args[key])).Distinct().ToList();
+    }
+
+    /// <summary>A list of ids of files.</summary>
+    public static JsonObject Files(string description) => new() { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "integer" }, ["description"] = description };
 
     public static string Cut(string text, int max) => text.Length <= max ? text : text[..max];
 }

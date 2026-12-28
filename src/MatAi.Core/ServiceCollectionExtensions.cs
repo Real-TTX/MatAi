@@ -11,6 +11,7 @@ using MatAi.Core.Connectors.Mail;
 using MatAi.Core.Connectors.Web;
 using MatAi.Core.Connectors.WhatsApp;
 using MatAi.Core.Data;
+using MatAi.Core.Files;
 using MatAi.Core.Gateway;
 using MatAi.Core.Mail;
 using MatAi.Core.Maintenance;
@@ -78,6 +79,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ConnectorRegistry>();
         services.AddSingleton<ConnectorSignal>();
         services.AddScoped<IConnectorReplier, ConnectorReplier>();
+        services.TryAddScoped<IAutomationAttachments, NoAutomationAttachments>();
         services.AddScoped<ConnectorEventService>();
         services.AddHostedService<ConnectorWorker>();
 
@@ -96,7 +98,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<UsageService>();
         services.AddScoped<LimitService>();
         services.AddScoped<GatewayService>();
+        services.AddScoped<ChatFileService>();
         services.AddScoped<ConversationService>();
+        services.AddScoped<ConversationContext>();
         services.AddScoped<AssistantService>();
         services.AddScoped<CredentialService>();
         services.AddScoped<AgentService>();

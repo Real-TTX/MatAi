@@ -44,6 +44,7 @@
     <section class="mat-card ai-section">
         <div class="mat-card__head"><h2 class="mat-card__title">May use</h2></div>
         <div class="mat-card__body mat-stack">
+            <label class="mat-check"><input asp-for="Input.Files" type="checkbox" /><span class="mat-check__text">Files: read what is attached and make files</span></label>
             @if (Model.Credentials.Count == 0)
             {
                 <p class="mat-muted">The vault is empty. <a href="/Credentials/Edit">Add a connector</a> first: a mailbox, WhatsApp, the web, a browser, a server, an API or an MCP server.</p>

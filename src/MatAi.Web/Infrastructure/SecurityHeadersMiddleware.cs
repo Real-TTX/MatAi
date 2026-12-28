@@ -5,12 +5,15 @@ namespace MatAi.Web.Infrastructure;
 /// <summary>
 /// The security headers of every answer: no sniffing, no referrer, a content security policy that allows only MatAi's own files (no inline script or style,
 /// the pages have none). Pages may be framed only by MatAi itself, except the embedded page of a public assistant (<c>/a/{slug}?embed=1</c>): the sites of
-/// its allowed origins may frame it (<c>frame-ancestors</c>), every other site may not.
+/// its allowed origins may frame it (<c>frame-ancestors</c>), every other site may not. The files of the chat (<c>/chat/files</c>) get a policy that allows nothing.
 /// </summary>
 public sealed class SecurityHeadersMiddleware
 {
     private const string Policy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; "
                                   + "manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
+
+    /// <summary>What a person or a tool brought is shown without any right: no script, no style, nothing loaded, an origin of its own.</summary>
+    private const string FilePolicy = "sandbox; default-src 'none'";
 
     private readonly RequestDelegate _next;
 
@@ -35,7 +38,7 @@ public sealed class SecurityHeadersMiddleware
             headers["X-Content-Type-Options"] = "nosniff";
             headers["Referrer-Policy"] = "no-referrer";
             headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
-            headers["Content-Security-Policy"] = Policy + "; frame-ancestors " + ancestors;
+            headers["Content-Security-Policy"] = (path.StartsWithSegments("/chat/files") ? FilePolicy : Policy) + "; frame-ancestors " + ancestors;
             if (!embedded)
             {
                 headers["X-Frame-Options"] = "SAMEORIGIN";

@@ -25,6 +25,9 @@ public static class RunView
     {
         AgentRunner.SshExec => "terminal",
         AgentRunner.SshReadFile => "file-text",
+        FileTools.List or FileTools.Read => "file-text",
+        FileTools.View => "image",
+        FileTools.Create => "file-plus",
         AgentRunner.HttpRequest => "globe",
         AgentRunner.Mcp => "plug",
         _ when tool.StartsWith("mail_", StringComparison.Ordinal) => "mail",

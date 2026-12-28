@@ -92,6 +92,7 @@ else
                                             @foreach (var src in images) { <img src="@src" alt="Attached image" /> }
                                         </div>
                                     }
+                                    <partial name="_Files" model="Model.Files.GetValueOrDefault(m.Id)" />
                                     @if (!string.IsNullOrEmpty(m.Content)) { <div class="ai-msg__body">@m.Content</div> }
                                 </div>
                             }
@@ -100,6 +101,7 @@ else
                                 if (m.ToolRunId is { } runId && Model.Runs.TryGetValue(runId, out var run))
                                 {
                                     <partial name="_ToolRun" model="run" />
+                                    <partial name="_Files" model="Model.Files.GetValueOrDefault(m.Id)" />
                                 }
                             }
                             else if (m.ToolCalls is not null && string.IsNullOrEmpty(m.Content))

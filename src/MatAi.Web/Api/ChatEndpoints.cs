@@ -4,6 +4,7 @@ using MatAi.Core.Agents;
 using MatAi.Core.Chat;
 using MatAi.Core.Configuration;
 using MatAi.Core.Entities;
+using MatAi.Core.Files;
 using MatAi.Core.Gateway;
 using MatAi.Web.Support;
 using Microsoft.AspNetCore.Antiforgery;
@@ -20,10 +21,11 @@ namespace MatAi.Web.Api;
 /// and the turn goes on in the same events.
 /// <c>POST /chat/api/edit</c> changes the last question and asks it again (the same events as send); <c>rename</c>, <c>pin</c> and <c>delete</c> change the list at the
 /// side and answer JSON. Every call reaches only the person's own conversations.
+/// The files of a question are uploaded before it (<see cref="ChatFileEndpoints"/>) and named by their ids in <c>files</c>; the start event tells them as they are kept.
 /// </summary>
 public static class ChatEndpoints
 {
-    public sealed record SendBody(long? ConversationId, string? Model, string? Content, List<string>? Images, long? AgentId = null);
+    public sealed record SendBody(long? ConversationId, string? Model, string? Content, List<string>? Images, long? AgentId = null, List<long>? Files = null);
 
     public sealed record DecideBody(long RunId, bool Approve);
 
@@ -38,8 +40,10 @@ public static class ChatEndpoints
     public static void MapChatApi(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup("/chat/api").RequireAuthorization().DisableAntiforgery().AddEndpointFilter(ValidateAntiforgeryAsync);
+        api.MapChatFileUpload();
+        app.MapChatFiles();
 
-        api.MapPost("/send", async (HttpContext http, ConversationService conversations, VirtualModelService models, GatewayService gateway, SystemConfigService config, AgentService agents, AgentRunner runner, CancellationToken ct) =>
+        api.MapPost("/send", async (HttpContext http, ConversationService conversations, VirtualModelService models, GatewayService gateway, SystemConfigService config, AgentService agents, AgentRunner runner, ChatFileService files, ConversationContext context, CancellationToken ct) =>
         {
             var body = await ReadAsync<SendBody>(http, ct);
             var userId = http.User.GetUserId()!.Value;
@@ -50,9 +54,21 @@ public static class ChatEndpoints
 
             var content = body?.Content?.Trim() ?? string.Empty;
             var images = body?.Images ?? [];
-            if (content.Length == 0 && images.Count == 0)
+            var attached = body?.Files ?? [];
+            if (content.Length == 0 && images.Count == 0 && attached.Count == 0)
             {
                 return Problem("Write a question.");
+            }
+
+            if (attached.Count > ChatFileService.MaxPerMessage)
+            {
+                return Problem($"Attach at most {ChatFileService.MaxPerMessage} files.");
+            }
+
+            var uploads = await files.UnsentAsync(userId, attached, ct);
+            if (uploads is null)
+            {
+                return Problem("An attached file is gone. Attach it again.");
             }
 
             if (content.Length > ConversationService.MaxMessageChars)
@@ -78,7 +94,7 @@ public static class ChatEndpoints
             // An agent is chosen with the first question; the conversation stays its.
             if ((existing is null ? body?.AgentId : existing.AgentId) is { } agentId)
             {
-                return await AgentTurnAsync(http, conversations, agents, runner, existing, agentId, content, images.Count, userId, ct);
+                return await AgentTurnAsync(http, conversations, agents, runner, existing, agentId, content, images, uploads, userId, ct);
             }
 
             var model = await AllowedModelAsync(http, models, body?.Model, ct);
@@ -87,9 +103,9 @@ public static class ChatEndpoints
                 return Problem("You may not use this model.");
             }
 
-            if (images.Count > 0 && !model.Vision)
+            if ((images.Count > 0 || uploads.Any(f => f.Kind == ChatFileKind.Image)) && !model.Vision)
             {
-                return Problem($"The model '{model.Name}' does not read images. Choose a model for images.");
+                return await BlindAsync(http, models, model.Name, ct);
             }
 
             Conversation? conversation;
@@ -103,16 +119,16 @@ public static class ChatEndpoints
             }
             else
             {
-                conversation = await conversations.CreateAsync(userId, model.Name, content, ct);
+                conversation = await conversations.CreateAsync(userId, model.Name, TitleText(content, uploads), ct);
             }
 
-            await conversations.AddMessageAsync(conversation.Id, "user", content, images);
-            return await AnswerAsync(http, conversations, gateway, userId, conversation.Id, model.Name, ct);
+            await conversations.AddMessageAsync(conversation.Id, "user", content, images, files: attached);
+            return await AnswerAsync(http, conversations, gateway, context, userId, conversation.Id, model, uploads, ct);
         });
 
         MapAgentDecisions(api);
 
-        api.MapPost("/regenerate", async (HttpContext http, ConversationService conversations, VirtualModelService models, GatewayService gateway, SystemConfigService config, CancellationToken ct) =>
+        api.MapPost("/regenerate", async (HttpContext http, ConversationService conversations, VirtualModelService models, GatewayService gateway, SystemConfigService config, ChatFileService files, ConversationContext context, CancellationToken ct) =>
         {
             var body = await ReadAsync<RegenerateBody>(http, ct);
             if (!(await config.GetAsync(ct)).ChatEnabled)
@@ -138,12 +154,19 @@ public static class ChatEndpoints
                 return Problem("You may not use this model.");
             }
 
+            var question = conversation.Messages.LastOrDefault(m => m.Role == "user");
+            var attached = question is null ? [] : (await files.ByMessageAsync(conversation, ct)).GetValueOrDefault(question.Id) ?? [];
+            if (!model.Vision && question is not null && (ConversationService.ImagesOf(question).Count > 0 || attached.Any(f => f.Kind == ChatFileKind.Image)))
+            {
+                return await BlindAsync(http, models, model.Name, ct);
+            }
+
             await conversations.RemoveLastAnswerAsync(userId, conversation.Id, ct);
-            return await AnswerAsync(http, conversations, gateway, userId, conversation.Id, model.Name, ct);
+            return await AnswerAsync(http, conversations, gateway, context, userId, conversation.Id, model, attached, ct);
         });
 
-        // Edit and resend: the last question changed, asked in its place (its images stay); its answer and what came after are gone.
-        api.MapPost("/edit", async (HttpContext http, ConversationService conversations, VirtualModelService models, GatewayService gateway, SystemConfigService config, CancellationToken ct) =>
+        // Edit and resend: the last question changed, asked in its place (its files and images stay); its answer and what came after are gone.
+        api.MapPost("/edit", async (HttpContext http, ConversationService conversations, VirtualModelService models, GatewayService gateway, SystemConfigService config, ChatFileService files, ConversationContext context, CancellationToken ct) =>
         {
             var body = await ReadAsync<SendBody>(http, ct);
             if (!(await config.GetAsync(ct)).ChatEnabled)
@@ -182,24 +205,25 @@ public static class ChatEndpoints
             }
 
             var images = ConversationService.ImagesOf(before);
-            if (content.Length == 0 && images.Count == 0)
+            var attached = (await files.ByMessageAsync(conversation, ct)).GetValueOrDefault(before.Id) ?? [];
+            if (content.Length == 0 && images.Count == 0 && attached.Count == 0)
             {
                 return Problem("Write a question.");
             }
 
-            if (images.Count > 0 && !model.Vision)
+            if ((images.Count > 0 || attached.Any(f => f.Kind == ChatFileKind.Image)) && !model.Vision)
             {
-                return Problem($"The model '{model.Name}' does not read images. Choose a model for images.");
+                return await BlindAsync(http, models, model.Name, ct);
             }
 
-            await conversations.RemoveLastQuestionAsync(userId, conversation.Id, ct);
+            var removed = await conversations.RemoveLastQuestionAsync(userId, conversation.Id, ct);
             if (conversation.VirtualModel != model.Name)
             {
                 await conversations.SetModelAsync(userId, conversation.Id, model.Name, ct);
             }
 
-            await conversations.AddMessageAsync(conversation.Id, "user", content, images);
-            return await AnswerAsync(http, conversations, gateway, userId, conversation.Id, model.Name, ct);
+            await conversations.AddMessageAsync(conversation.Id, "user", content, images, files: removed?.Files);
+            return await AnswerAsync(http, conversations, gateway, context, userId, conversation.Id, model, attached, ct);
         });
 
         api.MapPost("/rename", async (HttpContext http, ConversationService conversations, CancellationToken ct) =>
@@ -270,7 +294,8 @@ public static class ChatEndpoints
     }
 
     /// <summary>The person's question to an agent and the agent's turn, as events.</summary>
-    private static async Task<IResult> AgentTurnAsync(HttpContext http, ConversationService conversations, AgentService agents, AgentRunner runner, Conversation? existing, long agentId, string content, int images, long userId, CancellationToken ct)
+    private static async Task<IResult> AgentTurnAsync(HttpContext http, ConversationService conversations, AgentService agents, AgentRunner runner, Conversation? existing, long agentId, string content,
+        List<string> images, IReadOnlyList<ChatFile> uploads, long userId, CancellationToken ct)
     {
         var agent = await agents.FindAsync(agentId, ct);
         if (agent is null || !AgentService.MayTalk(agent, http.User.GetRole()))
@@ -278,21 +303,21 @@ public static class ChatEndpoints
             return Problem(existing is null ? "This agent is not available to you." : "The agent of this conversation is not available any more.");
         }
 
-        if (images > 0)
+        if (uploads.Count > 0 && !agent.Files)
         {
-            return Problem("An agent reads text only.");
+            return Problem($"The agent {agent.Name} takes no files.");
         }
 
-        if (content.Length == 0)
+        if ((images.Count > 0 || uploads.Any(f => f.Kind == ChatFileKind.Image)) && !await runner.SeesAsync(agent, ct))
         {
-            return Problem("Write a question.");
+            return Problem($"The agent {agent.Name} uses the model '{agent.VirtualModel}', which does not read images.");
         }
 
-        var conversation = existing ?? await conversations.CreateAsync(userId, agent.VirtualModel, content, ct, agent.Id);
+        var conversation = existing ?? await conversations.CreateAsync(userId, agent.VirtualModel, TitleText(content, uploads), ct, agent.Id);
         await runner.DropOpenCallsAsync(conversation.Id, ct);
-        await conversations.AddMessageAsync(conversation.Id, "user", content);
+        await conversations.AddMessageAsync(conversation.Id, "user", content, images, files: uploads.Select(f => f.Id).ToList());
         var sse = new Sse(http.Response);
-        await sse.WriteAsync(new JsonObject { ["type"] = "start", ["conversationId"] = conversation.Id, ["title"] = conversation.Title, ["model"] = agent.VirtualModel, ["agent"] = agent.Name });
+        await sse.WriteAsync(new JsonObject { ["type"] = "start", ["conversationId"] = conversation.Id, ["title"] = conversation.Title, ["model"] = agent.VirtualModel, ["agent"] = agent.Name, ["files"] = ChatFileService.Describe(uploads) });
         await runner.RunAsync(agent, new AgentPerson(userId, http.User.GetUsername() ?? "?"), conversation.Id, ev => sse.WriteAsync(ForPage(ev)), ct);
         return Results.Empty;
     }
@@ -309,13 +334,15 @@ public static class ChatEndpoints
     }
 
     /// <summary>Streams the answer to the conversation as it is now and saves it (also a stopped or broken one, marked so).</summary>
-    private static async Task<IResult> AnswerAsync(HttpContext http, ConversationService conversations, GatewayService gateway, long userId, long conversationId, string model, CancellationToken ct)
+    private static async Task<IResult> AnswerAsync(HttpContext http, ConversationService conversations, GatewayService gateway, ConversationContext context, long userId, long conversationId, VirtualModel model,
+        IReadOnlyList<ChatFile> files, CancellationToken ct)
     {
         var conversation = (await conversations.GetAsync(userId, conversationId, CancellationToken.None))!;
         var sse = new Sse(http.Response);
-        await sse.WriteAsync(new JsonObject { ["type"] = "start", ["conversationId"] = conversation.Id, ["title"] = conversation.Title, ["model"] = model });
+        await sse.WriteAsync(new JsonObject { ["type"] = "start", ["conversationId"] = conversation.Id, ["title"] = conversation.Title, ["model"] = model.Name, ["files"] = ChatFileService.Describe(files) });
 
-        var (call, error) = await gateway.PrepareChatAsync(GatewayCaller.ForUser(userId), ConversationService.RequestOf(conversation, model), ct: ct);
+        var request = await context.RequestAsync(conversation, model.Name, new ContextOptions(model.Vision), CancellationToken.None);
+        var (call, error) = await gateway.PrepareChatAsync(GatewayCaller.ForUser(userId), request, ct: ct);
         if (call is null)
         {
             await sse.WriteAsync(new JsonObject { ["type"] = "error", ["message"] = error!.Message });
@@ -332,7 +359,7 @@ public static class ChatEndpoints
 
         if (outcome.Text.Length > 0)
         {
-            var message = await conversations.AddMessageAsync(conversation.Id, "assistant", outcome.Text, model: model, incomplete: outcome.Cancelled || outcome.Error is not null);
+            var message = await conversations.AddMessageAsync(conversation.Id, "assistant", outcome.Text, model: model.Name, incomplete: outcome.Cancelled || outcome.Error is not null);
             if (outcome.Error is null)
             {
                 await sse.WriteAsync(new JsonObject { ["type"] = "done", ["messageId"] = message.Id });
@@ -350,6 +377,16 @@ public static class ChatEndpoints
     {
         var allowed = await models.ChatModelsForAsync(http.User.GetRole(), ct);
         return allowed.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The first line of a question names its conversation; without words the first file does.</summary>
+    private static string TitleText(string content, IReadOnlyList<ChatFile> files) => content.Length == 0 && files.Count > 0 ? files[0].Name : content;
+
+    /// <summary>A picture for a model that does not see: the sentence names the models that do, of those the person may use.</summary>
+    private static async Task<IResult> BlindAsync(HttpContext http, VirtualModelService models, string model, CancellationToken ct)
+    {
+        var seeing = (await models.ChatModelsForAsync(http.User.GetRole(), ct)).Where(m => m.Vision).Select(m => m.Name).Take(3).ToList();
+        return Problem($"The model '{model}' does not read images. " + (seeing.Count == 0 ? "Choose a model for images." : $"Choose one that does: {string.Join(", ", seeing)}."));
     }
 
     private static IResult Problem(string message) => Results.Json(new { error = message }, statusCode: StatusCodes.Status400BadRequest);

@@ -41,6 +41,7 @@ public sealed record McpHints(bool? ReadOnly, bool? Destructive);
 /// <item>Reading a file and an HTTP <c>GET</c>/<c>HEAD</c> run without asking; another method waits unless the list allows <c>METHOD /path</c>, and <c>DELETE</c>
 /// always waits. A path that leaves the token's base address is refused.</item>
 /// <item>An MCP tool that says it only reads runs; one that says it is destructive always waits; another runs when the list names it.</item>
+/// <item>The tools for the files of the conversation run (<see cref="File"/>): they reach nothing else and never replace a file.</item>
 /// <item><see cref="Agent.AskAlways"/> makes every call wait. A credential that is not granted is refused.</item>
 /// </list>
 /// </summary>
@@ -249,6 +250,34 @@ public static partial class ToolRules
         return checks.All(line => own.Any(pattern => Matches(pattern, line)))
             ? ToolDecision.Run
             : ToolDecision.Ask($"{tool} sends, changes or acts in your name and is not on the agent's list.");
+    }
+
+    /// <summary>
+    /// A built-in tool for the files of the conversation: reading, looking and making a new file run (nothing leaves the conversation and nothing is replaced).
+    /// What <c>file_create</c> makes is text: another extension, an empty content or more than its cap is refused.
+    /// </summary>
+    public static ToolDecision File(Agent agent, string tool, string? name = null, string? content = null)
+    {
+        if (tool == FileTools.Create)
+        {
+            var extension = Path.GetExtension(Files.FileTypes.CleanName(name));
+            if (string.IsNullOrWhiteSpace(name) || !Files.FileTypes.IsTextExtension(extension))
+            {
+                return ToolDecision.Refuse("file_create makes text files: name one with an extension such as .md, .txt, .csv, .json, .html, .xml, .svg, .yaml or that of source code.");
+            }
+
+            if (string.IsNullOrEmpty(content))
+            {
+                return ToolDecision.Refuse("The file has no content.");
+            }
+
+            if (System.Text.Encoding.UTF8.GetByteCount(content) > FileTools.MaxCreateBytes)
+            {
+                return ToolDecision.Refuse("The file is larger than 1 MB.");
+            }
+        }
+
+        return agent.AskAlways ? ToolDecision.Ask("This agent asks before every tool.") : ToolDecision.Run;
     }
 
     /// <summary>

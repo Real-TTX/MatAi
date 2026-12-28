@@ -7,6 +7,7 @@ using MatAi.Core.Configuration;
 using MatAi.Core.Connectors.Events;
 using MatAi.Core.Data;
 using MatAi.Core.Entities;
+using MatAi.Core.Files;
 using MatAi.Core.Mail;
 using MatAi.Core.Security;
 using Microsoft.EntityFrameworkCore;
@@ -49,6 +50,28 @@ public sealed class AutomationQueue
     public void Enqueue(AutomationWork work) => _channel.Writer.TryWrite(work);
 }
 
+/// <summary>What came with the message that started a run: the files in the run's conversation and what the agent is told about those left out.</summary>
+public sealed record AutomationFiles(IReadOnlyList<long> Files, IReadOnlyList<string> Notes)
+{
+    public static readonly AutomationFiles None = new([], []);
+}
+
+/// <summary>
+/// Brings the attachments of the event that started a run (<see cref="AutomationRun.EventId"/>) into its conversation, when the run begins: the worker asks once, before
+/// the run's first message is written, and hangs the files on it. Only for an agent with <see cref="Agent.Files"/>.
+/// </summary>
+public interface IAutomationAttachments
+{
+    /// <summary>Saves them through <paramref name="files"/> (bound to the run's conversation and owner); an error is a note, a failure never stops the run.</summary>
+    Task<AutomationFiles> CollectAsync(Automation automation, AutomationRun run, IToolFiles files, CancellationToken ct);
+}
+
+/// <summary>No event brings files.</summary>
+public sealed class NoAutomationAttachments : IAutomationAttachments
+{
+    public Task<AutomationFiles> CollectAsync(Automation automation, AutomationRun run, IToolFiles files, CancellationToken ct) => Task.FromResult(AutomationFiles.None);
+}
+
 /// <summary>
 /// The automations: an agent with a task that runs by itself (<see cref="AutomationSchedule"/>), on its webhook, or by hand. A run is the agent's turn
 /// (<see cref="AgentRunner"/>) on a conversation of the owner that the chat does not list, with the tags <c>automation</c> and <c>automation:&lt;name&gt;</c> and a
@@ -70,13 +93,17 @@ public sealed partial class AutomationService
     private readonly SystemConfigService _config;
     private readonly PublicAddress _address;
     private readonly IConnectorReplier _replier;
+    private readonly IAutomationAttachments _attachments;
+    private readonly ChatFileService _files;
     private readonly ConnectorSignal _signal;
     private readonly ILogger<AutomationService> _logger;
 
     public AutomationService(MatAiDbContext db, ConversationService conversations, AgentRunner runner, AutomationQueue queue, IMailSender mail, SystemConfigService config,
-        PublicAddress address, IConnectorReplier replier, ConnectorSignal signal, ILogger<AutomationService> logger)
+        PublicAddress address, IConnectorReplier replier, IAutomationAttachments attachments, ChatFileService files, ConnectorSignal signal, ILogger<AutomationService> logger)
     {
         _replier = replier;
+        _attachments = attachments;
+        _files = files;
         _signal = signal;
         _db = db;
         _conversations = conversations;
@@ -465,7 +492,7 @@ public sealed partial class AutomationService
             {
                 // The sender's conversation goes on: the agent remembers what was said.
                 run.ConversationId = existing;
-                await _conversations.AddMessageAsync(existing, "user", $"{label}:\n{run.Input}");
+                await FirstMessageAsync(automation, agent, run, $"{label}:\n{run.Input}", ct);
             }
             else
             {
@@ -479,7 +506,7 @@ public sealed partial class AutomationService
                     .ExecuteUpdateAsync(s => s.SetProperty(c => c.AutomationId, automation.Id).SetProperty(c => c.Title, title).SetProperty(c => c.ThreadKey, key), ct);
                 run.ConversationId = conversation.Id;
                 var task = run.Input is { Length: > 0 } input ? automation.Task + $"\n\n{label}:\n" + input : automation.Task;
-                await _conversations.AddMessageAsync(conversation.Id, "user", task);
+                await FirstMessageAsync(automation, agent, run, task, ct);
             }
         }
 
@@ -526,6 +553,33 @@ public sealed partial class AutomationService
             _ => AutomationRunStatus.Failed,
         };
         await EndAsync(run, status, outcome.Text, status is AutomationRunStatus.Done or AutomationRunStatus.Waiting ? null : outcome.Error ?? "MatAi stopped while it ran.", options.Used, automation);
+    }
+
+    /// <summary>The first message of a run, with the files its event brought.</summary>
+    private async Task FirstMessageAsync(Automation automation, Agent agent, AutomationRun run, string text, CancellationToken ct)
+    {
+        // The page shows the run while the files are fetched.
+        await _db.SaveChangesAsync(CancellationToken.None);
+        var brought = AutomationFiles.None;
+        if (agent.Files && run.EventId is not null)
+        {
+            try
+            {
+                brought = await _attachments.CollectAsync(automation, run, new ConversationFiles(_files, automation.OwnerUserId, run.ConversationId!.Value), ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "The attachments of run {Run} did not come", run.Id);
+                brought = new AutomationFiles([], ["The attachments could not be fetched."]);
+            }
+        }
+
+        if (brought.Notes.Count > 0)
+        {
+            text += "\n\n" + string.Join('\n', brought.Notes.Select(n => $"[{n}]"));
+        }
+
+        await _conversations.AddMessageAsync(run.ConversationId!.Value, "user", text, files: brought.Files);
     }
 
     /// <summary>The schedule: every automation whose time has come starts once (its next time is planned at once, also when it is skipped).</summary>
@@ -586,11 +640,23 @@ public sealed partial class AutomationService
         return automation is { WebhookEnabled: true, WebhookTokenHash: { } hash } && ClientKeys.FixedTimeEquals(hash, ClientKeys.Hash(token)) ? automation : null;
     }
 
+    /// <summary>The runs and events of more than a year ago; a run's transcript goes with it (its files from the disk too), a sender's conversation with its last run.</summary>
     public async Task<int> PruneAsync(CancellationToken ct = default)
     {
         var before = DateTime.UtcNow.AddDays(-ToolRunService.KeepDays);
         await _db.ConnectorEvents.Where(e => e.CreateDate < before && e.Status != ConnectorEventStatus.Pending).ExecuteDeleteAsync(ct);
-        return await _db.AutomationRuns.Where(r => r.CreateDate < before && r.Status != AutomationRunStatus.Waiting).ExecuteDeleteAsync(ct);
+        var old = _db.AutomationRuns.Where(r => r.CreateDate < before && r.Status != AutomationRunStatus.Waiting);
+        var transcripts = await old.Where(r => r.ConversationId != null).Select(r => r.ConversationId!.Value).Distinct().ToListAsync(ct);
+        var removed = await old.ExecuteDeleteAsync(ct);
+        foreach (var conversation in transcripts)
+        {
+            if (!await _db.AutomationRuns.AnyAsync(r => r.ConversationId == conversation, ct))
+            {
+                await _conversations.DropAsync(conversation, ct);
+            }
+        }
+
+        return removed;
     }
 
     public static string StatusLabel(AutomationRunStatus status) => status switch

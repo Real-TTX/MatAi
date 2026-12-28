@@ -30,11 +30,15 @@ RUN BUILD_DATE="${BuildDate:-$(date -u +%Y%m%d)}" && \
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
+# MALLOC_*: glibc gives the large buffers of a decoded picture back to the system instead of keeping them in its arenas.
 ENV HTTP_PORTS=2310 \
     ASPNETCORE_ENVIRONMENT=Production \
     MatAi__DataPath=/data \
     DOTNET_gcServer=0 \
-    DOTNET_TieredPGO=1
+    DOTNET_TieredPGO=1 \
+    MALLOC_ARENA_MAX=2 \
+    MALLOC_MMAP_THRESHOLD_=131072 \
+    MALLOC_TRIM_THRESHOLD_=131072
 
 # Database, settings and the keys of Data Protection (cookies, the encrypted provider keys): one volume, owned by the unprivileged user of the image
 # (MatAi needs no Docker socket and no root).
