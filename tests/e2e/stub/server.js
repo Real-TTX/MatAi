@@ -11,9 +11,23 @@ const models = ['llama3.1:8b', 'qwen2.5:7b', 'nomic-embed-text'];
 
 // The answer: "code: <language>" answers with a code block in that language, "long: <n>" with n paragraphs (a long answer to scroll; it streams slowly, so
 // that Stop and "Jump to latest" can be tried), anything else with a short text that says what it saw.
+// The text of a message, also of one in parts (a question with pictures).
+function textOf(message) {
+  const content = message?.content;
+  if (typeof content === 'string') { return content; }
+  return Array.isArray(content) ? content.filter(p => p.type === 'text').map(p => p.text).join('\n') : '';
+}
+
 function questionOf(messages) {
   const last = [...messages].reverse().find(m => m.role === 'user');
-  return typeof last?.content === 'string' ? last.content : 'your question';
+  return textOf(last).trim() || 'your question';
+}
+
+// What it saw of the files: the pictures and the marked texts of all messages.
+function filesOf(messages) {
+  const parts = messages.flatMap(m => Array.isArray(m.content) ? m.content : []);
+  const names = messages.filter(m => m.role === 'user').flatMap(m => [...textOf(m).matchAll(/<file id="\d+" name="([^"]+)"/g)].map(f => f[1]));
+  return { pictures: parts.filter(p => p.type === 'image_url').length, names };
 }
 
 function reply(messages) {
@@ -27,7 +41,9 @@ function reply(messages) {
     return Array.from({ length: Math.min(200, Number(long[1])) }, (_, i) => `Paragraph ${i + 1} of a long answer from the test server.`).join('\n\n') + '\n\nThe end of the long answer.';
   }
   const system = messages.filter(m => m.role === 'system').length;
-  return `This is the test server answering "${question.slice(0, 80)}".\n\n- It saw ${messages.length} message(s), ${system} of them instructions.\n- **No real model** was asked.`;
+  const files = filesOf(messages);
+  const seen = files.pictures || files.names.length ? `\n- It got ${files.pictures} picture(s) and the text of ${files.names.length ? files.names.join(', ') : 'no file'}.` : '';
+  return `This is the test server answering "${question.slice(0, 80)}".\n\n- It saw ${messages.length} message(s), ${system} of them instructions.\n- **No real model** was asked.${seen}`;
 }
 
 // An agent's turn: a tool call for "run:" / "read:", the result after a tool message, else null (the usual answer).
@@ -41,7 +57,9 @@ function agent(body) {
     return { role: 'assistant', content: 'The tool answered: ' + lines[lines.length - 1] };
   }
   const user = [...messages].reverse().find(m => m.role === 'user');
-  const text = typeof user?.content === 'string' ? user.content.trim() : '';
+  const text = textOf(user).trim();
+  // The pictures of the tool results come in a message of their own after them.
+  if (text.startsWith('The pictures of the tool results above')) { return { role: 'assistant', content: `The tool showed ${last.content.filter(p => p.type === 'image_url').length} picture(s).` }; }
   // Like a model, it reads the instruction of the first line (an automation's webhook input follows below it).
   const first = text.split('\n')[0].trim();
   // "tool: <name> <json>": any tool it is offered, with those arguments (an MCP tool such as matos__list_apps).

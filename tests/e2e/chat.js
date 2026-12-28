@@ -2,7 +2,7 @@
 // the composer (Enter sends, Shift+Enter is a new line), a streamed answer in Markdown, copy, a code block with its language and its copy button, regenerate,
 // edit and resend (a refusal changes nothing), the live region, a long answer that is followed while the person is at the end ("Jump to latest" when they scrolled up) and stopped, the list at the side
 // (groups as headings, rename, pin, search, new chat, delete with its question, hidden on a wide screen and remembered, the focus kept), an agent as the
-// assistant, an image for a model that reads images (the model is changed to one), a phone (a modal drawer, Escape, the composer on the screen, the button
+// assistant, an image for a model that reads images (files.js has the files), a phone (a modal drawer, Escape, the composer on the screen, the button
 // sends) and, with
 // MATAI_E2E_STUB_URL and the site started with MAT_FRAME_ANCESTORS=<that address>, the chat in a frame of another origin as in the window of MatOS.
 // It returns the address of the chat it leaves behind (the pages of run.js are checked light, dark and on a phone); sweep() in run.js removes it.
@@ -166,7 +166,7 @@ module.exports = async function checkChat({ base, page, browser, cookies, tag, e
   expect(await page.locator(`li[data-conv="${throwaway}"]`).count() === 0, 'the deleted chat is gone, and the open chat with it');
   if (shots) { await page.goto(`${base}/Chat?c=${conversation}`); await page.screenshot({ path: `${shots}/chat.png` }); }
 
-  console.log('the assistant picker: an agent instead of the model; images for a model that reads them');
+  console.log('the assistant picker: an agent instead of the model; an image for a model that reads them');
   await page.goto(base + '/Agents/Edit');
   await page.fill('[name="Input.Name"]', `${tag}-helper`);
   await page.selectOption('[name="Input.VirtualModel"]', model);
@@ -188,20 +188,18 @@ module.exports = async function checkChat({ base, page, browser, cookies, tag, e
     await page.waitForLoadState('networkidle');
   }
   if (chatModelId) {
-    expect(await page.locator('[data-attach]').isHidden(), 'a model that reads no images offers no attachment');
     await page.goto(`${base}/Models/Edit?id=${chatModelId}`);
     await page.check('[name="Input.Vision"]');
     await Promise.all([page.waitForLoadState('networkidle'), page.click('.mat-btn-row button.mat-btn--primary')]);
     await page.goto(base + '/Chat');
     await page.locator('#chat-composer [data-model]').selectOption(model);
-    expect(await page.locator('[data-attach]').isVisible(), 'a model that reads images offers to attach them');
     // A PNG of one pixel.
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
     await page.locator('#chat-composer input[type=file]').setInputFiles({ name: 'pixel.png', mimeType: 'image/png', buffer: png });
-    await page.locator('.ai-composer__files img').waitFor({ timeout: 5000 });
+    await page.locator('.ai-attach .ai-file__face img').waitFor({ timeout: 5000 });
     await textarea.fill(`Image ${tag}`);
     await textarea.press('Enter');
-    expect(await answered(page, 'test server') && await page.locator('.ai-msg--user .ai-msg__images img').count() === 1, 'the image goes with the question and the model answers');
+    expect(await answered(page, 'test server') && await page.locator('.ai-msg--user .ai-file-picture img').count() === 1, 'the image goes with the question and the model answers');
     await idle(page);
     expect(await page.locator('.ai-composer__files').isHidden(), 'the composer is empty again');
     const imageChat = new URL(page.url()).searchParams.get('c');

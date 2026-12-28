@@ -26,6 +26,7 @@
 // MATAI_E2E_IMAP and MATAI_E2E_SMTP a mail server whose mail starts an automation that answers): connectors.js.
 const { chromium } = require('playwright-core');
 const checkChat = require('./chat');
+const checkFiles = require('./files');
 const checkConnectors = require('./connectors');
 const { execFileSync } = require('child_process');
 
@@ -106,7 +107,7 @@ async function sweep(page) {
   // The chats of the check (by their first question or the name it gave them), through the chat's own API with the token of the page.
   await page.goto(base + '/Chat');
   const chats = await page.$$eval('li[data-conv]', items => items
-    .filter(li => /Hello from the browser check|run: uptime|Renamed e2e|Throwaway e2e|Image e2e|tool: web_fetch|tool: browser_/.test(li.textContent))
+    .filter(li => /Hello from the browser check|run: uptime|Renamed e2e|Throwaway e2e|Image e2e|Files e2e|tool: file_|tool: web_fetch|tool: browser_/.test(li.textContent))
     .map(li => Number(li.getAttribute('data-conv'))));
   for (const id of chats) {
     await page.evaluate(conversationId => fetch('/chat/api/delete', {
@@ -270,6 +271,7 @@ async function layoutOk(page, label) {
   expect((await page.locator('main').innerText()).includes(`Bound ${tag}`), 'the Connections page lists the bound app');
 
   const chatPage = await checkChat({ base, page, browser, cookies, tag, expect, layoutOk, stubUrl, shots: process.env.MATAI_E2E_SHOTS, chatModelId, expectedErrors });
+  const filesPage = await checkFiles({ base, page, browser, cookies, tag, expect, layoutOk, idOf, submit, shots: process.env.MATAI_E2E_SHOTS, expectedErrors });
   const connectorPages = await checkConnectors({ base, page, tag, expect, submit, idOf, confirmed, stubUrl });
 
   const agentPages = [];
@@ -534,7 +536,7 @@ async function layoutOk(page, label) {
   }
 
   console.log('every page: light, dark, phone');
-  const pages = [...agentPages, ...chatgptPages, ...connectorPages, '/', '/Chat', chatPage, '/Profiles', `/Profiles/Edit?id=${profileId}`, '/Models', `/Models/Edit?id=${localModelId}`, '/Models/Edit', '/Agents/Edit',
+  const pages = [...agentPages, ...chatgptPages, ...connectorPages, '/', '/Chat', chatPage, filesPage, '/Profiles', `/Profiles/Edit?id=${profileId}`, '/Models', `/Models/Edit?id=${localModelId}`, '/Models/Edit', '/Agents/Edit',
     '/Assistants/Edit', '/Policies/Edit', '/Policies', policyHref, '/Clients', '/Clients/Edit',
     '/Usage', '/Usage?by=model', '/Prices', '/Assistants', '/Users', '/Activity', '/Connections', '/Settings', '/Account/Profile', '/Account/Security'];
   for (const [label, options] of views) {
