@@ -413,7 +413,9 @@ trigger points, website, headless Chrome"): a **mailbox**, **WhatsApp**, the **w
 app password, iCloud, GMX, WEB.DE, Telekom, IONOS, Posteo, mailbox.org); *Another server* asks for them (TLS, STARTTLS, or none in the local network).
 Microsoft accounts are not offered: they allow only their own OAuth sign-in. Tools: `mail_folders`, `mail_list` (newest first, unread only, a search in subject,
 sender and text), `mail_read` (opened read-only: nothing is marked as read; HTML as text through `HtmlText`), `mail_send` (plain text; `reply_to` answers a
-mail in its thread: subject, In-Reply-To, References), `mail_move`. *Read only* offers no sending and no moving and refuses them. A mail is named by its UID in
+mail in its thread: subject, In-Reply-To, References), `mail_move`. `mail_read` lists the **attachments** with their numbers (`MailboxClient.Parts`: also photos in the
+text and forwarded mails, not the signature of a signed mail); `mail_attachment` brings them into the conversation (a read; without numbers all but the small pictures of
+a signature); `mail_send` takes `files` (ids of the conversation, 20 MB together), and the approval names them with their sizes. *Read only* offers no sending and no moving and refuses them. A mail is named by its UID in
 its folder.
 
 **WhatsApp** (`Connectors/WhatsApp`): Meta's official **Cloud API** (Graph API, `v21.0` unless the connector names another address): the phone number ID, a
@@ -422,10 +424,13 @@ free text only within 24 hours of the person's last message; Meta's refusal is w
 (`Api/ConnectorHooks.cs`, anonymous, limited per address): `GET` is Meta's check (`hub.verify_token`, compared in fixed time, then `hub.challenge` back),
 `POST` a delivery that counts only with `X-Hub-Signature-256` = HMAC-SHA256 of the body with the app secret (`WhatsAppWebhook.IsSigned`); its messages
 (`WhatsAppWebhook.Messages`: text, a button, a choice, a picture's caption, a location; a voice message is named, not heard) go to the automations of the
-number. Without an app secret the webhook takes nothing. An unofficial bridge (WhatsApp Web in a browser) is deliberately not built: it breaks Meta's terms.
+number, their media only by Meta's id (`WhatsAppIncoming.Media`). `whatsapp_send_file` uploads a file to Meta and sends it as a picture (JPEG, PNG, 5 MB) or a document
+(PDF, Office, texts), with its own name on the agent's list. Media is fetched in two steps (id, then address): the token goes only to https on a host of Meta or to the
+connector's own Graph API address, and no redirect is followed (`WhatsAppFiles.IsMeta`). Without an app secret the webhook takes nothing. An unofficial bridge (WhatsApp Web in a browser) is deliberately not built: it breaks Meta's terms.
 
 **Web** (`Connectors/Web`): `web_fetch` reads a page (at most 3 MB, five redirects) as text: the title, headings as `#`, lists as `-`, links numbered `[n]` and
-listed at the end, scripts, styles and hidden parts gone, the main part preferred (`HtmlText`, AngleSharp); `start` reads on after a cut. `web_search` asks a
+listed at the end, scripts, styles and hidden parts gone, the main part preferred (`HtmlText`, AngleSharp); `start` reads on after a cut. An address that is a PDF, a
+picture or an office document (by its bytes, at most 25 MB) becomes a file of the conversation, once, and the answer begins with its text. `web_search` asks a
 **SearXNG** of one's own (its JSON API; `search.formats: [html, json]`). Where it may go is the connector's **policy** (`WebPolicy`): public sites only unless
 *May reach the local network*, *Only these sites* and *Never these sites* (`example.com` with its sub-domains, `*.example.com` only those). `WebGuard.Check`
 refuses a scheme other than http(s), a user name in the address, a local name (`localhost`, `.local`, `.lan`, `.internal`, a name without a dot) and a
@@ -439,7 +444,12 @@ of browserless with its token). `browser_open` and `browser_read` give the page 
 numbered (links, buttons, fields, marked `data-matai-ref`); `browser_click` and `browser_type` (replace the field's text, Enter on request) use them by number
 and wait for a person unless allowed. One incognito context and page per connector, agent and conversation (`BrowserSessionKey`), kept ten minutes after its
 last step, at most eight. Every **navigation** of the page (also one a script or a link starts) is checked like the web tools, with the address the name
-resolves to; a refused one is aborted and the tool says why. Pop-ups are closed.
+resolves to; a refused one is aborted and the tool says why. `browser_screenshot` makes a picture of the page (the window, or the whole page up to 4000 px) a file of the
+conversation. Because a picture shows them, what a page **embeds** (pictures, frames) is checked too, except for the list of allowed sites: what lies in the local network
+or on a blocked site is missing. Pop-ups are closed.
+
+**Files** (`ConnectorFiles`): a tool that only brings files in or sends them out (`ToolOffer.NeedsFiles`) is not offered to an agent without *Files*, and its other tools
+get none (`NoToolFiles`). An id a call names must be a file of the conversation, else the whole call is refused.
 
 ### Messages that start automations
 
@@ -461,6 +471,9 @@ resolves to; a refused one is aborted and the tool says why. Pop-ups are closed.
 - **The run** gets the message as its input, labelled as data from outside, and a preamble that says the sender is not its owner and that what the message
   demands is not its task. With **One conversation per sender** (`ThreadPerSender`) the run continues the sender's conversation (`Conversation.ThreadKey`), so
   the agent remembers what was said.
+- **The attachments** (`ConnectorAttachments`): the event only names them (`ConnectorEvent.Attachments`), they are fetched when the run begins and hang on its first message:
+  at most ten files of 25 MB, of a mail without the small pictures of a signature, of WhatsApp pictures and documents (a voice message, a video or a sticker is only
+  named). What does not come is a sentence in that message, never a failed run.
 - **The answer** (`ReplyToSender`): when the run is *Done*, its last answer goes back the way the message came (`ConnectorReplier`): a reply mail from the
   mailbox (`Re:`, In-Reply-To the message; not from a read-only mailbox, never to a list), or a WhatsApp message to the number (then the message is marked as
   read). The run says when it went out (`RepliedUtc`) or why not (`ReplyError`); its page can send it again. The agent's tools still follow its rules: a
