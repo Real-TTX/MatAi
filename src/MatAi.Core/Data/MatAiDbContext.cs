@@ -33,6 +33,7 @@ public class MatAiDbContext : DbContext
     public DbSet<Price> Prices => Set<Price>();
     public DbSet<Conversation> Conversations => Set<Conversation>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
+    public DbSet<ChatFile> ChatFiles => Set<ChatFile>();
     public DbSet<Assistant> Assistants => Set<Assistant>();
     public DbSet<AssistantTranscript> AssistantTranscripts => Set<AssistantTranscript>();
     public DbSet<Credential> Credentials => Set<Credential>();
@@ -218,6 +219,21 @@ public class MatAiDbContext : DbContext
             e.HasOne(x => x.Conversation).WithMany(c => c.Messages).HasForeignKey(x => x.ConversationId).OnDelete(DeleteBehavior.Cascade);
         });
 
+        modelBuilder.Entity<ChatFile>(e =>
+        {
+            e.ToTable("ChatFile");
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.MediaType).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Kind).HasConversion<int>();
+            e.Property(x => x.Sha256).HasMaxLength(64).IsRequired();
+            e.Property(x => x.StorageKey).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Source).HasConversion<int>();
+            e.Property(x => x.TextNote).HasMaxLength(500);
+            e.HasIndex(x => x.StorageKey).IsUnique();
+            e.HasIndex(x => x.ConversationId);
+            e.HasIndex(x => x.UserId);
+        });
+
         modelBuilder.Entity<Assistant>(e =>
         {
             e.ToTable("Assistant");
@@ -271,6 +287,8 @@ public class MatAiDbContext : DbContext
             e.Property(x => x.Instructions).HasMaxLength(20000);
             e.Property(x => x.Access).HasConversion<int>();
             e.Property(x => x.AllowedCommands).HasMaxLength(4000);
+            // The agents from before the files get them too.
+            e.Property(x => x.Files).HasDefaultValue(true);
             e.HasIndex(x => x.Name).IsUnique().HasFilter("\"UpdateState\" <> 0");
             e.HasQueryFilter(x => x.UpdateState != UpdateState.Deleted);
         });
@@ -298,6 +316,7 @@ public class MatAiDbContext : DbContext
             e.Property(x => x.Arguments).HasMaxLength(20000).IsRequired();
             e.Property(x => x.Status).HasConversion<int>();
             e.Property(x => x.Reason).HasMaxLength(500);
+            e.Property(x => x.FileIds).HasMaxLength(1000);
             e.HasIndex(x => x.CreateDate);
             e.HasIndex(x => new { x.ConversationId, x.Status });
             e.HasIndex(x => new { x.AgentId, x.CreateDate });
@@ -375,7 +394,7 @@ public class MatAiDbContext : DbContext
 
     /// <summary>The entities whose delete is real (content and counts, see the class summary).</summary>
     private static bool HardDelete(AuditableEntity entity)
-        => entity is UsageRecord or PromptLog or Conversation or ChatMessage or AssistantTranscript or UserSession or ModelRoute or ClientModelLimit or AgentCredential or ToolRun or AutomationRun
+        => entity is UsageRecord or PromptLog or Conversation or ChatMessage or ChatFile or AssistantTranscript or UserSession or ModelRoute or ClientModelLimit or AgentCredential or ToolRun or AutomationRun
             or ConnectorEvent;
 
     /// <summary>Fills audit columns and turns deletes into soft deletes (except <see cref="HardDelete"/>).</summary>

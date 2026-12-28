@@ -15,6 +15,10 @@
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageReference Include="MailKit" Version="4.18.2" />
     <PackageReference Include="ModelContextProtocol.Core" Version="2.4.0" />
+    <!-- The text of a PDF; the pictures of the chat (the managed part and the native ones of the same version; Win32 and macOS come with SkiaSharp). -->
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
     <PackageReference Include="PuppeteerSharp" Version="26.0.0" />
     <PackageReference Include="SSH.NET" Version="2026.0.1" />
   </ItemGroup>

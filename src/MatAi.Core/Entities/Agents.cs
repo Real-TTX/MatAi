@@ -131,6 +131,9 @@ public class Agent : AuditableEntity
     /// <summary>Every tool call waits for approval, also a read and an allowed command.</summary>
     public bool AskAlways { get; set; }
 
+    /// <summary>Files: it reads what is attached to the conversation and makes text files (the built-in file tools).</summary>
+    public bool Files { get; set; } = true;
+
     /// <summary>The most model calls of one turn (each may ask for tools).</summary>
     public int MaxSteps { get; set; } = 8;
 
@@ -245,5 +248,12 @@ public class ToolRun : AuditableEntity
 
     public bool Truncated { get; set; }
 
+    /// <summary>The files it brought, made or showed: the ids of <see cref="ChatFile"/>, separated by commas.</summary>
+    public string? FileIds { get; set; }
+
     public int DurationMs { get; set; }
+
+    /// <summary>The ids of <see cref="FileIds"/>.</summary>
+    public IReadOnlyList<long> FileList
+        => string.IsNullOrEmpty(FileIds) ? [] : FileIds.Split(',').Select(id => long.TryParse(id, out var n) ? n : 0).Where(n => n > 0).ToList();
 }

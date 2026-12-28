@@ -18,7 +18,8 @@ public sealed record AgentInput(
     int MaxSteps,
     int TimeoutSeconds,
     int OutputLimit,
-    IReadOnlyList<long> CredentialIds);
+    IReadOnlyList<long> CredentialIds,
+    bool Files = true);
 
 /// <summary>
 /// The agents: their settings and their grants. A grant is the only way a credential reaches an agent (least privilege); saving replaces the grants as a whole.
@@ -133,6 +134,7 @@ public sealed partial class AgentService
         agent.Access = input.Access;
         agent.AllowedCommands = Blank(string.Join('\n', (input.AllowedCommands ?? string.Empty).Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0)));
         agent.AskAlways = input.AskAlways;
+        agent.Files = input.Files;
         agent.MaxSteps = input.MaxSteps;
         agent.TimeoutSeconds = input.TimeoutSeconds;
         agent.OutputLimit = input.OutputLimit;
