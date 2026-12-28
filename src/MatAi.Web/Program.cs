@@ -20,6 +20,12 @@ if (args.Contains("--healthcheck"))
     return await HealthCheck.RunAsync();
 }
 
+// The reader of a file from outside: this program once more, small and on its own (FileReader starts it).
+if (args is [MatAi.Core.Files.FileReader.Command, ..])
+{
+    return MatAi.Core.Files.FileReader.Run(args);
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // ---------------------------------------------------------------------------

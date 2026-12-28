@@ -126,6 +126,26 @@ public sealed class ConversationService
         await _files.DeleteOfConversationAsync(id, ct);
     }
 
+    /// <summary>
+    /// Adds a person's question with its files; null, and nothing is changed, when one of them went with another question in the meantime (sent twice at the same
+    /// moment).
+    /// </summary>
+    public async Task<ChatMessage?> AskAsync(long conversationId, string content, IReadOnlyList<string>? images = null, IReadOnlyCollection<long>? files = null)
+    {
+        await using var transaction = await _db.Database.BeginTransactionAsync(CancellationToken.None);
+        var message = await AddMessageAsync(conversationId, "user", content, images, files: files);
+        var wanted = files?.Distinct().Count() ?? 0;
+        if (wanted > 0 && await _db.ChatFiles.CountAsync(f => f.MessageId == message.Id, CancellationToken.None) != wanted)
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            _db.Entry(message).State = EntityState.Detached;
+            return null;
+        }
+
+        await transaction.CommitAsync(CancellationToken.None);
+        return message;
+    }
+
     /// <summary>Adds a message; <paramref name="files"/> of the conversation's person hang on it from now on (<see cref="ChatFileService.AttachAsync"/>).</summary>
     public async Task<ChatMessage> AddMessageAsync(long conversationId, string role, string content, IReadOnlyList<string>? images = null, string? model = null, bool incomplete = false, string? toolCalls = null, string? toolCallId = null, long? toolRunId = null,
         IReadOnlyCollection<long>? files = null)

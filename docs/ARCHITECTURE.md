@@ -224,13 +224,18 @@ A person attaches files to a question, a tool brings some in, an agent makes som
 type, size, hash, source) and the bytes in `<data>/files` under a random key.
 
 - **Upload before the question**: `POST /chat/api/files` (multipart, read as it comes) keeps each file or refuses it with a sentence; the question names the ids
-  (`send {files:[…]}`), an upload nobody sends goes after a day, `/chat/api/files/delete` takes one back. The caps: 25 MB a file, 10 files a question, 1 GB a person.
+  (`send {files:[…]}`), an upload nobody sends goes after a day, `/chat/api/files/delete` takes one back. The caps: 25 MB a file, 10 files a question, 1 GB a person, counted as it lies on the disk
+  (`ChatFile.Stored`: the file, its text, its pictures). The files of a person's **automation runs** have 1 GB of their own: when it is full, the oldest files of ended runs go.
 - **The type comes from the bytes** (`FileTypes`), never from the name or the sender. Pictures (PNG, JPEG, WebP, GIF, BMP) are decoded once (at most 60 megapixels, one
   at a time) into a picture for the model (at most 2048 px, upright, encoded again: no EXIF, no place) and a thumbnail. HEIC, AVIF and TIFF are refused with a sentence.
 - **The text** (`FileText`): PDF, docx, xlsx, pptx, odt, ods, odp, eml, HTML and text, at most 2 million characters, with caps on what a zip may unpack to, its entries, the
-  pages and the time. A broken or protected file is kept without text and says why (`TextNote`); a PDF without any text counts as a **scan**.
+  pages and the time. Whatever needs a parser (all but plain text) is read in a **process of its own** (`FileReader`: `MatAi.Web.dll --read-file …`, a heap of at most 400 MB,
+  30 s, without MatAi's environment, two at a time): a small file that unpacks or nests without end costs that process, never the site. A broken or protected file is kept without
+  text and says why (`TextNote`); a PDF without any text counts as a **scan**, one with some pages that are only pictures names them (`PicturePages`).
 - **The request** (`ConversationContext`): a picture as an `image_url` part (the newest 10, only for a model that reads images), a text between `<file id name>` marks (60 000
-  characters a file, 120 000 together, the newest first), a scan as OpenAI's `file` part (20 MB together); what is left out leaves a note. A `tool` message is text only,
+  characters a file, 120 000 together: the newest question first, its files share the room), a scan as OpenAI's `file` part (20 MB together), a PDF with some scanned pages as both; what
+  is left out leaves a note, also the files of messages that are not sent any more, and the page says when a question's files were cut. The last 40 messages are sent; an agent's
+  turn that is longer keeps its question in front of its last steps. A `tool` message is text only,
   so the pictures of a step's tools follow after its last result in a message of their own. A question with a picture for a model that sees none is refused by name.
 - **An agent** with *Files* on has `file_list`, `file_read` (in pieces), `file_view` (when its model reads images) and `file_create` (text formats, at most 1 MB, always a new
   file). They reach the files of the conversation only and run without asking (`ToolRules.File`), except with *Ask before every tool*. A connector gets the same files as
@@ -238,7 +243,7 @@ type, size, hash, source) and the bytes in `<data>/files` under a random key.
   `IAutomationAttachments` brings the attachments of the message that starts an automation into its first question.
 - **The page** uploads one file after the other as soon as it is attached (the paperclip, a drop anywhere, paste), so their order stays; Send waits for them. What fails stays as
   a chip with the reason. A picture the server cannot open (HEIC, AVIF) becomes a JPEG in a browser that can open it. Before sending, the page names the models that see
-  when the chosen one does not; a question the server refuses goes back into the composer with its files.
+  when the chosen one does not (a picture, a scan); a question the server refuses or that does not reach it goes back into the composer with its files.
 - **Reading them** (`/chat/files/{id}`, `/view`, `/thumb`): the person's own; an administrator also those of an automation's run. Only raster pictures are shown in the browser,
   anything else is a download (HTML, SVG and scripts as plain bytes), every answer with `nosniff` and the policy `sandbox; default-src 'none'`.
 - **Deleting is real**: with the chat, the question that is replaced (its own files move to the new version), the person, the run's transcript; the cleanup also removes
@@ -482,7 +487,8 @@ get none (`NoToolFiles`). An id a call names must be a file of the conversation,
   the agent remembers what was said.
 - **The attachments** (`ConnectorAttachments`): the event only names them (`ConnectorEvent.Attachments`), they are fetched when the run begins and hang on its first message:
   at most ten files of 25 MB, of a mail without the small pictures of a signature, of WhatsApp pictures and documents (a voice message, a video or a sticker is only
-  named). What does not come is a sentence in that message, never a failed run.
+  named). What does not come is a sentence in that message, never a failed run. **Run again** on the run's page brings the message and its files once more, still
+  as words from outside; the sender hears nothing by itself then.
 - **The answer** (`ReplyToSender`): when the run is *Done*, its last answer goes back the way the message came (`ConnectorReplier`): a reply mail from the
   mailbox (`Re:`, In-Reply-To the message; not from a read-only mailbox, never to a list), or a WhatsApp message to the number (then the message is marked as
   read). The run says when it went out (`RepliedUtc`) or why not (`ReplyError`); its page can send it again. The agent's tools still follow its rules: a

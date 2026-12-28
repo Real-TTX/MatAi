@@ -36,7 +36,7 @@ public static class FileTools
             }, "id");
         if (vision)
         {
-            yield return Of(View, "Look at a picture of this conversation, or at a PDF that is a scan without text.",
+            yield return Of(View, "Look at a picture of this conversation, or at a PDF with scanned pages.",
                 new JsonObject { ["id"] = ConnectorTools.Integer("The id of the file.") }, "id");
         }
 
@@ -85,7 +85,7 @@ public static class FileTools
 
         if (tool == View)
         {
-            return file.Kind == ChatFileKind.Image || file.IsScan
+            return file.IsVisual
                 ? Done($"{Line(file)}. You see it below.", file)
                 : ToolOutcome.Failed($"\"{file.Name}\" is no picture. Read it with file_read.");
         }

@@ -118,7 +118,10 @@ public static partial class FileTypes
             // The old container of Office; a new document with a password is wrapped in it as well.
             return Office.TryGetValue(extension, out var locked)
                 ? new FileType(ChatFileKind.Document, locked.MediaType, extension, Note: "It is protected with a password.")
-                : Other("application/x-ole-storage", extension.Length > 0 ? extension : ".doc", "It is in an old Office format. Save it as docx, xlsx or pptx.");
+                : extension == ".msg" ? Other("application/vnd.ms-outlook", extension, "It is a mail in Outlook's own format. Save it as eml or PDF.")
+                : extension is "" or ".doc" or ".dot" or ".xls" or ".xlt" or ".ppt" or ".pps" or ".pot"
+                    ? Other("application/x-ole-storage", extension.Length > 0 ? extension : ".doc", "It is in an old Office format. Save it as docx, xlsx or pptx.")
+                : Other("application/x-ole-storage", extension);
         }
 
         if (LooksLikeText(head))

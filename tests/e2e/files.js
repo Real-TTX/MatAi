@@ -1,6 +1,6 @@
 // Files in AI Chat (run.js calls it after chat.js, which made `${tag}-chat` a model that sees; `${tag}-local` does not): the chips of the composer (a picture with
 // its thumbnail, a text), the model that sees offered before sending, the question with its files (the stub says what reached it), a picture large, the download,
-// removing, an upload that fails and is tried again, a file that is refused, more than ten, Send that waits for an upload, a question the server refuses, drag and
+// removing, an upload that fails and is tried again, a file that is refused, more than ten, Send that waits for an upload, a question the server refuses or never gets, a scan, a long file, drag and
 // drop, paste, an agent that lists, reads, looks at and makes files, and a phone. With shots it keeps pictures of the page.
 // It returns the address of the agent's chat (run.js opens it light, dark and on a phone); sweep() in run.js removes what it leaves.
 
@@ -20,6 +20,16 @@ async function picture(page, name, width, height, hue) {
     return canvas.toDataURL('image/jpeg', .85);
   }, [width, height, hue]);
   return { name, mimeType: 'image/jpeg', buffer: Buffer.from(url.split(',')[1], 'base64') };
+}
+
+// A PDF with a page and no text on it.
+function scan() {
+  const objects = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>'];
+  let pdf = '%PDF-1.7\n';
+  const at = objects.map((o, i) => { const start = pdf.length; pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; return start; });
+  const table = pdf.length;
+  pdf += `xref\n0 4\n0000000000 65535 f \n${at.map(p => String(p).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<</Size 4/Root 1 0 R>>\nstartxref\n${table}\n%%EOF`;
+  return Buffer.from(pdf);
 }
 
 const text = (name, content = NOTES, mimeType = 'text/plain') => ({ name, mimeType, buffer: Buffer.from(content) });
@@ -124,8 +134,27 @@ module.exports = async function checkFiles({ base, page, browser, cookies, tag, 
   await textarea.press('Enter');
   expect(await until(note.locator('span', { hasText: 'Refused for the browser check.' })) && await textarea.inputValue() === 'Refused question' && await chips.count() === 1
     && await page.locator('.ai-msg--user', { hasText: 'Refused question' }).count() === 0, 'a refused question is back in the composer with its file');
+  expectedErrors.push('/chat/api/send');
+  await page.route('**/chat/api/send', route => route.abort('internetdisconnected'), { times: 1 });
+  await textarea.press('Enter');
+  expect(await until(note.locator('span', { hasText: 'No connection to MatAi. Send it again.' })) && await textarea.inputValue() === 'Refused question' && await chips.count() === 1
+    && await page.locator('.ai-msg--user', { hasText: 'Refused question' }).count() === 0, 'without a connection the question and its file are back too');
   await chips.first().locator('button[aria-label^="Remove"]').click();
   await textarea.fill('');
+
+  console.log('a scan and a model that does not see, a file longer than what is sent');
+  await page.locator('#chat-composer [data-model]').selectOption(blind);
+  await input.setInputFiles([{ name: 'letter.pdf', mimeType: 'application/pdf', buffer: scan() }]);
+  expect(await uploaded(1) && (await note.innerText()).includes(`${blind} cannot read a scan`), 'a scan leads to the model that sees too');
+  await note.locator('button', { hasText: seeing }).click();
+  await chips.first().locator('button[aria-label^="Remove"]').click();
+  await input.setInputFiles([text('long.txt', 'word '.repeat(20000))]);
+  await uploaded(1);
+  await textarea.fill('Sum it up');
+  await textarea.press('Enter');
+  expect(await until(page.locator('.ai-msg--assistant').last().locator('.ai-msg__note', { hasText: 'only the beginning of long.txt' })), 'the page says that the model got only the beginning');
+  await shot('cut');
+  await idle();
   const transfer = await page.evaluateHandle(() => { const t = new DataTransfer(); t.items.add(new File(['dropped'], 'dropped.txt', { type: 'text/plain' })); return t; });
   await page.locator('.ai-chat__log').dispatchEvent('dragover', { dataTransfer: transfer });
   expect(await page.locator('[data-chat-drop]').isVisible(), 'files over the conversation: it says they may be dropped');

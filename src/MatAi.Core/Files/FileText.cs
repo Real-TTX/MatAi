@@ -13,7 +13,8 @@ using UglyToad.PdfPig.Exceptions;
 namespace MatAi.Core.Files;
 
 /// <summary>The text of a file; null when it cannot be read, with the reason in <paramref name="Note"/> (also what was left out of a long one).</summary>
-public sealed record ExtractedText(string? Text, string? Note = null);
+/// <param name="PicturePages">The pages of a PDF with text that are (nearly) only a picture: a model that sees should get the PDF itself too. 0 when it has too many pages for that.</param>
+public sealed record ExtractedText(string? Text, string? Note = null, int PicturePages = 0);
 
 /// <summary>The caps of the text extraction: a file from outside must not cost more than this.</summary>
 public sealed record TextLimits
@@ -39,7 +40,14 @@ public sealed record TextLimits
 /// </summary>
 public static partial class FileText
 {
+    private const string Html = "text/html";
     private const string Broken = "The file is broken, so its text cannot be read.";
+
+    /// <summary>The most pages of a PDF a provider takes whole.</summary>
+    private const int MaxShownPages = 100;
+
+    /// <summary>A page with a picture over half of it and fewer characters than this (the stamp of a scanner app, a page number) is a picture.</summary>
+    private const int MaxCaption = 100;
 
     /// <summary>Two at a time: a large document takes a core and some memory.</summary>
     private static readonly SemaphoreSlim Slots = new(2);
@@ -49,7 +57,7 @@ public static partial class FileText
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
 
-    /// <summary>The text of the file at <paramref name="path"/>, off the caller's thread and within the timeout.</summary>
+    /// <summary>The text of the file at <paramref name="path"/>: plain text here, whatever needs a parser in a process of its own (<see cref="FileReader"/>) within the timeout.</summary>
     public static async Task<ExtractedText> ExtractAsync(string path, FileType type, TextLimits? limits = null, CancellationToken ct = default)
     {
         limits ??= TextLimits.Default;
@@ -61,19 +69,16 @@ public static partial class FileText
         await Slots.WaitAsync(ct);
         try
         {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(limits.Timeout);
-            // The readers look at the token between their steps; one that hangs inside a step is left behind a little later.
-            var work = Task.Run(() =>
+            if (type.Kind != ChatFileKind.Text || type.MediaType == Html)
+            {
+                return await FileReader.ReadAsync(path, type, limits, ct);
+            }
+
+            return await Task.Run(() =>
             {
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-                return Extract(stream, type, limits, cts.Token);
-            }, CancellationToken.None);
-            return await work.WaitAsync(limits.Timeout + TimeSpan.FromSeconds(5), ct);
-        }
-        catch (Exception ex) when (ex is TimeoutException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
-        {
-            return new ExtractedText(null, "Reading its text took too long.");
+                return Extract(stream, type, limits, ct);
+            }, ct);
         }
         finally
         {
@@ -89,11 +94,12 @@ public static partial class FileText
             stream.Position = 0;
             var text = new CappedText(limits.MaxChars);
             string? note = null;
+            var pictures = 0;
             try
             {
                 note = type.Extension switch
                 {
-                    _ when type.Kind == ChatFileKind.Pdf => Pdf(stream, text, limits, ct),
+                    _ when type.Kind == ChatFileKind.Pdf => Pdf(stream, text, limits, out pictures, ct),
                     ".docx" => Docx(new Package(stream, limits, ct), text),
                     ".xlsx" => Xlsx(new Package(stream, limits, ct), text),
                     ".pptx" => Pptx(new Package(stream, limits, ct), text),
@@ -108,7 +114,7 @@ public static partial class FileText
             }
 
             var result = text.ToString();
-            return new ExtractedText(result, text.Full ? $"Only its first {limits.MaxChars.ToString("N0", CultureInfo.InvariantCulture)} characters are read." : note);
+            return new ExtractedText(result, text.Full ? $"Only its first {limits.MaxChars.ToString("N0", CultureInfo.InvariantCulture)} characters are read." : note, pictures);
         }
         catch (OperationCanceledException)
         {
@@ -117,6 +123,10 @@ public static partial class FileText
         catch (TooLargeException ex)
         {
             return new ExtractedText(null, ex.Message);
+        }
+        catch (OutOfMemoryException)
+        {
+            return new ExtractedText(null, FileReader.TooMuch);
         }
         catch (PdfDocumentEncryptedException)
         {
@@ -175,15 +185,17 @@ public static partial class FileText
         var bytes = new byte[max];
         stream.ReadExactly(bytes);
         var content = Decode(bytes, max < stream.Length).Replace("\r\n", "\n").Replace("\0", string.Empty);
-        text.Append(type.MediaType == "text/html" ? HtmlText.ToText(content) : content);
+        text.Append(type.MediaType == Html ? OfHtml(content) : content);
         return null;
     }
+
+    private static string OfHtml(string html) => HtmlText.ToText(html) is var text && text == HtmlText.TooMany ? throw new TooLargeException(text) : text;
 
     private static string? Mail(Stream stream, CappedText text, CancellationToken ct)
     {
         var mail = MimeMessage.Load(stream, ct);
         text.Append($"From: {mail.From}\nTo: {mail.To}\n{(mail.Cc.Count > 0 ? $"Cc: {mail.Cc}\n" : string.Empty)}Date: {mail.Date:yyyy-MM-dd HH:mm zzz}\nSubject: {mail.Subject}\n\n");
-        text.Append(mail.TextBody ?? (mail.HtmlBody is { } html ? HtmlText.ToText(html) : string.Empty));
+        text.Append(mail.TextBody ?? (mail.HtmlBody is { } html ? OfHtml(html) : string.Empty));
         var attachments = mail.Attachments.Select(a => a.ContentDisposition?.FileName ?? a.ContentType.Name ?? a.ContentType.MimeType).ToList();
         if (attachments.Count > 0)
         {
@@ -195,19 +207,26 @@ public static partial class FileText
 
     // ------------------------------------------------------------------ PDF
 
-    private static string? Pdf(Stream stream, CappedText text, TextLimits limits, CancellationToken ct)
+    private static string? Pdf(Stream stream, CappedText text, TextLimits limits, out int pictures, CancellationToken ct)
     {
+        pictures = 0;
         using var pdf = PdfDocument.Open(stream, new ParsingOptions { UseLenientParsing = true });
         var pages = new List<string>();
         var length = 0;
         var failed = 0;
+        var scanned = new List<int>();
         for (var n = 1; n <= Math.Min(pdf.NumberOfPages, limits.MaxPages) && length <= limits.MaxChars; n++)
         {
             ct.ThrowIfCancellationRequested();
             var page = string.Empty;
             try
             {
-                page = ContentOrderTextExtractor.GetText(pdf.GetPage(n)).Trim();
+                var content = pdf.GetPage(n);
+                page = ContentOrderTextExtractor.GetText(content).Trim();
+                if (page.Length < MaxCaption && IsPicture(content))
+                {
+                    scanned.Add(n);
+                }
             }
             catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
             {
@@ -232,12 +251,34 @@ public static partial class FileText
 
         for (var i = 0; i < pages.Count; i++)
         {
-            text.Append(pdf.NumberOfPages > 1 ? $"[Page {i + 1}]\n{pages[i]}\n\n" : pages[i]);
+            var mark = scanned.Contains(i + 1) ? $"[Page {i + 1}: a picture, only this text beside it]" : $"[Page {i + 1}]";
+            text.Append(pdf.NumberOfPages > 1 || scanned.Count > 0 ? $"{mark}\n{pages[i]}\n\n" : pages[i]);
         }
 
-        return failed > 0 ? $"{failed} of its {pdf.NumberOfPages} pages could not be read."
-            : pdf.NumberOfPages > limits.MaxPages ? $"Only its first {limits.MaxPages} pages are read." : null;
+        var notes = new List<string>();
+        if (scanned.Count > 0)
+        {
+            pictures = pdf.NumberOfPages <= MaxShownPages ? scanned.Count : 0;
+            notes.Add(scanned.Count == pdf.NumberOfPages ? "Its pages are pictures with hardly any text."
+                : $"{(scanned.Count == 1 ? "Page" : "Pages")} {string.Join(", ", scanned.Take(10))}{(scanned.Count > 10 ? $" and {scanned.Count - 10} more" : string.Empty)} {(scanned.Count == 1 ? "is a picture" : "are pictures")} without text.");
+        }
+
+        if (failed > 0)
+        {
+            notes.Add($"{failed} of its {pdf.NumberOfPages} pages could not be read.");
+        }
+
+        if (pdf.NumberOfPages > limits.MaxPages)
+        {
+            notes.Add($"Only its first {limits.MaxPages} pages are read.");
+        }
+
+        return notes.Count > 0 ? string.Join(' ', notes) : null;
     }
+
+    /// <summary>A picture covers at least half of the page.</summary>
+    private static bool IsPicture(UglyToad.PdfPig.Content.Page page)
+        => page.NumberOfImages > 0 && page.GetImages().Any(i => Math.Abs(i.BoundingBox.Width * i.BoundingBox.Height) >= page.Width * page.Height / 2);
 
     // ------------------------------------------------------------------ Office (a zip of XML)
 

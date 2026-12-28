@@ -43,7 +43,7 @@ public sealed class FileTests
         var files = answer["files"]!.AsArray();
         Assert.Equal(2, files.Count);
         var picture = (JsonObject)files[0]!;
-        Assert.Equal(["id", "name", "kind", "mediaType", "size", "source", "url", "view", "thumb", "width", "height", "note"], picture.Select(p => p.Key).ToList());
+        Assert.Equal(["id", "name", "kind", "mediaType", "size", "source", "url", "view", "thumb", "width", "height", "scan", "note"], picture.Select(p => p.Key).ToList());
         Assert.Equal(("Müller Foto.png", "image", 900), ((string?)picture["name"], (string?)picture["kind"], (int?)picture["width"]));
         Assert.Equal(("text", null), ((string?)files[1]!["kind"], (string?)files[1]!["thumb"]));
         Assert.Equal(["IMG.heic", "empty.txt"], answer["refused"]!.AsArray().Select(r => (string?)r!["name"]).ToList());
@@ -119,11 +119,63 @@ public sealed class FileTests
         await _site.WithScopeAsync(async sp =>
         {
             var db = sp.GetRequiredService<MatAiDbContext>();
-            db.ChatFiles.Add(new ChatFile { UserId = userId, Name = "x", MediaType = "x", Sha256 = "x", StorageKey = Guid.NewGuid().ToString("N"), Size = ChatFileService.MaxPerPerson - 2 });
+            db.ChatFiles.Add(new ChatFile { UserId = userId, Name = "x", MediaType = "x", Sha256 = "x", StorageKey = Guid.NewGuid().ToString("N"), Size = 1, Stored = ChatFileService.MaxPerPerson - 10 });
             await db.SaveChangesAsync();
-            var saved = await sp.GetRequiredService<ChatFileService>().SaveAsync(userId, "a.txt", new MemoryStream("four"u8.ToArray()), new FileOrigin(ChatFileSource.Upload));
+            var files = sp.GetRequiredService<ChatFileService>();
+            // Four bytes, and eight more for its text.
+            var saved = await files.SaveAsync(userId, "a.txt", new MemoryStream("four"u8.ToArray()), new FileOrigin(ChatFileSource.Upload));
             Assert.Null(saved.File);
             Assert.Contains("no room left", saved.Error, StringComparison.Ordinal);
+            Assert.Equal(9, (await files.SaveAsync(userId, "b.txt", new MemoryStream("abc"u8.ToArray()), new FileOrigin(ChatFileSource.Upload))).File!.Stored);
+        });
+    }
+
+    [Fact]
+    public async Task Uploads_at_the_same_moment_share_the_room()
+    {
+        var (_, _, userId) = await PersonAsync();
+        await _site.WithScopeAsync(async sp =>
+        {
+            var db = sp.GetRequiredService<MatAiDbContext>();
+            db.ChatFiles.Add(new ChatFile { UserId = userId, Name = "x", MediaType = "x", Sha256 = "x", StorageKey = Guid.NewGuid().ToString("N"), Stored = ChatFileService.MaxPerPerson - 14 });
+            await db.SaveChangesAsync();
+        });
+        var saved = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => _site.WithScopeAsync(sp => sp.GetRequiredService<ChatFileService>()
+            .SaveAsync(userId, "a.txt", new MemoryStream("four"u8.ToArray()), new FileOrigin(ChatFileSource.Upload)))));
+        Assert.Single(saved, s => s.File is not null);
+    }
+
+    [Fact]
+    public async Task The_files_of_runs_have_a_room_of_their_own_where_the_oldest_make_place()
+    {
+        var (agent, _) = await AgentAsync(vision: false);
+        var (_, _, ownerId) = await PersonAsync(UserRole.Admin);
+        await _site.WithScopeAsync(async sp =>
+        {
+            var db = sp.GetRequiredService<MatAiDbContext>();
+            var files = sp.GetRequiredService<ChatFileService>();
+            async Task<(long Conversation, long File)> RunAsync(AutomationRunStatus status)
+            {
+                var c = new Conversation { UserId = ownerId, AutomationId = 4711, Title = "run", VirtualModel = agent.VirtualModel, AgentId = agent.Id };
+                db.Conversations.Add(c);
+                await db.SaveChangesAsync();
+                db.AutomationRuns.Add(new AutomationRun { AutomationId = 4711, ConversationId = c.Id, Status = status });
+                var file = new ChatFile { UserId = ownerId, ConversationId = c.Id, Name = "x", MediaType = "x", Sha256 = "x", StorageKey = Guid.NewGuid().ToString("N"), Stored = ChatFileService.MaxPerPerson / 4 };
+                db.ChatFiles.Add(file);
+                await db.SaveChangesAsync();
+                return (c.Id, file.Id);
+            }
+
+            var waiting = await RunAsync(AutomationRunStatus.Waiting);
+            var oldest = await RunAsync(AutomationRunStatus.Done);
+            var next = await RunAsync(AutomationRunStatus.Done);
+            var now = await RunAsync(AutomationRunStatus.Running);
+
+            Assert.NotNull((await files.SaveAsync(ownerId, "mine.txt", new MemoryStream("x"u8.ToArray()), new FileOrigin(ChatFileSource.Upload))).File);
+            Assert.NotNull((await files.SaveAsync(ownerId, "mail.txt", new MemoryStream("x"u8.ToArray()), new FileOrigin(ChatFileSource.Mail, now.Conversation))).File);
+            var left = await db.ChatFiles.AsNoTracking().Where(f => f.UserId == ownerId).Select(f => f.Id).ToListAsync();
+            Assert.DoesNotContain(oldest.File, left);
+            Assert.True(left.Contains(waiting.File) && left.Contains(next.File) && left.Contains(now.File));
         });
     }
 
@@ -207,13 +259,19 @@ public sealed class FileTests
         var (browser, token, _) = await PersonAsync();
         var letters = new[] { 'a', 'b', 'c' };
         var ids = await IdsAsync(browser, token, letters.Select(c => (c + ".txt", Encoding.UTF8.GetBytes(new string(c, 70_000)))).ToArray());
-        await SendAsync(browser, token, new JsonObject { ["model"] = model, ["content"] = "sum up", ["files"] = Ids(ids) });
+        var long1 = await SendAsync(browser, token, new JsonObject { ["model"] = model, ["content"] = "sum up", ["files"] = Ids(ids) });
 
         var content = (string)(await LastRequestAsync(model))["messages"]!.AsArray()[^1]!["content"]!;
-        Assert.DoesNotContain("aaaa", content, StringComparison.Ordinal);
-        Assert.Contains("its text is left out here", content, StringComparison.Ordinal);
-        Assert.Contains("[cut: 10,000 of 70,000 characters are left out]", content, StringComparison.Ordinal);
-        Assert.Equal(60_000, System.Text.RegularExpressions.Regex.Match(content, "c{100,}").Length);
+        // One question: its files share the room. The next one: its own come first.
+        Assert.All(letters, c => Assert.Equal(40_000, System.Text.RegularExpressions.Regex.Match(content, c + "{100,}").Length));
+        Assert.Contains("[cut: 30,000 of 70,000 characters are left out]", content, StringComparison.Ordinal);
+        Assert.Contains("a.txt, b.txt, c.txt", (string?)long1[0]["cut"], StringComparison.Ordinal);
+        var newer = await IdsAsync(browser, token, ("d.txt", Encoding.UTF8.GetBytes(new string('d', 60_000))), ("e.txt", Encoding.UTF8.GetBytes(new string('e', 60_000))));
+        var whole = await SendAsync(browser, token, new JsonObject { ["conversationId"] = (long)long1[0]["conversationId"]!, ["model"] = model, ["content"] = "and these", ["files"] = Ids(newer) });
+        Assert.Null(whole[0]["cut"]);
+        var both = string.Concat((await LastRequestAsync(model))["messages"]!.AsArray().Where(m => (string?)m!["role"] == "user").Select(m => (string?)m!["content"]));
+        Assert.DoesNotContain("aaaa", both, StringComparison.Ordinal);
+        Assert.Contains("its text is left out here", both, StringComparison.Ordinal);
 
         // Pictures: the newest ten, a note for the older ones.
         var pictures = await IdsAsync(browser, token, Enumerable.Range(0, 10).Select(i => ($"{i}.png", SampleFiles.Picture(8 + i, 8))).ToArray());
@@ -226,6 +284,75 @@ public sealed class FileTests
     }
 
     private const int ConversationContextPictures = MatAi.Core.Chat.ConversationContext.MaxPictures;
+
+    [Fact]
+    public async Task Files_of_messages_that_are_not_sent_any_more_are_named()
+    {
+        var model = await ModelAsync("openai", vision: true);
+        var (browser, token, _) = await PersonAsync();
+        var id = (await IdsAsync(browser, token, ("contract.txt", "clause seven"u8.ToArray()))).Single();
+        var events = await SendAsync(browser, token, new JsonObject { ["model"] = model, ["content"] = "q0", ["files"] = new JsonArray(id) });
+        var conversation = (long)events[0]["conversationId"]!;
+        await _site.WithScopeAsync(async sp =>
+        {
+            var db = sp.GetRequiredService<MatAiDbContext>();
+            db.ChatMessages.AddRange(Enumerable.Range(0, 60).Select(i => new ChatMessage { ConversationId = conversation, Role = i % 2 == 0 ? "user" : "assistant", Content = "m" + i }));
+            await db.SaveChangesAsync();
+        });
+
+        await SendAsync(browser, token, new JsonObject { ["conversationId"] = conversation, ["model"] = model, ["content"] = "What does clause 7 say?" });
+
+        var messages = (await LastRequestAsync(model))["messages"]!.AsArray();
+        Assert.DoesNotContain("clause seven", messages.ToJsonString(), StringComparison.Ordinal);
+        var first = (string?)messages.First(m => (string?)m!["role"] == "user")!["content"];
+        Assert.Contains($"[file {id}: \"contract.txt\"]", first, StringComparison.Ordinal);
+        Assert.Contains("ask the person to attach it again", first, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_pdf_with_scanned_pages_reaches_a_model_that_sees_as_text_and_as_it_is()
+    {
+        var (browser, token, _) = await PersonAsync();
+        var pdf = SampleFiles.StampedPdf(("The contract", false), ("2", true));
+        var sees = await ModelAsync("openai", vision: true, ProviderKind.OpenAi);
+        var ids = await IdsAsync(browser, token, ("contract.pdf", pdf), ("again.pdf", pdf));
+        await SendAsync(browser, token, new JsonObject { ["model"] = sees, ["content"] = "?", ["files"] = new JsonArray(ids[0]) });
+        var parts = (await LastRequestAsync(sees))["messages"]!.AsArray()[^1]!["content"]!.AsArray();
+        Assert.Contains(parts, p => ((string?)p!["text"])?.Contains("The contract", StringComparison.Ordinal) == true);
+        Assert.Single(parts, p => (string?)p!["type"] == "file");
+
+        var blind = await ModelAsync("openai", vision: false);
+        await SendAsync(browser, token, new JsonObject { ["model"] = blind, ["content"] = "?", ["files"] = new JsonArray(ids[1]) });
+        Assert.Contains("Page 2 is a picture without text.", (string?)(await LastRequestAsync(blind))["messages"]!.AsArray()[^1]!["content"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_same_upload_sent_twice_at_once_goes_with_one_question_only()
+    {
+        var model = await ModelAsync("openai", vision: true);
+        var (browser, token, userId) = await PersonAsync();
+        for (var round = 0; round < 5; round++)
+        {
+            var id = (await IdsAsync(browser, token, ("a.txt", "x"u8.ToArray()))).Single();
+            var answers = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => PostAsync(browser, "/chat/api/send", new JsonObject { ["model"] = model, ["content"] = "", ["files"] = new JsonArray(id) }, token)));
+            Assert.Equal([HttpStatusCode.OK, HttpStatusCode.BadRequest, HttpStatusCode.BadRequest], answers.Select(a => a.StatusCode).Order().ToList());
+        }
+
+        // The check before the question passed, the file went in the meantime: nothing of the second question stays.
+        await _site.WithScopeAsync(async sp =>
+        {
+            var chats = sp.GetRequiredService<MatAi.Core.Chat.ConversationService>();
+            var db = sp.GetRequiredService<MatAiDbContext>();
+            Assert.Equal(5, await db.Conversations.CountAsync(c => c.UserId == userId));
+            var taken = await db.ChatFiles.Where(f => f.UserId == userId).Select(f => f.Id).FirstAsync();
+            var free = (await sp.GetRequiredService<ChatFileService>().SaveAsync(userId, "b.txt", new MemoryStream("b"u8.ToArray()), new FileOrigin(ChatFileSource.Upload))).File!.Id;
+            var other = await chats.CreateAsync(userId, model, "other");
+            Assert.Null(await chats.AskAsync(other.Id, "both", files: [free, taken]));
+            Assert.Empty((await chats.GetAsync(userId, other.Id))!.Messages);
+            Assert.NotNull(await sp.GetRequiredService<ChatFileService>().UnsentAsync(userId, [free]));
+            Assert.NotNull(await chats.AskAsync(other.Id, "one", files: [free]));
+        });
+    }
 
     [Fact]
     public async Task Edit_and_regenerate_keep_the_files_of_the_question()

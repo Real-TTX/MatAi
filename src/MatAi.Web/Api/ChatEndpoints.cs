@@ -21,7 +21,8 @@ namespace MatAi.Web.Api;
 /// and the turn goes on in the same events.
 /// <c>POST /chat/api/edit</c> changes the last question and asks it again (the same events as send); <c>rename</c>, <c>pin</c> and <c>delete</c> change the list at the
 /// side and answer JSON. Every call reaches only the person's own conversations.
-/// The files of a question are uploaded before it (<see cref="ChatFileEndpoints"/>) and named by their ids in <c>files</c>; the start event tells them as they are kept.
+/// The files of a question are uploaded before it (<see cref="ChatFileEndpoints"/>) and named by their ids in <c>files</c>; the start event tells them as they are kept, and
+/// in <c>cut</c> (a sentence) that the model did not get all of a long one.
 /// </summary>
 public static class ChatEndpoints
 {
@@ -36,6 +37,8 @@ public static class ChatEndpoints
     public sealed record PinBody(long ConversationId, bool Pinned);
 
     public sealed record ConversationBody(long ConversationId);
+
+    private const string FileGone = "An attached file is gone. Attach it again.";
 
     public static void MapChatApi(this IEndpointRouteBuilder app)
     {
@@ -68,7 +71,7 @@ public static class ChatEndpoints
             var uploads = await files.UnsentAsync(userId, attached, ct);
             if (uploads is null)
             {
-                return Problem("An attached file is gone. Attach it again.");
+                return Problem(FileGone);
             }
 
             if (content.Length > ConversationService.MaxMessageChars)
@@ -122,7 +125,11 @@ public static class ChatEndpoints
                 conversation = await conversations.CreateAsync(userId, model.Name, TitleText(content, uploads), ct);
             }
 
-            await conversations.AddMessageAsync(conversation.Id, "user", content, images, files: attached);
+            if (await conversations.AskAsync(conversation.Id, content, images, attached) is null)
+            {
+                return await TakenAsync(conversations, existing, conversation, ct);
+            }
+
             return await AnswerAsync(http, conversations, gateway, context, userId, conversation.Id, model, uploads, ct);
         });
 
@@ -315,11 +322,26 @@ public static class ChatEndpoints
 
         var conversation = existing ?? await conversations.CreateAsync(userId, agent.VirtualModel, TitleText(content, uploads), ct, agent.Id);
         await runner.DropOpenCallsAsync(conversation.Id, ct);
-        await conversations.AddMessageAsync(conversation.Id, "user", content, images, files: uploads.Select(f => f.Id).ToList());
+        if (await conversations.AskAsync(conversation.Id, content, images, uploads.Select(f => f.Id).ToList()) is null)
+        {
+            return await TakenAsync(conversations, existing, conversation, ct);
+        }
+
         var sse = new Sse(http.Response);
         await sse.WriteAsync(new JsonObject { ["type"] = "start", ["conversationId"] = conversation.Id, ["title"] = conversation.Title, ["model"] = agent.VirtualModel, ["agent"] = agent.Name, ["files"] = ChatFileService.Describe(uploads) });
         await runner.RunAsync(agent, new AgentPerson(userId, http.User.GetUsername() ?? "?"), conversation.Id, ev => sse.WriteAsync(ForPage(ev)), ct);
         return Results.Empty;
+    }
+
+    /// <summary>The files went with another question at the same moment: a conversation made for this one goes again.</summary>
+    private static async Task<IResult> TakenAsync(ConversationService conversations, Conversation? existing, Conversation conversation, CancellationToken ct)
+    {
+        if (existing is null)
+        {
+            await conversations.DropAsync(conversation.Id, ct);
+        }
+
+        return Problem(FileGone);
     }
 
     /// <summary>An event of the agent with what the page needs to draw a run (its tone, its icon).</summary>
@@ -339,7 +361,7 @@ public static class ChatEndpoints
     {
         var conversation = (await conversations.GetAsync(userId, conversationId, CancellationToken.None))!;
         var sse = new Sse(http.Response);
-        await sse.WriteAsync(new JsonObject { ["type"] = "start", ["conversationId"] = conversation.Id, ["title"] = conversation.Title, ["model"] = model.Name, ["files"] = ChatFileService.Describe(files) });
+        await sse.WriteAsync(new JsonObject { ["type"] = "start", ["conversationId"] = conversation.Id, ["title"] = conversation.Title, ["model"] = model.Name, ["files"] = ChatFileService.Describe(files), ["cut"] = ConversationContext.CutNotice(files) });
 
         var request = await context.RequestAsync(conversation, model.Name, new ContextOptions(model.Vision), CancellationToken.None);
         var (call, error) = await gateway.PrepareChatAsync(GatewayCaller.ForUser(userId), request, ct: ct);

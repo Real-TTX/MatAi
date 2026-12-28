@@ -117,7 +117,7 @@ public class RunModel : PageModel
             return NotFound();
         }
 
-        var (run, error) = await _automations.StartAsync(current.AutomationId, AutomationStart.Manual, current.Input, User.GetUserId(), HttpContext.RequestAborted);
+        var (run, error) = await _automations.AgainAsync(current, User.GetUserId(), HttpContext.RequestAborted);
         if (run is null)
         {
             TempData["StatusMessage"] = error;

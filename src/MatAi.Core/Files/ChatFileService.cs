@@ -42,6 +42,11 @@ public sealed class ChatFileService
     private const string ModelEnding = ".model";
     private const string ThumbEnding = ".thumb";
 
+    /// <summary>What lies on disk for a file: itself, its text, its two pictures.</summary>
+    private static readonly string[] Endings = [string.Empty, TextEnding, ModelEnding, ThumbEnding];
+
+    private static readonly SemaphoreSlim Room = new(1);
+
     private readonly MatAiDbContext _db;
     private readonly AppPaths _paths;
     private readonly ILogger<ChatFileService> _logger;
@@ -61,8 +66,9 @@ public sealed class ChatFileService
     /// </summary>
     public async Task<FileSaved> SaveAsync(long userId, string name, Stream content, FileOrigin origin, CancellationToken ct = default)
     {
-        var used = await UsedAsync(userId, ct);
-        if (used >= MaxPerPerson)
+        // The files of an automation's run have a room of their own: what comes in from outside never takes the room of the chat, and there the oldest make place.
+        var ofRun = origin.ConversationId is { } conversation && await _db.Conversations.AnyAsync(c => c.Id == conversation && c.AutomationId != null, ct);
+        if (!ofRun && await UsedAsync(userId, ct: ct) >= MaxPerPerson)
         {
             return new FileSaved(null, Full);
         }
@@ -88,11 +94,6 @@ public sealed class ChatFileService
             if (file.Size == 0)
             {
                 return new FileSaved(null, "The file is empty.");
-            }
-
-            if (used + file.Size > MaxPerPerson)
-            {
-                return new FileSaved(null, Full);
             }
 
             FileType type;
@@ -131,6 +132,12 @@ public sealed class ChatFileService
             {
                 var text = await FileText.ExtractAsync(path, type, ct: ct);
                 file.TextNote = text.Note;
+                file.PicturePages = text.PicturePages;
+                if (text.Note == FileReader.NotStarted)
+                {
+                    _logger.LogWarning("The reader of files did not start (it needs dotnet above the runtime and MatAi.Web.dll in {Folder})", AppContext.BaseDirectory);
+                }
+
                 if (text.Text is { } t)
                 {
                     file.TextLength = t.Length;
@@ -139,8 +146,29 @@ public sealed class ChatFileService
                 }
             }
 
-            _db.ChatFiles.Add(file);
-            await _db.SaveChangesAsync(ct);
+            file.Stored = Endings.Select(e => new FileInfo(path + e)).Where(f => f.Exists).Sum(f => f.Length);
+            // The room is counted and taken in one go: uploads at the same moment would all see the same room.
+            await Room.WaitAsync(ct);
+            try
+            {
+                if (ofRun)
+                {
+                    await MakeRoomAsync(userId, origin.ConversationId!.Value, file.Stored, ct);
+                }
+
+                if (await UsedAsync(userId, ofRun, ct) + file.Stored > MaxPerPerson)
+                {
+                    return new FileSaved(null, ofRun ? "There is no room left for the files of automations." : Full);
+                }
+
+                _db.ChatFiles.Add(file);
+                await _db.SaveChangesAsync(ct);
+            }
+            finally
+            {
+                Room.Release();
+            }
+
             saved = true;
             return new FileSaved(file);
         }
@@ -256,9 +284,40 @@ public sealed class ChatFileService
         return new FileTextPart(text.Length > 1 && offset + text.Length < total && char.IsHighSurrogate(text[^1]) ? text[..^1] : text, offset, total);
     }
 
-    /// <summary>The bytes a person's files take.</summary>
-    public async Task<long> UsedAsync(long userId, CancellationToken ct = default)
-        => await _db.ChatFiles.Where(f => f.UserId == userId).SumAsync(f => (long?)f.Size, ct) ?? 0;
+    /// <summary>The bytes a person's files take on disk: those of their chat, or (<paramref name="ofRuns"/>) those of the runs of their automations.</summary>
+    public async Task<long> UsedAsync(long userId, bool ofRuns = false, CancellationToken ct = default)
+        => await Of(userId, ofRuns).SumAsync(f => (long?)f.Stored, ct) ?? 0;
+
+    private IQueryable<ChatFile> Of(long userId, bool ofRuns)
+        => _db.ChatFiles.Where(f => f.UserId == userId && _db.Conversations.Any(c => c.Id == f.ConversationId && c.AutomationId != null) == ofRuns);
+
+    /// <summary>The oldest files of ended runs go until <paramref name="bytes"/> fit; those of this conversation and of a run that is still open stay.</summary>
+    private async Task MakeRoomAsync(long userId, long conversationId, long bytes, CancellationToken ct)
+    {
+        var over = await UsedAsync(userId, true, ct) + bytes - MaxPerPerson;
+        if (over <= 0)
+        {
+            return;
+        }
+
+        var old = await Of(userId, true)
+            .Where(f => f.ConversationId != conversationId && !_db.AutomationRuns.Any(r => r.ConversationId == f.ConversationId
+                && (r.Status == AutomationRunStatus.Queued || r.Status == AutomationRunStatus.Running || r.Status == AutomationRunStatus.Waiting)))
+            .OrderBy(f => f.Id).Select(f => new { f.Id, f.Stored }).ToListAsync(ct);
+        var ids = new List<long>();
+        foreach (var file in old.TakeWhile(_ => over > 0))
+        {
+            ids.Add(file.Id);
+            over -= file.Stored;
+        }
+
+        foreach (var part in ids.Chunk(500))
+        {
+            await DeleteAsync(_db.ChatFiles.Where(f => part.Contains(f.Id)), ct);
+        }
+
+        _logger.LogInformation("{Count} old files of automation runs made room for new ones", ids.Count);
+    }
 
     /// <summary>How many files there are and what they take (the originals).</summary>
     public async Task<(int Count, long Bytes)> TotalsAsync(CancellationToken ct = default)
@@ -374,8 +433,8 @@ public sealed class ChatFileService
     // ------------------------------------------------------------------ what the pages and the events say
 
     /// <summary>
-    /// A file as the chat's script gets it: <c>{id, name, kind, mediaType, size, source, url, view, thumb, width, height, note}</c>; <c>view</c> and <c>thumb</c> only
-    /// for a picture, <c>note</c> when a model cannot read (all of) it.
+    /// A file as the chat's script gets it: <c>{id, name, kind, mediaType, size, source, url, view, thumb, width, height, scan, note}</c>; <c>view</c> and <c>thumb</c> only
+    /// for a picture, <c>scan</c> for a PDF that only a model that sees can read, <c>note</c> when a model cannot read (all of) it.
     /// </summary>
     public static JsonObject Describe(ChatFile file)
     {
@@ -394,6 +453,7 @@ public sealed class ChatFileService
             ["thumb"] = picture ? url + "/thumb" : null,
             ["width"] = file.Width,
             ["height"] = file.Height,
+            ["scan"] = file.IsScan,
             ["note"] = file.TextNote,
         };
     }
@@ -477,7 +537,7 @@ public sealed class ChatFileService
     private void DeleteBytes(string key)
     {
         var path = Path.Combine(_paths.FilesPath, key[..2], key);
-        foreach (var ending in new[] { string.Empty, TextEnding, ModelEnding, ThumbEnding })
+        foreach (var ending in Endings)
         {
             DeletePath(path + ending);
         }

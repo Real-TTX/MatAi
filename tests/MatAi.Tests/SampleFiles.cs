@@ -81,6 +81,60 @@ public static class SampleFiles
         return builder.Build();
     }
 
+    /// <summary>A PDF whose pages are a scan under a line of text; an empty text makes a page without the picture, only with words.</summary>
+    public static byte[] StampedPdf(params (string Text, bool Scan)[] pages)
+    {
+        using var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        foreach (var (text, scan) in pages)
+        {
+            var page = builder.AddPage(PageSize.A4);
+            if (scan)
+            {
+                page.AddJpeg(Picture(200, 300, SKEncodedImageFormat.Jpeg), new PdfRectangle(0, 40, 590, 840));
+            }
+
+            page.AddText(text, 12, new PdfPoint(50, 20), font);
+        }
+
+        return builder.Build();
+    }
+
+    /// <summary>A PDF of a few KB whose page unpacks (twice) to so many megabytes of spaces.</summary>
+    public static byte[] PdfBomb(int megabytes)
+    {
+        static byte[] Pack(Action<Stream> write)
+        {
+            var packed = new MemoryStream();
+            using (var zlib = new ZLibStream(packed, CompressionLevel.Optimal, leaveOpen: true))
+            {
+                write(zlib);
+            }
+
+            return packed.ToArray();
+        }
+
+        var spaces = new byte[1024 * 1024];
+        Array.Fill(spaces, (byte)' ');
+        var once = Pack(s => { for (var i = 0; i < megabytes; i++) { s.Write(spaces); } });
+        var content = Pack(s => s.Write(once));
+
+        var pdf = new MemoryStream();
+        var at = new List<long>();
+        void Write(string text) => pdf.Write(Encoding.ASCII.GetBytes(text));
+        void Object(string text) { at.Add(pdf.Position); Write($"{at.Count} 0 obj\n{text}"); }
+        Write("%PDF-1.7\n");
+        Object("<</Type/Catalog/Pages 2 0 R>>\nendobj\n");
+        Object("<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n");
+        Object("<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R>>\nendobj\n");
+        Object($"<</Length {content.Length}/Filter[/FlateDecode/FlateDecode]>>\nstream\n");
+        pdf.Write(content);
+        Write("\nendstream\nendobj\n");
+        var table = pdf.Position;
+        Write($"xref\n0 5\n0000000000 65535 f \n{string.Concat(at.Select(p => $"{p:D10} 00000 n \n"))}trailer\n<</Size 5/Root 1 0 R>>\nstartxref\n{table}\n%%EOF");
+        return pdf.ToArray();
+    }
+
     public static byte[] Zip(params (string Name, string Content)[] entries) => Zip(entries.Select(e => (e.Name, Encoding.UTF8.GetBytes(e.Content))).ToArray());
 
     public static byte[] Zip((string Name, byte[] Content)[] entries)

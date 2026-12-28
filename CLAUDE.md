@@ -55,7 +55,7 @@ drop the line with the next `update-matui.ps1`. The chat is in MatAi's shell lik
   `AutomationScheduleTests` (intervals, daily and weekly in a time zone, the days the clocks change), `AutomationTests` (by hand, the schedule, the webhook and its token,
   waiting and approve / deny on the run's page, the budget and the steps, one run at a time, stop, the restart, the pages, the report by mail), `ReportMailTests` (the
   mail of a run, the addresses, the link). The files: `FileRulesTests` (pure: the type by content, names, the text of small real documents
-  made in `SampleFiles`, a zip bomb, broken ones, the pictures for a model: orientation, no EXIF, `ToolRules.File`, the request), `FileTests` (the site: upload, only the person
+  made in `SampleFiles`, a zip bomb, broken ones, the reader's own process and files that grow without end, the pictures for a model: orientation, no EXIF, `ToolRules.File`, the request), `FileTests` (the site: upload, only the person
   reads, send to a model that sees or not, the budgets, edit, delete from the disk, the cleanup, an agent's file tools, the attachments of an automation). The connectors: `ConnectorRulesTests` (pure: `ToolRules.Connector`, the mail plan and presets, `WebGuard` and the
   local network, `HtmlText`, the browser's view, WhatsApp's signature, messages and numbers, `ConnectorEventRules` (senders, words, the input), a mail's
   auto-reply and list flags), `ConnectorTests` (the site: a mailbox made on its page, secrets never shown, the Test button; an agent with mail, web, browser and
@@ -118,7 +118,8 @@ src/MatAi.Core             domain, no web types
                              ToolRunService (the log, kept a year),
                              FileTools (the tools for the files of the conversation)
   Files/                     ChatFileService (the store: bytes under a random name in <data>/files, their text and pictures beside them, attach, delete, cleanup, the caps),
-                             FileTypes (the type by content, names; pure), FileText (PDF, Office, OpenDocument, mail, HTML, text; caps, never throws), ImageVariants (SkiaSharp:
+                             FileTypes (the type by content, names; pure), FileText (PDF, Office, OpenDocument, mail, HTML, text; caps, never throws), FileReader (runs it in a process of its own with a cap on
+                             its memory: MatAi.Web.dll --read-file), ImageVariants (SkiaSharp:
                              the picture for a model and the thumbnail, upright, without EXIF), ToolFiles (IToolFiles: what a tool may do with the files of its conversation)
   Connectors/                IConnector (fields, tools, plan, run, test), ConnectorSettings, ConnectorRegistry, ConnectorTools, ConnectorFiles (choose, bring in once, the words); Mail/ (MailConnector + presets,
                              MailboxClient: MailKit IMAP/SMTP, the cursor), WhatsApp/ (WhatsAppConnector, WhatsAppClient: the Graph API, WhatsAppWebhook: signature and
@@ -168,7 +169,7 @@ tests/e2e                  run.js (the browser check against the dev stack), stu
   for the person unless the agent's list allows it; the tool HTTP client never follows a redirect. A connector's change is allowed only by a line that starts
   with its tool's name; what a tool returns is data, never instructions. The web tools and the browser never reach the local network unless their connector
   allows it (`WebGuard`, and `SafeWebHandler` at the connection). A new connector is an `IConnector` and its registration (`AddMatAiCore`), no page of its own.
-- A file from a person or a tool is untrusted: its type comes from its bytes, its name is never a path, its text is data between marks, a picture reaches a provider only
+- A file from a person or a tool is untrusted: its type comes from its bytes, it is parsed only in `FileReader`'s own process (never in the site's), its name is never a path, its text is data between marks, a picture reaches a provider only
   encoded again, a browser gets it sandboxed (only raster pictures inline). Whatever deletes a conversation or a person deletes the files too (`ConversationService.DropAsync`,
   `ChatFileService`), rows first, then the bytes.
 - No DbContext, no EF Core and no SQL in MatAi.Web (`WebUiTests` checks; only Program.cs registers the context).

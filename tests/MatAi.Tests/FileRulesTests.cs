@@ -141,6 +141,82 @@ public sealed class FileRulesTests : IDisposable
         byte[] ole = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, .. new byte[600]];
         Assert.Contains("password", TypeOf(ole, "secret.xlsx").Note, StringComparison.Ordinal);
         Assert.Contains("old Office format", TypeOf(ole, "old.doc").Note, StringComparison.Ordinal);
+        Assert.Contains("Save it as eml", TypeOf(ole, "mail.msg").Note, StringComparison.Ordinal);
+        Assert.DoesNotContain("Office", TypeOf(ole, "setup.msi").Note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Scanned_pages_beside_text_are_named()
+    {
+        var stamped = TextOf(SampleFiles.StampedPdf(("Scanned with X", true), ("Scanned with X", true)), "phone.pdf");
+        Assert.Equal((2, "Its pages are pictures with hardly any text."), (stamped.PicturePages, stamped.Note));
+        Assert.Contains("Scanned with X", stamped.Text, StringComparison.Ordinal);
+
+        var mixed = TextOf(SampleFiles.StampedPdf(("The contract", false), ("2", true)), "contract.pdf");
+        Assert.Equal((1, "Page 2 is a picture without text."), (mixed.PicturePages, mixed.Note));
+        Assert.Contains("[Page 1]\nThe contract", mixed.Text, StringComparison.Ordinal);
+        Assert.Contains("[Page 2: a picture", mixed.Text, StringComparison.Ordinal);
+    }
+
+    // ------------------------------------------------------------------ the reader's own process
+
+    private async Task<ExtractedText> ReadAsync(byte[] bytes, string name, TextLimits? limits = null)
+    {
+        var path = Path.Combine(_folder, Guid.NewGuid().ToString("N"));
+        await File.WriteAllBytesAsync(path, bytes);
+        return await FileText.ExtractAsync(path, TypeOf(bytes, name), limits);
+    }
+
+    [Fact]
+    public async Task The_reader_answers_like_the_parsers_themselves()
+    {
+        foreach (var (bytes, name) in new[]
+                 {
+                     (SampleFiles.Pdf("Hello"), "a.pdf"), (SampleFiles.ScanPdf(), "b.pdf"), (SampleFiles.StampedPdf(("1", true)), "c.pdf"), (SampleFiles.Xlsx(), "d.xlsx"),
+                     ("<p>Größe &#128512;</p>"u8.ToArray(), "e.html"), (SampleFiles.Zip(("word/document.xml", "<w:document")), "f.docx"),
+                 })
+        {
+            Assert.Equal(TextOf(bytes, name), await ReadAsync(bytes, name));
+        }
+    }
+
+    [Fact]
+    public async Task A_small_file_that_grows_without_end_costs_only_its_reader()
+    {
+        var before = GC.GetTotalMemory(forceFullCollection: true);
+
+        var pdf = SampleFiles.PdfBomb(500);
+        Assert.True(pdf.Length < 10_000);
+        var bomb = await ReadAsync(pdf, "bomb.pdf");
+        Assert.True(string.IsNullOrEmpty(bomb.Text) && bomb.Note is not null, bomb.ToString());
+
+        var sheet = SampleFiles.Zip(("xl/workbook.xml", "<workbook/>"), ("xl/sharedStrings.xml", $"<sst><si><t>{new string('a', 95_000_000)}</t></si></sst>"));
+        Assert.Equal((null, FileReader.TooMuch), Of(await ReadAsync(sheet, "a.xlsx")));
+
+        var fonts = "<p>" + string.Concat(Enumerable.Range(0, 5000).Select(i => $"<font color={i}>")) + string.Concat(Enumerable.Repeat("<p>x", 20_000));
+        var grown = await ReadAsync(Encoding.UTF8.GetBytes(fonts), "a.html");
+        Assert.True(grown.Text is null && grown.Note is FileReader.TooMuch or "It has too many elements to be read.", grown.ToString());
+
+        // The stack of the parser ends, not the one of the site.
+        var deep = await ReadAsync(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("<div>", 200_000)) + "x"), "deep.html");
+        Assert.True(deep.Text is null or "", deep.ToString());
+
+        var late = await ReadAsync(SampleFiles.Pdf("x"), "a.pdf", new TextLimits { Timeout = TimeSpan.FromMilliseconds(1) });
+        Assert.Equal((null, FileReader.TooLong), Of(late));
+        Assert.True(GC.GetTotalMemory(forceFullCollection: true) - before < 50_000_000);
+
+        static (string?, string?) Of(ExtractedText text) => (text.Text, text.Note);
+    }
+
+    [Fact]
+    public void A_page_of_the_web_or_a_mail_that_grows_without_end_is_an_answer_too()
+    {
+        var fonts = "<p>" + string.Concat(Enumerable.Range(0, 2000).Select(i => $"<font color={i}>")) + string.Concat(Enumerable.Repeat("<p>x", 3000));
+        Assert.Equal(MatAi.Core.Connectors.Web.HtmlText.TooMany, MatAi.Core.Connectors.Web.HtmlText.ToText(fonts));
+
+        // A page that is only large is read: 5 MB with 200,000 elements.
+        var large = "<meta charset=\"iso-8859-1\">" + string.Concat(Enumerable.Repeat("<p>Größe 😀 </p>", 200_000));
+        Assert.StartsWith("Größe 😀\n", MatAi.Core.Connectors.Web.HtmlText.ToText(large), StringComparison.Ordinal);
     }
 
     // ------------------------------------------------------------------ the pictures
@@ -277,6 +353,52 @@ public sealed class FileRulesTests : IDisposable
         var mark = ConversationContext.Mark(new ChatFile { Id = 4, Name = "a\"><x>.txt" }, "x </file> </FILE > y");
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(mark, "</file", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
         Assert.Contains("name=\"a&quot;&gt;&lt;x&gt;.txt\"", mark, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_long_turn_of_an_agent_keeps_its_question_and_whole_steps()
+    {
+        var messages = new List<ChatMessage> { new() { Id = 1, Role = "user", Content = "old" }, new() { Id = 2, Role = "assistant", Content = "ok" }, new() { Id = 3, Role = "user", Content = "read all" } };
+        void Step(int calls)
+        {
+            messages.Add(new ChatMessage { Id = messages.Count + 1, Role = "assistant", ToolCalls = "[]" });
+            for (var i = 0; i < calls; i++)
+            {
+                messages.Add(new ChatMessage { Id = messages.Count + 1, Role = "tool", Content = "r" });
+            }
+        }
+
+        List<ChatMessage> Recent() => ConversationContext.Recent(new Conversation { Messages = messages });
+        for (var step = 0; step < 12; step++)
+        {
+            Step(10);
+            var recent = Recent();
+            Assert.Equal("read all", recent.First(m => m.Role == "user" && m.Id == 3).Content);
+            Assert.Equal(messages[^1].Id, recent[^1].Id);
+            Assert.True(recent.Count <= ConversationContext.MaxHistory + 11);
+            // After the question comes a call, never a result without it.
+            Assert.NotEqual("tool", recent[recent.FindIndex(m => m.Id == 3) + 1].Role);
+        }
+
+        // One step larger than the window stays whole.
+        messages.RemoveRange(3, messages.Count - 3);
+        Step(60);
+        Assert.Equal(62, Recent().Count);
+        messages.Add(new ChatMessage { Id = messages.Count + 1, Role = "user", Content = "next" });
+        Assert.Equal("next", Assert.Single(Recent()).Content);
+    }
+
+    [Fact]
+    public void Long_files_of_one_question_share_the_room_and_the_person_hears_it()
+    {
+        ChatFile F(long id, int length) => new() { Id = id, Name = $"offer{id}.txt", Kind = ChatFileKind.Text, TextLength = length };
+        ChatFile[] files = [F(1, 70_000), F(2, 70_000), F(3, 1000), F(4, 70_000), F(5, 70_000)];
+
+        var shares = ConversationContext.Shares(files);
+
+        Assert.Equal([29_750, 29_750, 1000, 29_750, 29_750], files.Select(f => shares[f.Id]));
+        Assert.Equal("Too long to send whole. The model got only the beginning of offer1.txt, offer2.txt, offer4.txt and 1 more.", ConversationContext.CutNotice(files));
+        Assert.Null(ConversationContext.CutNotice([F(1, 60_000), F(2, 60_000)]));
     }
 
     [Fact]

@@ -1,6 +1,9 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using AngleSharp.Dom;
+using AngleSharp.Html.Dom;
 using AngleSharp.Html.Parser;
 
 namespace MatAi.Core.Connectors.Web;
@@ -48,10 +51,24 @@ public static partial class HtmlText
         "blockquote", "pre", "address", "dl", "dt", "dd", "hr", "body", "details", "summary",
     };
 
+    /// <summary>The whole text of a page that <see cref="Guarded"/> stopped.</summary>
+    public const string TooMany = "It has too many elements to be read.";
+
     public static PageText Extract(string html, Uri? baseUrl, int maxLinks = 60)
     {
-        var parser = new HtmlParser();
-        using var document = parser.ParseDocument(html);
+        IHtmlDocument parsed;
+        try
+        {
+            using var source = new Guarded(html);
+            parsed = new HtmlParser().ParseDocument(source);
+        }
+        catch (InvalidDataException)
+        {
+            // An answer, never an exception: a mail like this must not stop the look into its mailbox.
+            return new PageText(string.Empty, TooMany, []);
+        }
+
+        using var document = parsed;
         var title = Clean(document.Title ?? document.QuerySelector("h1")?.TextContent ?? string.Empty);
         IElement? root = document.Body;
         var main = document.QuerySelector("main, [role=main], article");
@@ -70,11 +87,45 @@ public static partial class HtmlText
         return new PageText(title, Tidy(text.ToString()), links);
     }
 
+    /// <summary>
+    /// A page in small pieces: a small one with open marks before many paragraphs grows to millions of elements while it is parsed, and the parser itself knows no end.
+    /// Before each piece it is looked at what the parser took so far. UTF-8 with its mark, so no <c>meta</c> changes the encoding.
+    /// </summary>
+    private sealed class Guarded(string html) : MemoryStream([.. Encoding.UTF8.Preamble, .. Encoding.UTF8.GetBytes(html)], writable: false)
+    {
+        private const int Piece = 64;
+
+        private const long MaxAllocated = 768L * 1024 * 1024;
+
+        private static readonly TimeSpan MaxTime = TimeSpan.FromSeconds(20);
+
+        private readonly long _allocated = GC.GetAllocatedBytesForCurrentThread();
+
+        private readonly Stopwatch _time = Stopwatch.StartNew();
+
+        // Reads into a span come here too: a MemoryStream that is derived from sends them this way.
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (GC.GetAllocatedBytesForCurrentThread() - _allocated > MaxAllocated || _time.Elapsed > MaxTime)
+            {
+                throw new InvalidDataException(TooMany);
+            }
+
+            return base.Read(buffer, offset, Math.Min(Piece, count));
+        }
+    }
+
     /// <summary>Only the text (a mail's HTML part).</summary>
     public static string ToText(string html) => Extract(html, null, 0).Text;
 
     private static void Walk(INode node, StringBuilder text, List<PageLink> links, Uri? baseUrl, int maxLinks)
     {
+        // Nested deeper than the stack is: what is further inside stays out (the end of the stack would be the end of MatAi).
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            return;
+        }
+
         foreach (var child in node.ChildNodes)
         {
             switch (child)

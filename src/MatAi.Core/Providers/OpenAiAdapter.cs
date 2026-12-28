@@ -94,7 +94,27 @@ public sealed class OpenAiAdapter : IProviderAdapter
         }
 
         PrepareFiles(target.Kind, body);
+        if (target.Kind == ProviderKind.Mistral)
+        {
+            AnswerTools(body);
+        }
+
         return body;
+    }
+
+    /// <summary>Mistral refuses a person's message right after the results of tools (their pictures, a new question): a word of the model goes between them.</summary>
+    private static void AnswerTools(JsonObject body)
+    {
+        var messages = body["messages"] as JsonArray ?? [];
+        for (var i = messages.Count - 1; i > 0; i--)
+        {
+            if (RoleOf(messages[i]) == "user" && RoleOf(messages[i - 1]) == "tool")
+            {
+                messages.Insert(i, new JsonObject { ["role"] = "assistant", ["content"] = "I have the results." });
+            }
+        }
+
+        static string? RoleOf(JsonNode? message) => (message as JsonObject)?["role"] is JsonValue role && role.TryGetValue<string>(out var name) ? name : null;
     }
 
     /// <summary>The PDFs of the messages: checked for OpenAI and Azure (they go through as they came), a sentence for a server that does not know the part.</summary>

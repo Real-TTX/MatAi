@@ -58,6 +58,9 @@ public class ChatFile : AuditableEntity
 
     public long Size { get; set; }
 
+    /// <summary>What it takes on disk: itself, the text taken out of it and the pictures made from it. This counts against the room of its person.</summary>
+    public long Stored { get; set; }
+
     public string Sha256 { get; set; } = string.Empty;
 
     /// <summary>The name on disk (random).</summary>
@@ -71,6 +74,9 @@ public class ChatFile : AuditableEntity
     /// <summary>Why there is no text or not all of it, in words for a person (encrypted, broken, cut).</summary>
     public string? TextNote { get; set; }
 
+    /// <summary>A PDF with text: how many of its pages are only a picture (a model that sees gets the document itself beside the text); 0 when it is too long for that.</summary>
+    public int PicturePages { get; set; }
+
     /// <summary>A picture: its size in pixels, upright.</summary>
     public int? Width { get; set; }
 
@@ -78,4 +84,7 @@ public class ChatFile : AuditableEntity
 
     /// <summary>A PDF of pictures only: its text cannot be read, but a model that sees can read the document itself.</summary>
     public bool IsScan => Kind == ChatFileKind.Pdf && TextLength == 0;
+
+    /// <summary>There is something to see in it that its text does not say: a picture, a scan, a PDF with pictures of pages.</summary>
+    public bool IsVisual => Kind == ChatFileKind.Image || IsScan || PicturePages > 0;
 }

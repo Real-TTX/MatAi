@@ -133,6 +133,19 @@ public sealed class AdapterTests
         Assert.Null(OpenAiAdapter.Prepare(target with { Kind = ProviderKind.Mistral }, new JsonObject(), stream: true)["stream_options"]);
     }
 
+    [Fact]
+    public void Mistral_hears_the_model_between_a_tools_result_and_the_person()
+    {
+        JsonObject Request() => (JsonObject)JsonNode.Parse("""
+            {"messages":[{"role":"user","content":"look"},{"role":"assistant","tool_calls":[]},{"role":"tool","tool_call_id":"a","content":"1"},{"role":"tool","tool_call_id":"b","content":"2"},
+            {"role":"user","content":"The pictures"},{"role":"user","content":"and?"}]}
+            """)!;
+        List<string?> Roles(ProviderKind kind) => OpenAiAdapter.Prepare(Target(kind), Request(), stream: false)["messages"]!.AsArray().Select(m => (string?)m!["role"]).ToList();
+
+        Assert.Equal(["user", "assistant", "tool", "tool", "assistant", "user", "user"], Roles(ProviderKind.Mistral));
+        Assert.Equal(["user", "assistant", "tool", "tool", "user", "user"], Roles(ProviderKind.OpenAi));
+    }
+
     private const string Pdf = """{ "filename": "Übersicht.pdf", "file_data": "data:application/pdf;base64,JVBERg==" }""";
 
     private static JsonObject WithFile(string file) => new()

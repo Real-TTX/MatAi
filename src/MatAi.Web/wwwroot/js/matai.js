@@ -772,6 +772,7 @@
       get running() { return of('queued').length + of('preparing').length + of('uploading').length; },
       get failed() { return of('failed').length; },
       get pictures() { return items.some(function (i) { return i.picture && i.state !== 'failed'; }); },
+      get scans() { return items.some(function (i) { return i.file && i.file.scan; }); },
       /* Takes files; returns how many there was no room for. */
       add: function (picked) {
         var room = Math.max(0, MAX_FILES - items.length);
@@ -1085,6 +1086,11 @@
         var seeing = $$('option[data-vision="true"]', model).map(function (o) { return o.value; });
         return seeing.length ? { text: who.model + ' does not see pictures. Use:', choices: seeing.slice(0, 3) } : { text: who.model + ' does not see pictures. Remove them to send.' };
       }
+      // A scan may go to an agent that does not see (it passes files on), and where no model sees it is the person's choice.
+      if (files.scans && !who.sees && !who.agent) {
+        var readers = $$('option[data-vision="true"]', model).map(function (o) { return o.value; });
+        if (readers.length) { return { text: who.model + ' cannot read a scan. Use:', choices: readers.slice(0, 3) }; }
+      }
       return null;
     }
 
@@ -1204,7 +1210,7 @@
     }
 
     // hooks: started() when the server took the question (its start event), refused(text) when it did not begin (edit, answer again), rejected(text) when the server
-    // said no (a new question: it goes back into the composer); without them that is drawn in the answer. The live region says how it ended: complete, stopped, or the error.
+    // said no or was not reached (a new question: it goes back into the composer); without them that is drawn in the answer. The live region says how it ended: complete, stopped, or the error.
     function stream(url, payload, answer, hooks) {
       controller = new AbortController();
       busy(true);
@@ -1215,6 +1221,7 @@
       var frame = 0;
       var begun = false;
       var refused = false;
+      var reached = false;
       var outcome = '';
       function draw() { frame = 0; markdown(text, body); answer._raw = text; follow(); }
       function fail(messageText, answered) {
@@ -1234,6 +1241,7 @@
         headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'RequestVerificationToken': antiforgery() },
         body: JSON.stringify(payload)
       }).then(function (response) {
+        reached = true;
         if (!response.ok) {
           return response.json().catch(function () { return {}; }).then(function (d) { fail(d.error || ('The request failed (' + response.status + ').'), true); });
         }
@@ -1241,6 +1249,7 @@
           if (ev.type === 'start') {
             begun = true;
             if (hooks && hooks.started) { hooks.started(); }
+            if (ev.cut) { answer.insertBefore(el('div', 'ai-msg__note', ev.cut), body); }
             if (!conversationId) { started(ev); } else { moved(); }
           } else if (ev.type === 'delta') {
             text += ev.text;
@@ -1261,7 +1270,7 @@
             answer.appendChild(el('div', 'ai-msg__note', 'Stopped.'));
           }
         } else {
-          fail('The connection broke off. Try again.');
+          fail(reached ? 'The connection broke off. Try again.' : 'No connection to MatAi. Send it again.', !reached);
         }
       }).then(function () {
         if (frame) { cancelAnimationFrame(frame); draw(); }
@@ -1360,6 +1369,7 @@
         if (old) { old.replaceWith(node); } else { place(node); }
       }
       var failed = '';
+      var reached = false;
       function note(text, error) {
         if (error) { failed = text; }
         place(el('div', 'ai-msg__note' + (error ? ' ai-msg__note--error' : ''), text));
@@ -1369,6 +1379,7 @@
         headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'RequestVerificationToken': antiforgery() },
         body: JSON.stringify(payload)
       }).then(function (response) {
+        reached = true;
         if (!response.ok) {
           return response.json().catch(function () { return {}; }).then(function (d) {
             var reason = d.error || ('The request failed (' + response.status + ').');
@@ -1404,6 +1415,11 @@
         });
       }).catch(function (err) {
         var stopped = !!(err && err.name === 'AbortError');
+        if (!stopped && !reached && rejected) {
+          failed = 'No connection to MatAi. Send it again.';
+          rejected(failed);
+          return;
+        }
         note(stopped ? 'Stopped. What ran is in the log.' : 'The connection broke off. Look at the conversation again.', !stopped);
         if (stopped) { failed = 'Stopped. What ran is in the log.'; }
       }).then(function () {
@@ -1528,7 +1544,7 @@
       textarea.value = '';
       fit();
       toEnd();
-      // The server did not take it (a limit, a file that is gone): the question and its files are back in the composer with the reason, nothing is lost.
+      // The server did not take it (a limit, a file that is gone, no connection): the question and its files are back in the composer with the reason, nothing is lost.
       var rejected = function (reason) {
         question.remove();
         if (empty && !log.querySelector('.ai-msg')) { log.insertBefore(empty, log.firstChild); }
