@@ -168,6 +168,7 @@ OpenAI's chat completions with tools and streams (MatCMS only sends text), a wor
 ```
 /data/matai.db              SQLite (WAL)
 /data/config/system.json    the settings
+/data/files/<xx>/<key>      the files of the chat (random names), beside each its text (.text) and a picture's two variants (.model, .thumb)
 /data/dataprotection-keys/  Data Protection: cookies, provider keys, TOTP secrets
 ```
 
@@ -202,7 +203,7 @@ Claude. Its icon on MatOS's home screen (`img/chat.svg`, see "The platform contr
 - **The composer** is always at the bottom: it grows with the text, Enter sends and Shift+Enter is a new line (on a touch screen Enter is a new line and the button
   sends), Stop while it answers, the model and (for a new chat) the assistant (a plain chat or one of the person's agents) as compact pickers, images for a model that
   reads them (attach, paste or drop), and starters in an empty chat.
-- **Messages**: copy on each, Answer again on the last answer, Edit on the last question (`/chat/api/edit`: the question and everything after it are replaced, its images
+- **Messages**: copy on each, Answer again on the last answer, Edit on the last question (`/chat/api/edit`: the question and everything after it are replaced, its files
   stay; not with an agent, whose tools may have changed things; the screen changes only once the server took the change, a refusal leaves the field open with
   the reason), code blocks with their language and a copy button, an agent's tool calls as cards that fold.
 
@@ -210,6 +211,29 @@ While the chat is switched off in the settings, send, regenerate and edit refuse
 (`start`, `delta`, `done`, `error`). Stop is the browser aborting the request: the gateway sees the cancellation, records what was produced, and the chat saves the
 partial answer marked as stopped. Answers are rendered from Markdown into **elements with text** (`matai.js`): no model output is ever parsed as HTML, and links are
 only `http`, `https` or `mailto`. In the window of MatOS's home screen the page is framed by MatOS's origin (`MAT_FRAME_ANCESTORS`, MatPlatform).
+
+## Files
+
+A person attaches files to a question, a tool brings some in, an agent makes some. `ChatFileService` keeps them: a row (`ChatFile`: person, conversation, message, name,
+type, size, hash, source) and the bytes in `<data>/files` under a random key.
+
+- **Upload before the question**: `POST /chat/api/files` (multipart, read as it comes) keeps each file or refuses it with a sentence; the question names the ids
+  (`send {files:[…]}`), an upload nobody sends goes after a day, `/chat/api/files/delete` takes one back. The caps: 25 MB a file, 10 files a question, 1 GB a person.
+- **The type comes from the bytes** (`FileTypes`), never from the name or the sender. Pictures (PNG, JPEG, WebP, GIF, BMP) are decoded once (at most 60 megapixels, one
+  at a time) into a picture for the model (at most 2048 px, upright, encoded again: no EXIF, no place) and a thumbnail. HEIC, AVIF and TIFF are refused with a sentence.
+- **The text** (`FileText`): PDF, docx, xlsx, pptx, odt, ods, odp, eml, HTML and text, at most 2 million characters, with caps on what a zip may unpack to, its entries, the
+  pages and the time. A broken or protected file is kept without text and says why (`TextNote`); a PDF without any text counts as a **scan**.
+- **The request** (`ConversationContext`): a picture as an `image_url` part (the newest 10, only for a model that reads images), a text between `<file id name>` marks (60 000
+  characters a file, 120 000 together, the newest first), a scan as OpenAI's `file` part (20 MB together); what is left out leaves a note. A `tool` message is text only,
+  so the pictures of a step's tools follow after its last result in a message of their own. A question with a picture for a model that sees none is refused by name.
+- **An agent** with *Files* on has `file_list`, `file_read` (in pieces), `file_view` (when its model reads images) and `file_create` (text formats, at most 1 MB, always a new
+  file). They reach the files of the conversation only and run without asking (`ToolRules.File`), except with *Ask before every tool*. A connector gets the same files as
+  `ToolContext.Files` (`IToolFiles`), names what it brought in `ToolOutcome.Files`, and its approval may show the files a call names (`IConnector.Plan` with the files).
+  `IAutomationAttachments` brings the attachments of the message that starts an automation into its first question.
+- **Reading them** (`/chat/files/{id}`, `/view`, `/thumb`): the person's own; an administrator also those of an automation's run. Only raster pictures are shown in the browser,
+  anything else is a download (HTML, SVG and scripts as plain bytes), every answer with `nosniff` and the policy `sandbox; default-src 'none'`.
+- **Deleting is real**: with the chat, the question that is replaced (its own files move to the new version), the person, the run's transcript; the cleanup also removes
+  rows without a conversation and bytes without a row.
 
 ## Public assistants
 

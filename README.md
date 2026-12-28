@@ -69,7 +69,9 @@ gives every app its own relay user.
   and the rest of MatAi from its menu
 - Conversations per person, with history: rename, delete, **stop**, **answer again**, **copy**
 - The answer **streams** in and is shown as **Markdown that cannot inject HTML** (the text becomes elements, never markup)
-- The person picks one of the virtual models **their role may use** (everyone, administrators, nobody); **images** for a model that reads them
+- The person picks one of the virtual models **their role may use** (everyone, administrators, nobody)
+- **Files** in a question: pictures for a model that reads them (without the place a phone writes into them), PDFs, Word, Excel, PowerPoint, OpenDocument, mails and
+  texts for every model; an **agent** reads them, looks at them and makes new ones to download
 
 **Agents and the vault**
 - **Connectors** (*Agents, Connectors*), each with its own fields and a **Test** button:
@@ -289,7 +291,7 @@ The connectors need nothing in MatAi's image; some want a counterpart (*Agents, 
 | `MATIDENTITY_CLIENT_SECRET` | – | Its secret |
 | `MATIDENTITY_INTERNAL_URL` | – | `http://matidentity:2300` inside Docker |
 | `MatAi__TrustedProxies` | private networks | Who may send `X-Forwarded-*` (addresses or networks, comma-separated) |
-| `MatAi__RateLimits__SignIn` / `__Api` / `__Public` | `20` / `240` / `120` | Requests a minute per address: sign-in attempts, the engine API, the public assistants |
+| `MatAi__RateLimits__SignIn` / `__Api` / `__Public` / `__Upload` | `20` / `240` / `120` / `120` | Requests a minute per address: sign-in attempts, the engine API, the public assistants, uploads in the chat |
 | `MATAI_PORT` / `MATAI_DB_PORT` | `2310` / `2311` | Host ports in the compose files |
 
 The rest is in *Settings* (also through the platform API): the name, the public address, the chat and the assistants on or off, the model of new conversations,

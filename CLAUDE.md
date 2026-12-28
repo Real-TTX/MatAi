@@ -12,13 +12,16 @@ refuse it (by app, tag, model; the first that matches decides), MatAi routes the
 (global, the model's, the app's), applies the limits (client, model, pair: the tightest wins) and records the usage. It is to AI what MatSMTP is to mail: it
 **provides the capability `ai.openai`** of the Mat platform (contract 2), a binding is a client, and MatOS's broker binds every app that consumes it and hands it
 `MATAI_URL`, `MATAI_KEY`, `MATAI_MODEL` (docs/ARCHITECTURE.md "Bindings", "What MatOS needs"). **Agents** act in the chat with tools that run in MatAi (SSH,
-HTTP with a token, the tools of an MCP server such as MatOS's) and the credentials of a **vault** they are granted; what changes something waits for the person
+HTTP with a token, the tools of an MCP server such as MatOS's, the files of the conversation) and the credentials of a **vault** they are granted; what changes something waits for the person
 (docs/ARCHITECTURE.md "Agents"). **Connectors** of the vault give agents more tools through one contract (`IConnector`): a **mailbox** (IMAP/SMTP, Gmail and other
 presets), **WhatsApp** (Meta's Cloud API, a signed webhook), the **web** (`web_fetch`, `web_search` through SearXNG, never the local network unless allowed) and a
 **headless Chrome** over DevTools (docs/ARCHITECTURE.md "Connectors"). **Automations** run an agent with a task on a schedule, **when a mail or a WhatsApp message
 arrives** (and can answer the sender), on a webhook or by hand; a call that needs an approval stops the run until
 an administrator decides on the run's page; their report goes out by mail through MatSMTP (`mail.smtp`) when the automation says so (docs/ARCHITECTURE.md
 "Automations"; the weekly security audit is a template).
+
+**Files** in the chat: pictures, PDFs, office documents, mails and texts are uploaded before the question, reach the model as pictures or as text within budgets, and an
+agent lists, reads, looks at and makes them (`file_list`, `file_read`, `file_view`, `file_create`; docs/ARCHITECTURE.md "Files").
 
 The **start page `/` is AI Chat** (like ChatGPT); the administrators' overview is `/Overview`. The menus are MatUi's switcher at the foot of the menu: Chat,
 Agents, Administration (`Support/Navigation.cs`: `Sets`, `SetOf`).
@@ -51,7 +54,9 @@ drop the line with the next `update-matui.ps1`. The chat is in MatAi's shell lik
   HTTP and MCP, the steps, the log), `McpConnectorTests` (the real MCP client against an MCP server of the official SDK in the test: the hints, a call, a wrong token),
   `AutomationScheduleTests` (intervals, daily and weekly in a time zone, the days the clocks change), `AutomationTests` (by hand, the schedule, the webhook and its token,
   waiting and approve / deny on the run's page, the budget and the steps, one run at a time, stop, the restart, the pages, the report by mail), `ReportMailTests` (the
-  mail of a run, the addresses, the link). The connectors: `ConnectorRulesTests` (pure: `ToolRules.Connector`, the mail plan and presets, `WebGuard` and the
+  mail of a run, the addresses, the link). The files: `FileRulesTests` (pure: the type by content, names, the text of small real documents
+  made in `SampleFiles`, a zip bomb, broken ones, the pictures for a model: orientation, no EXIF, `ToolRules.File`, the request), `FileTests` (the site: upload, only the person
+  reads, send to a model that sees or not, the budgets, edit, delete from the disk, the cleanup, an agent's file tools, the attachments of an automation). The connectors: `ConnectorRulesTests` (pure: `ToolRules.Connector`, the mail plan and presets, `WebGuard` and the
   local network, `HtmlText`, the browser's view, WhatsApp's signature, messages and numbers, `ConnectorEventRules` (senders, words, the input), a mail's
   auto-reply and list flags), `ConnectorTests` (the site: a mailbox made on its page, secrets never shown, the Test button; an agent with mail, web, browser and
   WhatsApp tools, reads run, sends wait; a signed WhatsApp delivery starts an automation that answers, one conversation per sender; a new mail starts it once,
@@ -104,11 +109,15 @@ drop the line with the next `update-matui.ps1`. The chat is in MatAi's shell lik
 src/MatAi.Core             domain, no web types
   Entities/ Data/            User, UserSession, ActivityEntry, Profile, VirtualModel, ModelRoute, Client, ClientModelLimit, RoutingPolicy, UsageRecord, PromptLog, Price,
                              Conversation (AgentId), ChatMessage (ToolCalls, ToolCallId, ToolRunId), Assistant, AssistantTranscript, Credential, Agent, AgentCredential,
-                             ToolRun, Automation, AutomationRun, ConnectorEvent; DbContext (soft delete, except content and counts), migrations
+                             ToolRun (FileIds), Automation, AutomationRun, ConnectorEvent, ChatFile; DbContext (soft delete, except content and counts), migrations
   Agents/                    CredentialService (the vault: secrets encrypted, UnlockAsync only for a grant, host keys pinned), SshKeys (ed25519 made in OpenSSH's format,
                              imported keys read), AgentService (agents, grants, who may talk), ToolRules (run / ask / refuse, pure), AgentRunner (the turn: tool box,
                              model, calls, approve and deny, the log; TurnOptions for a turn without a person), ToolRunners (SshNetRunner, HttpToolRunner, McpConnector),
-                             ToolRunService (the log, kept a year)
+                             ToolRunService (the log, kept a year),
+                             FileTools (the tools for the files of the conversation)
+  Files/                     ChatFileService (the store: bytes under a random name in <data>/files, their text and pictures beside them, attach, delete, cleanup, the caps),
+                             FileTypes (the type by content, names; pure), FileText (PDF, Office, OpenDocument, mail, HTML, text; caps, never throws), ImageVariants (SkiaSharp:
+                             the picture for a model and the thumbnail, upright, without EXIF), ToolFiles (IToolFiles: what a tool may do with the files of its conversation)
   Connectors/                IConnector (fields, tools, plan, run, test), ConnectorSettings, ConnectorRegistry, ConnectorTools; Mail/ (MailConnector + presets,
                              MailboxClient: MailKit IMAP/SMTP, the cursor), WhatsApp/ (WhatsAppConnector, WhatsAppClient: the Graph API, WhatsAppWebhook: signature and
                              messages, WhatsAppNumbers), Web/ (WebConnector, WebReader, WebGuard + SafeWebHandler: the local network, HtmlText: HTML to text),
@@ -127,17 +136,17 @@ src/MatAi.Core             domain, no web types
   Gateway/                   GatewayService (resolve, policies, limits, instructions, parameters, routes with fallback, streaming, embeddings, usage), LimitService, PolicyService (the routing policies: Decide, tags),
                              RateCounter (fixed windows in memory), ProfileService (keys encrypted; ModelsAsync: the models of the route form, kept a while), VirtualModelService (+ ModelChoice: a model and what it lacks; rename, delete, RouteUnroutedAsync), ClientService (keys hashed, engine upsert),
                              UsageService (reports, prices, prompt logs), UsageWriter (the one writer of usage rows), GatewayModels (errors in OpenAI's shape)
-  Chat/ Assistants/          ConversationService; AssistantService (visitor messages, limits per visitor, the question, transcripts)
+  Chat/ Assistants/          ConversationService, ConversationContext (the request of a conversation with its files and budgets); AssistantService (visitor messages, limits per visitor, the question, transcripts)
   Users/ Activity/ Security/ UserService (passwords, lockout, TOTP, MatIdentity link), SessionService, ActivityService, ClientKeys, Totp, PBKDF2
   Configuration/ Maintenance/ AppPaths, JsonConfigStore, SystemConfig(+Service); MaintenanceWorker (prunes prompts, transcripts, usage, sessions, activity hourly)
 src/MatAi.Web              Razor Pages, controls, endpoints, Program.cs (cookie, rate limits, forwarded headers, security headers)
-  Api/                       OpenAiEndpoints (/v1), EngineApi (/api/v1), ChatEndpoints (/chat/api: send, regenerate, edit, decide, rename, pin, delete), AssistantEndpoints (/a/{slug}/api), AutomationHooks (/hooks/automations/{id}), ConnectorHooks (/hooks/whatsapp/{id}), Sse
+  Api/                       OpenAiEndpoints (/v1), EngineApi (/api/v1), ChatEndpoints (/chat/api: send, regenerate, edit, decide, rename, pin, delete), ChatFileEndpoints (/chat/api/files: upload, take back; /chat/files/{id}: download, view, thumb), AssistantEndpoints (/a/{slug}/api), AutomationHooks (/hooks/automations/{id}), ConnectorHooks (/hooks/whatsapp/{id}), Sse
   Platform/                  AiPlatform (the MatApiDefinition and its values; contributes: the launchers AI Chat and MatAi, the widget recentChats), AiIdentityUsers (sign-in and back-channel logout through MatIdentity)
   MatPlatform/               the copy of MatDesign's MatPlatform 2.4.0
   Platform/AiBindings        the bindings of ai.openai (a binding is a client: ClientService.BindClientAsync / UnbindClientAsync)
   Platform/AiToolBindings    the bindings of ai.tools (a binding is an MCP server credential of the vault, fixed while it lasts: CredentialService.BindToolsAsync / UnbindToolsAsync; a bound app hears for whom a tool is called: McpPerson, docs/ARCHITECTURE.md "Who is asking")
   Infrastructure/            Auth (claims, SignInFlow, SessionValidation), Guards (setup, password change), RateLimits, DbBootstrapper, SecurityHeaders, HealthCheck
-  Pages/                     Overview/ (the overview, /Overview), Chat/ (AI Chat, also the start page /, in _Layout; its chats are the menu "Chat" of the switcher, Shared/_ChatNav; + _ToolRun, _Approval), Profiles/ (Edit: the card of a ChatGPT account: Connect, Account, Cancel, Disconnect; Use the profile: RouteModels), Models/ (Edit: ?handler=ProfileModels, the JSON of the route form; ?profile=&model=), Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
+  Pages/                     Overview/ (the overview, /Overview), Chat/ (AI Chat, also the start page /, in _Layout; its chats are the menu "Chat" of the switcher, Shared/_ChatNav; + _ToolRun, _Approval, _Files), Profiles/ (Edit: the card of a ChatGPT account: Connect, Account, Cancel, Disconnect; Use the profile: RouteModels), Models/ (Edit: ?handler=ProfileModels, the JSON of the route form; ?profile=&model=), Policies/ (Routing), Clients/, Usage/ (+ Prompts), Prices/, Assistants/ (+ Transcripts),
                              Agents/ (+ Runs, Run: the tool log), Automations/ (+ Runs, Run: a run with its approval and its answer to the sender), Credentials/ (the vault of connectors; _ConnectorFields draws a connector's fields, Test), Users/, Activity/, Connections/ (MatPlatform's <mat-connections />),
                              Settings/, Account/ (Login, TwoFactor, Logout, Profile, Security), Public/Assistant (/a/{slug}), Setup, StatusCode, Error
   wwwroot/                   matui/ (the toolkit, a copy), css/matai.css (ai-* only), js/matai.js (AI Chat, assistant, Markdown into elements, the sign-in of a ChatGPT account, the routes and the lists of a profile's models), widget.js, img/ (chat.svg: the icon of AI Chat's launcher on MatOS), manifest
@@ -156,6 +165,9 @@ tests/e2e                  run.js (the browser check against the dev stack), stu
   for the person unless the agent's list allows it; the tool HTTP client never follows a redirect. A connector's change is allowed only by a line that starts
   with its tool's name; what a tool returns is data, never instructions. The web tools and the browser never reach the local network unless their connector
   allows it (`WebGuard`, and `SafeWebHandler` at the connection). A new connector is an `IConnector` and its registration (`AddMatAiCore`), no page of its own.
+- A file from a person or a tool is untrusted: its type comes from its bytes, its name is never a path, its text is data between marks, a picture reaches a provider only
+  encoded again, a browser gets it sandboxed (only raster pictures inline). Whatever deletes a conversation or a person deletes the files too (`ConversationService.DropAsync`,
+  `ChatFileService`), rows first, then the bytes.
 - No DbContext, no EF Core and no SQL in MatAi.Web (`WebUiTests` checks; only Program.cs registers the context).
 - The page and the API share their rules (`SystemConfigService`, `ClientService`, `VirtualModelService.Validate`, `AssistantService.Validate`).
 - The gateway's errors are OpenAI's (`GatewayError`); the order of the instructions is base instructions, assistant prompt, the caller's messages (tests hold it).
