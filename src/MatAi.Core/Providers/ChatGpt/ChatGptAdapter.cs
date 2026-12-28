@@ -8,7 +8,7 @@ namespace MatAi.Core.Providers.ChatGpt;
 
 /// <summary>
 /// A ChatGPT account as a provider: OpenAI's chat completions translated to the Responses API of the Codex backend and back. The system messages become
-/// <c>instructions</c>, the rest the <c>input</c> items (text, pictures, the tool calls and their results), the tools become function tools; the answer always
+/// <c>instructions</c>, the rest the <c>input</c> items (text, pictures, PDFs, the tool calls and their results), the tools become function tools; the answer always
 /// comes as an event stream (the backend insists on <c>stream: true</c> and <c>store: false</c>) and goes back as OpenAI's stream or, collected, as one chat
 /// completion. The backend takes no sampling and no length parameters, so they are not passed on; it has no embeddings.
 /// </summary>
@@ -311,12 +311,16 @@ public sealed class ChatGptAdapter : IProviderAdapter
                         parts.Add(new JsonObject { ["type"] = "input_text", ["text"] = (string?)part["text"] ?? string.Empty });
                         break;
                     case "image_url":
-                        var url = (string?)part["image_url"]?["url"] ?? (string?)(part["image_url"] as JsonValue);
+                        var url = ContentParts.ImageUrl(part);
                         if (!string.IsNullOrEmpty(url))
                         {
                             parts.Add(new JsonObject { ["type"] = "input_image", ["image_url"] = url });
                         }
 
+                        break;
+                    case "file":
+                        var pdf = ContentParts.Pdf(part);
+                        parts.Add(new JsonObject { ["type"] = "input_file", ["filename"] = pdf.Name, ["file_data"] = pdf.DataUrl });
                         break;
                 }
             }

@@ -75,6 +75,18 @@ public sealed class ChatGptAdapterTests
     }
 
     [Fact]
+    public void Pictures_and_pdfs_of_tool_results_follow_every_output_as_a_message_of_the_person()
+    {
+        var input = ChatGptAdapter.ToResponses("m", AdapterTests.PicturesOfTools())["input"]!.AsArray();
+
+        Assert.Equal(["message", "function_call", "function_call", "function_call_output", "function_call_output", "message"], input.Select(i => (string?)i!["type"]));
+        Assert.Equal("user", (string?)input[5]!["role"]);
+        var parts = input[5]!["content"]!.AsArray();
+        Assert.Equal(["input_text", "input_image", "input_file"], parts.Select(p => (string?)p!["type"]));
+        Assert.Equal(("scan.pdf", "data:application/pdf;base64,JVBERg=="), ((string?)parts[2]!["filename"], (string?)parts[2]!["file_data"]));
+    }
+
+    [Fact]
     public void Without_a_system_message_the_instructions_are_neutral_and_only_instructions_become_the_task()
     {
         var plain = ChatGptAdapter.ToResponses("m", JsonNode.Parse("""{"messages":[{"role":"user","content":"hi"}]}""")!.AsObject());

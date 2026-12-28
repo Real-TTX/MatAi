@@ -8,6 +8,7 @@ namespace MatAi.Core.Providers;
 /// <summary>
 /// The OpenAI protocol: OpenAI itself, Mistral, Azure OpenAI (deployments, <c>api-key</c>, <c>api-version</c>) and every OpenAI-compatible server (Ollama, LM Studio,
 /// vLLM). The request goes through nearly as it came (tools, images, response formats), with the real model; the answer comes back as it is.
+/// Only OpenAI and Azure take a PDF (the <c>file</c> part): the others read in its place that there was one.
 /// </summary>
 public sealed class OpenAiAdapter : IProviderAdapter
 {
@@ -92,7 +93,35 @@ public sealed class OpenAiAdapter : IProviderAdapter
             body["max_completion_tokens"] = max;
         }
 
+        PrepareFiles(target.Kind, body);
         return body;
+    }
+
+    /// <summary>The PDFs of the messages: checked for OpenAI and Azure (they go through as they came), a sentence for a server that does not know the part.</summary>
+    private static void PrepareFiles(ProviderKind kind, JsonObject body)
+    {
+        var takesPdf = kind is ProviderKind.OpenAi or ProviderKind.AzureOpenAi;
+        foreach (var content in (body["messages"] as JsonArray ?? []).OfType<JsonObject>().Select(m => m["content"]).OfType<JsonArray>())
+        {
+            for (var i = 0; i < content.Count; i++)
+            {
+                if (content[i] is not JsonObject part || part["type"] is not JsonValue type || !type.TryGetValue<string>(out var name) || name != "file")
+                {
+                    continue;
+                }
+
+                // A file_id is OpenAI's own business: there it goes through, elsewhere it means nothing.
+                if (!ContentParts.IsFileId(part))
+                {
+                    ContentParts.Pdf(part);
+                }
+
+                if (!takesPdf)
+                {
+                    content[i] = ContentParts.Unreadable(part);
+                }
+            }
+        }
     }
 
     internal static ProviderUsage? UsageOf(JsonObject json)

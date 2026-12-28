@@ -7,7 +7,7 @@ namespace MatAi.Core.Providers;
 
 /// <summary>
 /// Google's Gemini (the Generative Language API, <c>x-goog-api-key</c>), translated to and from OpenAI's chat completions: system messages become
-/// <c>systemInstruction</c>, images (data URLs) become <c>inlineData</c>, tools become function declarations and tool calls <c>functionCall</c> /
+/// <c>systemInstruction</c>, images and PDFs (data URLs) become <c>inlineData</c>, tools become function declarations and tool calls <c>functionCall</c> /
 /// <c>functionResponse</c>. Embeddings through <c>batchEmbedContents</c>.
 /// </summary>
 public sealed class GeminiAdapter : IProviderAdapter
@@ -341,13 +341,16 @@ public sealed class GeminiAdapter : IProviderAdapter
             {
                 switch ((string?)part["type"])
                 {
-                    case "text":
-                        result.Add(new JsonObject { ["text"] = (string?)part["text"] ?? string.Empty });
+                    case "text" when !string.IsNullOrWhiteSpace((string?)part["text"]):
+                        result.Add(new JsonObject { ["text"] = (string?)part["text"] });
                         break;
                     case "image_url":
-                        var url = (string?)part["image_url"]?["url"] ?? (string?)part["image_url"];
+                        var url = ContentParts.ImageUrl(part);
                         var data = ProviderHttp.DataUrl(url) ?? throw new ProviderException("Gemini takes images as data URLs only.", 400);
                         result.Add(new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = data.MediaType, ["data"] = data.Data } });
+                        break;
+                    case "file":
+                        result.Add(new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = PdfPart.MediaType, ["data"] = ContentParts.Pdf(part).Data } });
                         break;
                 }
             }
