@@ -163,6 +163,8 @@ module.exports = async function checkFiles({ base, page, browser, cookies, tag, 
   await textarea.press('Enter');
   expect(await answer('The tool showed 1 picture(s).'), 'it looks at a picture');
   await idle();
+  await page.waitForTimeout(300);
+  expect(await page.locator('.ai-chat__log').evaluate(l => l.scrollHeight - l.scrollTop - l.clientHeight < 40) && await page.locator('[data-chat-jump]').isHidden(), 'the conversation followed the picture to its end');
   await textarea.fill('tool: file_create {"name":"packing-list.csv","content":"thing;count\\ntent;1"}');
   await textarea.press('Enter');
   const made = page.locator('.ai-tool + .ai-files a.ai-file', { hasText: 'packing-list.csv' });

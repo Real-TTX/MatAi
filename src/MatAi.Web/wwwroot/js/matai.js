@@ -1352,6 +1352,8 @@
       var agent = null;
       var thinking = el('div', 'ai-msg__note ai-typing', 'The agent is working …');
       log.appendChild(thinking);
+      // At once, not with the next frame: the question before it just lost a little height, and the view that moved back with it would look like the person going up.
+      follow();
       function place(node) { log.insertBefore(node, thinking); follow(); }
       function swap(run, node) {
         var old = log.querySelector('[data-run="' + run.id + '"]:not(button)');
