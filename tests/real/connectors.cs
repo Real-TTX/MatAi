@@ -38,6 +38,10 @@ void Check(bool ok, string what)
 var port = Free();
 using var listener = new HttpListener();
 listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+listener.Prefixes.Add($"http://localhost:{port}/");
+var pdf = "%PDF-1.4\n%stand-in\n"u8.ToArray();
+var pixel = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+var pixels = new List<string>();
 listener.Start();
 var graphCalls = new List<(string Method, string Path, string? Auth, string Body)>();
 _ = Task.Run(async () =>
@@ -59,7 +63,30 @@ _ = Task.Run(async () =>
         string html;
         var status = 200;
         var type = "text/html; charset=utf-8";
-        if (path.StartsWith("/graph/", StringComparison.Ordinal))
+        if (path is "/list" or "/graph/blob" || path.StartsWith("/pixel", StringComparison.Ordinal))
+        {
+            lock (pixels)
+            {
+                pixels.Add(path + (path == "/graph/blob" ? " " + http.Request.Headers["Authorization"] : string.Empty));
+            }
+
+            http.Response.ContentType = path.StartsWith("/pixel", StringComparison.Ordinal) ? "image/png" : "application/pdf";
+            await http.Response.OutputStream.WriteAsync(path.StartsWith("/pixel", StringComparison.Ordinal) ? pixel : pdf);
+            http.Response.Close();
+            continue;
+        }
+
+        if (path.EndsWith("/media", StringComparison.Ordinal) || path.EndsWith("/55", StringComparison.Ordinal))
+        {
+            lock (graphCalls)
+            {
+                graphCalls.Add((http.Request.HttpMethod, path, http.Request.Headers["Authorization"], body));
+            }
+
+            type = "application/json";
+            html = path.EndsWith("/media", StringComparison.Ordinal) ? "{\"id\":\"55\"}" : $"{{\"url\":\"http://127.0.0.1:{port}/graph/blob\",\"mime_type\":\"application/pdf\",\"file_size\":{pdf.Length}}}";
+        }
+        else if (path.StartsWith("/graph/", StringComparison.Ordinal))
         {
             lock (graphCalls)
             {
@@ -82,6 +109,10 @@ _ = Task.Run(async () =>
         else if (path == "/search")
         {
             html = $"<html><head><title>Results</title></head><body><main><h1>You searched</h1><p id='q'>{WebUtility.HtmlEncode(http.Request.QueryString["q"])}</p></main></body></html>";
+        }
+        else if (path == "/long")
+        {
+            html = $"<html><head><title>Long</title></head><body style='margin:0'><div style='height:9000px'>Top<img src='/pixel-own.png'><img src='http://localhost:{port}/pixel-blocked.png'></div></body></html>";
         }
         else if (path == "/away")
         {
@@ -135,6 +166,9 @@ catch (WebRefusedException ex)
     Check(ex.Message.Contains("localhost is not one of the sites", StringComparison.Ordinal), "a redirect to a site off the list is refused: " + ex.Message);
 }
 
+var priceList = await reader.FetchAsync(new Uri(site + "/list"), local, timeout, CancellationToken.None);
+Check(priceList.File is { Name: "list.pdf", MediaType: "application/pdf" } && priceList.File.Content.SequenceEqual(pdf), "a PDF comes as a file with its bytes");
+
 using (var raw = new HttpClient(SafeWebHandler.Create()))
 {
     // Past the address check (as a name that resolves differently later would be): the connection itself refuses.
@@ -163,6 +197,15 @@ Check(call.Path == "/graph/v21.0/1234567/messages" && call.Auth == "Bearer real-
 Check((string?)json["messaging_product"] == "whatsapp" && (string?)json["to"] == "4917012345678" && (string?)json["text"]!["body"] == "Hello from MatAi", "in Meta's shape");
 var refused = await whatsApp.SendTextAsync(account, "999", "x", timeout, CancellationToken.None);
 Check(!refused.Ok && refused.Error!.Contains("More than 24 hours", StringComparison.Ordinal), "Meta's refusal is read: " + refused.Error);
+using (var bytes = new MemoryStream(pdf))
+{
+    var file = await whatsApp.SendFileAsync(account, "4917012345678", new WhatsAppFile("Offer.pdf", "application/pdf", false, bytes), "Yours", timeout, CancellationToken.None);
+    var message = JsonNode.Parse(graphCalls.Last().Body)!;
+    Check(file.Ok && graphCalls[^2].Body.Contains("filename=\"file.pdf\"", StringComparison.Ordinal) && (string?)message["document"]!["id"] == "55" && (string?)message["document"]!["filename"] == "Offer.pdf", "a file is uploaded, then sent by its id");
+}
+
+var media = await whatsApp.DownloadAsync(account, "55", 1000, timeout, CancellationToken.None);
+Check(media.Content?.SequenceEqual(pdf) == true && pixels.Contains("/graph/blob Bearer real-token"), "media is fetched in two steps with the token");
 var described = await whatsApp.DescribeAsync(account, timeout, CancellationToken.None);
 Check(described.Ok && described.MessageId == "Test Shop +49 170 0000000", "the test names the number: " + described.MessageId);
 
@@ -192,6 +235,16 @@ if (options.GetValueOrDefault("chrome") is { } chrome)
     {
         Check(true, "a ref that is not on the page is refused");
     }
+
+    var embedding = new BrowserTarget(chrome, null, new WebPolicy(true, [], ["localhost"]));
+    var longKey = new BrowserSessionKey(1, 1, 4);
+    await driver.OpenAsync(longKey, embedding, new Uri(site + "/long"), timeout, CancellationToken.None);
+    var window = await driver.ScreenshotAsync(longKey, embedding, false, timeout, CancellationToken.None);
+    var whole = await driver.ScreenshotAsync(longKey, embedding, true, timeout, CancellationToken.None);
+    static (int Width, int Height) SizeOf(byte[] png) => (System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16)), System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20)));
+    Check(SizeOf(window.Png) == (1280, 900) && !window.Cut && window.Title == "Long", "a screenshot shows the window: " + SizeOf(window.Png));
+    Check(SizeOf(whole.Png).Height == CdpBrowserDriver.MaxShotHeight && whole.Cut, "a whole page is cut at the cap and says so: " + SizeOf(whole.Png));
+    Check(pixels.Contains("/pixel-own.png") && !pixels.Contains("/pixel-blocked.png"), "a picture the page embeds from where the connector may not go is not loaded");
 
     var publicOnly = new BrowserTarget(chrome, null, WebPolicy.Public);
     try
@@ -245,6 +298,20 @@ if (options.GetValueOrDefault("imap") is { } imap && options.GetValueOrDefault("
     Check(list.Count == 1 && list[0].Subject == "Invoice 7", "mail_list searches");
     var read = await client.ReadAsync(bot, "INBOX", mail!.Uid, timeout, CancellationToken.None);
     Check(read?.MessageId == mail.MessageId && (await client.ListAsync(bot, "INBOX", true, null, 10, timeout, CancellationToken.None)).Count == 2, "mail_read reads and leaves it unread");
+    using (var bytes = new MemoryStream(pdf))
+    {
+        await client.SendAsync(kim, new MailDraft([bot.Address], [], "With a file", "See there.") { Files = [new MailFile("Übersicht.pdf", "application/pdf", bytes)] }, timeout, CancellationToken.None);
+    }
+
+    await Task.Delay(500);
+    var withFile = (await client.PollAsync(bot, "INBOX", poll.Cursor, 10, timeout, CancellationToken.None)).Messages.Single();
+    var attached = await client.AttachmentsAsync(bot, "INBOX", withFile.Uid, timeout, CancellationToken.None);
+    using (var bytes = new MemoryStream())
+    {
+        await attached!.Files.Single().Content.CopyToAsync(bytes);
+        Check(withFile.Attachments.Single().Name == "Übersicht.pdf" && withFile.Attachments.Single().Size == pdf.Length && bytes.ToArray().SequenceEqual(pdf), "an attachment goes out and comes back byte by byte");
+    }
+
     await client.SendAsync(bot, new MailDraft([kim.Address], [], "Re: Invoice 7", "Paid.", mail.MessageId, mail.References), timeout, CancellationToken.None);
     await Task.Delay(500);
     var answer = (await client.PollAsync(kim, "INBOX", "0:0", 10, timeout, CancellationToken.None)).Cursor;
@@ -294,5 +361,5 @@ static Dictionary<string, string> Args(string[] args)
 internal sealed class Factory : IHttpClientFactory
 {
     public HttpClient CreateClient(string name)
-        => name == SafeWebHandler.ClientName ? new HttpClient(SafeWebHandler.Create(), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan } : new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        => name == SafeWebHandler.ClientName ? new HttpClient(SafeWebHandler.Create(), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan } : new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
 }

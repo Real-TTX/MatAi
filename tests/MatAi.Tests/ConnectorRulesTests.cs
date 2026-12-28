@@ -197,7 +197,7 @@ public sealed class ConnectorRulesTests
                 "contacts":[{"profile":{"name":"Kim"},"wa_id":"4917012345678"}],
                 "messages":[
                   {"from":"4917012345678","id":"wamid.A","timestamp":"1764950400","type":"text","text":{"body":"Hello"}},
-                  {"from":"4917012345678","id":"wamid.B","timestamp":"1764950401","type":"image","image":{"caption":"My bill","id":"m1"}},
+                  {"from":"4917012345678","id":"wamid.B","timestamp":"1764950401","type":"image","image":{"caption":"My bill","id":"m1","mime_type":"image/jpeg"}},
                   {"from":"4917012345678","id":"wamid.C","timestamp":"1764950402","type":"audio","audio":{"id":"m2"}}]}},
               {"field":"messages","value":{"statuses":[{"id":"wamid.X","status":"read"}]}}]}]}
             """);
@@ -206,7 +206,10 @@ public sealed class ConnectorRulesTests
         Assert.Equal(["wamid.A", "wamid.B", "wamid.C"], messages.Select(m => m.Id).ToList());
         Assert.All(messages, m => Assert.Equal(("4917012345678", "Kim", "1234567"), (m.From, m.Name, m.PhoneNumberId)));
         Assert.Equal("Hello", messages[0].Text);
-        Assert.Equal("[a picture: My bill]", messages[1].Text);
+        Assert.Equal("[a picture]\nMy bill", messages[1].Text);
+        Assert.Null(messages[0].Media);
+        Assert.Equal(new WhatsAppMedia("m1", "image", "image/jpeg", null), messages[1].Media);
+        Assert.Equal("audio", messages[2].Media!.Type);
         Assert.Contains("voice message", messages[2].Text, StringComparison.Ordinal);
         Assert.Equal(new DateTime(2025, 12, 5, 16, 0, 0, DateTimeKind.Utc), messages[0].SentUtc);
         Assert.Empty(WhatsAppWebhook.Messages(JsonNode.Parse("{}")));

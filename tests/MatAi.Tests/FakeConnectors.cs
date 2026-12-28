@@ -20,14 +20,26 @@ public sealed class FakeMailbox : IMailboxClient
 
     public ConcurrentQueue<(string Address, uint Uid, string Target)> Moved { get; } = new();
 
+    /// <summary>The files that went with a sent mail.</summary>
+    public ConcurrentQueue<(string Address, string Name, string MediaType, byte[] Content)> SentFiles { get; } = new();
+
+    private readonly ConcurrentDictionary<string, byte[]> _attached = new();
+
     /// <summary>Puts a mail into the inbox of <paramref name="address"/> (the next UID); returns it.</summary>
-    public MailMessage Deliver(string address, string from, string subject, string text, bool bulk = false, bool auto = false)
+    public MailMessage Deliver(string address, string from, string subject, string text, bool bulk = false, bool auto = false,
+        params (string Name, string MediaType, byte[] Content, bool Inline)[] files)
     {
         var box = _boxes.GetOrAdd(address, _ => []);
         lock (box)
         {
             var uid = (uint)box.Count + 1;
-            var mail = new MailMessage(uid, "INBOX", $"<{Guid.NewGuid():N}@test>", DateTimeOffset.UtcNow, from, "Sender " + uid, address, string.Empty, subject, text, [], null, auto, bulk);
+            var mail = new MailMessage(uid, "INBOX", $"<{Guid.NewGuid():N}@test>", DateTimeOffset.UtcNow, from, "Sender " + uid, address, string.Empty, subject, text,
+                files.Select((f, i) => new MailAttachment(i + 1, f.Name, f.MediaType, f.Content.Length, f.Inline)).ToList(), null, auto, bulk);
+            for (var i = 0; i < files.Length; i++)
+            {
+                _attached[mail.MessageId + (i + 1)] = files[i].Content;
+            }
+
             box.Add(mail);
             return mail;
         }
@@ -55,9 +67,24 @@ public sealed class FakeMailbox : IMailboxClient
         return Task.FromResult(Box(account).FirstOrDefault(m => m.Uid == uid));
     }
 
+    public Task<MailAttachments?> AttachmentsAsync(MailboxAccount account, string folder, uint uid, TimeSpan timeout, CancellationToken ct)
+    {
+        Check(account);
+        return Task.FromResult(Box(account).FirstOrDefault(m => m.Uid == uid) is { } mail
+            ? new MailAttachments(mail.MessageId, mail.Attachments.Select(a => new MailAttachmentContent(a, new MemoryStream(_attached[mail.MessageId + a.Number]))).ToList())
+            : null);
+    }
+
     public Task SendAsync(MailboxAccount account, MailDraft mail, TimeSpan timeout, CancellationToken ct)
     {
         Check(account);
+        foreach (var file in mail.Files)
+        {
+            using var bytes = new MemoryStream();
+            file.Content.CopyTo(bytes);
+            SentFiles.Enqueue((account.Address, file.Name, file.MediaType, bytes.ToArray()));
+        }
+
         Sent.Enqueue((account, mail));
         return Task.CompletedTask;
     }
@@ -116,6 +143,11 @@ public sealed class FakeWhatsApp : IWhatsAppClient
 
     public ConcurrentQueue<string> Read { get; } = new();
 
+    public ConcurrentQueue<(string To, string Name, string MediaType, bool Picture, string? Caption, long Size)> SentFiles { get; } = new();
+
+    /// <summary>What Meta keeps by its id; any other id is gone.</summary>
+    public ConcurrentDictionary<string, byte[]> Media { get; } = new();
+
     public Task<WhatsAppResult> SendTextAsync(WhatsAppAccount account, string to, string text, TimeSpan timeout, CancellationToken ct)
     {
         if (to.StartsWith("999", StringComparison.Ordinal))
@@ -126,6 +158,17 @@ public sealed class FakeWhatsApp : IWhatsAppClient
         Sent.Enqueue((account, to, text));
         return Task.FromResult(new WhatsAppResult(true, "wamid.sent" + Sent.Count, null, 200));
     }
+
+    public Task<WhatsAppResult> SendFileAsync(WhatsAppAccount account, string to, WhatsAppFile file, string? caption, TimeSpan timeout, CancellationToken ct)
+    {
+        using var bytes = new MemoryStream();
+        file.Content.CopyTo(bytes);
+        SentFiles.Enqueue((to, file.Name, file.MediaType, file.Picture, caption, bytes.Length));
+        return Task.FromResult(new WhatsAppResult(true, "wamid.file" + SentFiles.Count, null, 200));
+    }
+
+    public Task<WhatsAppDownload> DownloadAsync(WhatsAppAccount account, string mediaId, long maxBytes, TimeSpan timeout, CancellationToken ct)
+        => Task.FromResult(Media.TryGetValue(mediaId, out var bytes) ? new WhatsAppDownload(bytes) : new WhatsAppDownload(null, "WhatsApp answered HTTP 404."));
 
     public Task<WhatsAppResult> DescribeAsync(WhatsAppAccount account, TimeSpan timeout, CancellationToken ct)
         => Task.FromResult(account.AccessToken == "wrong"
@@ -146,6 +189,9 @@ public sealed class FakeWeb : IWebReader
 
     public ConcurrentQueue<string> Fetched { get; } = new();
 
+    /// <summary>Addresses that are files instead of pages.</summary>
+    public ConcurrentDictionary<string, WebFile> Files { get; } = new();
+
     public Task<WebPage> FetchAsync(Uri url, WebPolicy policy, TimeSpan timeout, CancellationToken ct)
     {
         if (WebGuard.Check(url, policy) is { } refused)
@@ -154,6 +200,11 @@ public sealed class FakeWeb : IWebReader
         }
 
         Fetched.Enqueue(url.ToString());
+        if (Files.TryGetValue(url.ToString(), out var file))
+        {
+            return Task.FromResult(new WebPage(200, url, file.MediaType, new PageText(file.Name, string.Empty, []), false) { File = file });
+        }
+
         var page = HtmlText.Extract($"<html><head><title>Page {url.Host}</title></head><body><h1>Hello</h1><p>The page at {url}.</p><a href=\"/next\">Next</a></body></html>", url);
         return Task.FromResult(new WebPage(200, url, "text/html", page, false));
     }
@@ -181,6 +232,9 @@ public sealed class FakeBrowser : IBrowserDriver
     }
 
     public Task<BrowserView> ReadAsync(BrowserSessionKey key, BrowserTarget target, TimeSpan timeout, CancellationToken ct) => Task.FromResult(View(key));
+
+    public Task<BrowserShot> ScreenshotAsync(BrowserSessionKey key, BrowserTarget target, bool fullPage, TimeSpan timeout, CancellationToken ct)
+        => Task.FromResult(new BrowserShot("Fake page", View(key).Url, SampleFiles.Picture(64, fullPage ? 400 : 40), fullPage));
 
     public Task<BrowserView> ClickAsync(BrowserSessionKey key, BrowserTarget target, int reference, TimeSpan timeout, CancellationToken ct)
     {
